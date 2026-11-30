@@ -1485,7 +1485,7 @@ wheels = [
 
 [[package]]
 name = "trex-binder-design"
-version = "1.1.0"
+version = "1.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "biopython" },
