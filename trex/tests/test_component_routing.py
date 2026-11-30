@@ -155,5 +155,3 @@ def test_supervisor_prompt_excludes_health_stubs(ready_current_campaign):
     txt = sup_prompt(evidence, [], [])
     assert 'route_health' not in txt
     assert 'llm_health' not in txt
-
-

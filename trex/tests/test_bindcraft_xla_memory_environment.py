@@ -117,4 +117,3 @@ def test_other_families_and_profiles_keep_the_inherited_environment(monkeypatch,
     assert env["XLA_PYTHON_CLIENT_MEM_FRACTION"] == ".50"
     assert env["XLA_CLIENT_MEM_FRACTION"] == ".4"
     assert captured["worker_dirs"] == []
-

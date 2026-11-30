@@ -29,7 +29,7 @@ def positive(obs, monkeypatch):
         sample_models=['esmfold2_full', 'esmfold2_fast'], sample_seeds=[0, 1, 2])
     admit(adapter, evidence, [item(ref_of(evidence), pid='canonical_af2_target_aligned', kind='af2_refold')],
           'canonical', 'canonical-decision')
-    row = ResultRecord('L1', ['r'], adapter.target.target_id, 'structure_refilter', 
+    row = ResultRecord('L1', ['r'], adapter.target.target_id, 'structure_refilter',
         {'pLDDT': 95., 'iPAE': .1, 'binder_scRMSD': .5},   .001, 'ok',
         {**record_binding(adapter.evaluation_policy), 'observation_profile': 'canonical_af2_target_aligned', 'evaluation_status': 'complete', 'canonical_evaluation_class': 'strict',
          'canonical_primary': 'true', 'refilter_role': 'canonical_score_conversion'})

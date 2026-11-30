@@ -57,10 +57,10 @@ def _result_with_pdb(path: Path, binder_chain: str) -> ResultRecord:
         parent_ids=[],
         target_id="TEST_MULTICHAIN",
         method_family="structure_refilter",
-        
+
         metrics={"pLDDT": 91.0, "iPAE": 0.2, "binder_scRMSD": 1.0},
-        
-        
+
+
         gpu_h=0.1,
         exit_status="ok",
         bins={"binder_chain": binder_chain, "target_chains": "A,B,C"},

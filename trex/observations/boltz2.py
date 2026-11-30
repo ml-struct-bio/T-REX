@@ -78,7 +78,7 @@ def parse(directory, context):
                 raise ValueError("Boltz-2 completed artifact changed")
     planned = len(frozen["sample_seeds"])
     return [ResultRecord(result_id=FAMILY + "_" + digest(launch)[:24], parent_ids=list(context.parent_ids),
-        target_id=context.target_id, method_family=FAMILY, 
+        target_id=context.target_id, method_family=FAMILY,
         metrics={FAMILY + "_completed_samples": float(len(samples)), FAMILY + "_planned_samples": float(planned)},
         gpu_h=0., exit_status="ok", tick_id=context.tick_id,
         bins={"evaluation_status": "native_complete" if len(samples) == planned else "native_partial",

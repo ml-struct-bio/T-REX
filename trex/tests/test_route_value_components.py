@@ -26,10 +26,10 @@ def _strict_result(result_id: str = "strict_1") -> ResultRecord:
         parent_ids=[],
         target_id="target",
         method_family="complexa_beam",
-        
+
         metrics={"pLDDT": 94.0, "iPAE": 0.15, "binder_scRMSD": 0.8},
-        
-        
+
+
         gpu_h=0.25,
         exit_status="ok",
         bins={"foldseek_su": "cluster_1"},

@@ -20,7 +20,7 @@ def _bc_rec(rid: str, **diag: float) -> ResultRecord:
     """A plugin generator record carrying native diagnostic metrics (``<family>_`` namespace)."""
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id="t1",
-        method_family="fake_generator", 
+        method_family="fake_generator",
         metrics={"pLDDT": 92.0, "iPAE": 0.20, "binder_scRMSD": 1.0,
                  **{f"fake_generator_{axis}": value for axis, value in diag.items()}},
           gpu_h=0.1, exit_status="ok",
@@ -67,7 +67,7 @@ def test_binder_pTM_distribution_uses_raw_scale():
 def _cpx_rec(rid: str, min_ipae: float) -> ResultRecord:
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id="t1",
-        method_family="complexa_beam", 
+        method_family="complexa_beam",
         metrics={"pLDDT": 92.0, "iPAE": 0.20, "binder_scRMSD": 1.2,
                  **native_diagnostics("complexa_beam", {"min_ipae": min_ipae})},
           gpu_h=0.5, exit_status="ok",
@@ -153,7 +153,7 @@ def test_worst_actionable_diagnostic_skips_corroboration_only():
     # (corroboration-only, below quality 2): the blocker must be the LEVERED axis.
     rec = ResultRecord(
         result_id="x", parent_ids=[], target_id="t1",
-        method_family="complexa_beam", 
+        method_family="complexa_beam",
         metrics={"pLDDT": 95.0, "iPAE": 0.20, "binder_scRMSD": 1.1,
                  "complexa_native_ipTM": 0.65, "interface_unsat_hbonds": 4.0},
           gpu_h=0.1, exit_status="ok", bins={},

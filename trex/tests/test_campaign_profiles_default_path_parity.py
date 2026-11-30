@@ -282,8 +282,8 @@ def test_route_value_valid_count_uses_ssot_ipae_bound(ipae, valid):
     child = _chain_for_parent("chain_c", parent.result_id)
     result = ResultRecord(
         result_id="scored", parent_ids=[child.candidate_id, parent.result_id], target_id="t",
-        method_family="structure_refilter", 
-        metrics={"pLDDT": 50.0, "iPAE": ipae, "binder_scRMSD": 9.0}, 
+        method_family="structure_refilter",
+        metrics={"pLDDT": 50.0, "iPAE": ipae, "binder_scRMSD": 9.0},
          gpu_h=0.1, exit_status="ok",
         bins={"refilter_role": "canonical_score_conversion", "refilter_source": parent.result_id})
     rows = build_route_values([parent, result], [parent, result], {parent.result_id: gen, result.result_id: child})

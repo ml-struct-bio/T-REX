@@ -44,4 +44,3 @@ def execution_outcomes(root):
             'ledger_revision':state['revision'],'result_parse_errors':errors,'batches':batches,
             'scope':'Eventual ledger outcomes at audit time, NOT facts available at an earlier decision. '
                     'Join to decisions by exact candidate_id; no inferred launch SU or reconstructed past context.'}
-

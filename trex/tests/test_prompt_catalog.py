@@ -141,5 +141,3 @@ def test_nonobject_memory_is_reported_as_an_input_error(tmp_path, monkeypatch, p
     assert audit["configured"] and not audit["loaded"] and not audit["selected_for_prompt"]
     assert "ValueError" in audit["load_error"]
     assert "trex.cross-campaign-memory JSON object" in audit["load_error"]
-
-

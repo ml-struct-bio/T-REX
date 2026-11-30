@@ -171,7 +171,7 @@ def parse_af2(directory, context) -> list[ResultRecord]:
     rid = f"{AF2_FAMILY}_" + digest({"candidate": context.candidate_id, "observation": launch["observation_id"]})[:24]
     return [ResultRecord(
         result_id=rid, parent_ids=list(context.parent_ids), target_id=context.target_id, method_family=AF2_FAMILY,
-        metrics=metrics, 
+        metrics=metrics,
         gpu_h=0.0, exit_status="ok",
         bins={"evaluation_status": "native_complete", "observation_id": launch["observation_id"],
               "observation_kind": launch["kind"], "protocol_id": launch["protocol_id"],

@@ -214,4 +214,3 @@ def test_policy_critic_zero_is_accepted_as_false(value, accepted):
     else:
         with pytest.raises(ConfigError, match='Critic is not supported|must be'):
             _policy_critic({'critic': value})
-

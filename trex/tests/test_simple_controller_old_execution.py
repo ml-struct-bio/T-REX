@@ -157,4 +157,3 @@ def test_same_tick_refresh_keeps_the_exact_approved_evidence_reference(campaign)
         snapshot.resolve(RecordRef(**refreshed['summary_ref']))
     assert path.read_bytes() == original
     assert adapter.ledger.read()['batches'][candidate.candidate_id]['approval_action'] == approval
-

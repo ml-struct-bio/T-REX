@@ -6,7 +6,7 @@ from trex.tests.fixtures.event_driven_controller import _record_frozen_runtime
 
 
 def record(slot, rid="prior", cost=.004):
-    return ResultRecord(rid, [slot.cand.candidate_id], "fixture", "fake_generator", 
+    return ResultRecord(rid, [slot.cand.candidate_id], "fixture", "fake_generator",
                         {},   cost, "ok")
 
 

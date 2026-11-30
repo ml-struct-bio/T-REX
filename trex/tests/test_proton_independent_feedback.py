@@ -56,7 +56,7 @@ def test_canonical_L_compact_row_points_to_exact_native_diagnostics(tmp_path):
     from trex.execution.tranche_controller import TrancheController
 
     bins, artifacts = independent_diagnostics({"canonical_edit_count": 3, "token_sequence": ["HIS-P"]})
-    native = ResultRecord("native", ["generation"], "target", "proton_pottsmpnn_redesign", 
+    native = ResultRecord("native", ["generation"], "target", "proton_pottsmpnn_redesign",
                           {},   0., "ok", bins, artifacts)
     archive = Archive(tmp_path / "archive")
     archive.append(native)
@@ -66,7 +66,7 @@ def test_canonical_L_compact_row_points_to_exact_native_diagnostics(tmp_path):
     adapter = SimpleNamespace(origin=ref.archive_id, archive=archive, ledger=SimpleNamespace(read=lambda: state),
         _verified_evaluation=lambda *args: (digest("AF2 fixture"),
             {"plddt": .92, "i_pae": .2, "binder_scrmsd_ca": 1.}))
-    L = ResultRecord("L", ["evaluation"], "target", "structure_refilter", 
+    L = ResultRecord("L", ["evaluation"], "target", "structure_refilter",
         {"pLDDT": 92., "iPAE": .2, "binder_scRMSD": 1.},   0., "ok", {"evaluation_status": "complete"})
     result = TrancheController.annotate_result(adapter, L,
         SimpleNamespace(config_delta={"tranche_obligation_id": "L"}), tmp_path)

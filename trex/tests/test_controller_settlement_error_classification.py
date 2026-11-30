@@ -427,7 +427,7 @@ def _paired_endpoint(bridge, tmp_path):
                                    "inadmissible_reason": "canonical_edit_cap_exceeded",
                                    "canonical_sequence": sequence}))
     adapter.archive.append(ResultRecord(
-        "over_cap", [candidate.candidate_id], adapter.target.target_id, "proton_pottsmpnn_redesign",  {}, 
+        "over_cap", [candidate.candidate_id], adapter.target.target_id, "proton_pottsmpnn_redesign",  {},
          0., "ok",
         {"native_stage": "terminal_solver_endpoint_inadmissible", "proton_arm_status": "inadmissible",
          "proton_design_key": keys[7], "comparison_group_id": group,

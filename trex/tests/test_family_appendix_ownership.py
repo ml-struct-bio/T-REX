@@ -23,5 +23,3 @@ def _canonical(node):
     if isinstance(node, list):
         return "[" + ", ".join(_canonical(item) for item in node) + "]"
     return repr(node)
-
-

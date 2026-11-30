@@ -543,7 +543,7 @@ def _record(root: Path, context, launch: dict, entry: dict, build: dict, *, writ
     return ResultRecord(
         result_id=result_id, parent_ids=list(context.parent_ids),
         target_id=context.target_id, method_family=FAMILY,
-        metrics=build["metrics"], 
+        metrics=build["metrics"],
         gpu_h=0.0, exit_status="ok",  tick_id=context.tick_id or None,
         bins=bins,
         artifacts={"pdb_path": str(normalized), "cif_path": str(build["source"]),

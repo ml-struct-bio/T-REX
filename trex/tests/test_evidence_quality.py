@@ -42,7 +42,7 @@ def _r(
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id=target,
         method_family="structure_refilter" if canonical else "complexa_beam",
-         metrics=m, 
+         metrics=m,
          gpu_h=0.4, exit_status=exit_status,  # type: ignore[arg-type]
         # foldseek = whole-archive bin (duplicate_fraction); foldseek_su =
         # strict-only bin (SU). Production sets both on strict records; here

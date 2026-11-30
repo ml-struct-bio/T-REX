@@ -50,5 +50,3 @@ def test_approved_outbox_replays_exact_current_shape(campaign):
     adapter.archive.append(replace(stored,mode='rescue'))
     with pytest.raises(ValueError,match='Approved outbox launch conflicts with archive'):
         runtime.queue_approved_generation(adapter,[])
-
-

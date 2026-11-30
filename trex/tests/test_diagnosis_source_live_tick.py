@@ -67,5 +67,3 @@ def test_live_tick_diagnostic_sources_follow_visible_results_not_pending_or_hidd
     assert {digest(to_jsonable(card)) for card in (latest, hidden_latest, pending_latest)} <= hashes
     assert captured.summary['evidence']['n_all_results'] == 2
     assert captured.evidence.diagnosis_outcomes['ipTM']['attempts'] == 1
-
-

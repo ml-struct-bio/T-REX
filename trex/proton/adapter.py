@@ -69,7 +69,7 @@ def parse_output(output_dir, ctx):
         rid = digest([ctx.candidate_id, r["design_key"]])
         records.append(ResultRecord(result_id=rid, parent_ids=list(ctx.parent_ids), method_family=FAMILY,
             target_id=ctx.target_id,
-            metrics=archive_metrics(r), 
+            metrics=archive_metrics(r),
             gpu_h=0., exit_status="ok",  tick_id=ctx.tick_id or None,
             bins={"needs_canonical_score_conversion": "1", "native_stage": "terminal_solver_endpoint",
                   "final_emission_ordinal": str(r["final_emission_ordinal"]), "binder_sequence": r["canonical_sequence"],
@@ -95,7 +95,7 @@ def parse_output(output_dir, ctx):
         rid = digest([ctx.candidate_id, r["design_key"]])
         records.append(ResultRecord(result_id=rid, parent_ids=list(ctx.parent_ids), method_family=FAMILY,
             target_id=ctx.target_id,
-            metrics=archive_metrics(r), 
+            metrics=archive_metrics(r),
             gpu_h=0., exit_status="ok",  tick_id=ctx.tick_id or None,
             bins={"native_stage": "terminal_solver_endpoint_inadmissible",
                   "final_emission_ordinal": str(r["final_emission_ordinal"]), "binder_sequence": r["canonical_sequence"],

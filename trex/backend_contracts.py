@@ -82,4 +82,3 @@ def receipt_from_environment(name):
     if not path or not Path(path).is_absolute():
         raise ValueError("Set an absolute GPU qualification receipt in " + name)
     return Path(path)
-

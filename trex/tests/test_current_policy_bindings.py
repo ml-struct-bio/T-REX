@@ -160,7 +160,7 @@ def test_standalone_unbound_native_reducer_preserves_original_near_miss_feedback
     from trex.schemas import ResultRecord, to_jsonable
     monkeypatch.setenv('TREX_CANONICAL_OBSERVATION_PROFILE', 'native_af2')
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign')
-    row = ResultRecord('R-unbound', ['C-unbound'], 'target', 'complexa_beam', 
+    row = ResultRecord('R-unbound', ['C-unbound'], 'target', 'complexa_beam',
         {'pLDDT': 50., 'iPAE': 6/31, 'binder_scRMSD': 1.2},   .5, 'ok')
     before = deepcopy(to_jsonable(row))
     signals = {}

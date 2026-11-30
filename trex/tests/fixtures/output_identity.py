@@ -25,10 +25,10 @@ def _record(path, rid="r1", family="complexa_beam"):
         parent_ids=[],
         target_id="test",
         method_family=family,
-        
+
         metrics={"pLDDT": 95.0, "iPAE": 0.1, "binder_scRMSD": 0.5},
-        
-        
+
+
         gpu_h=0.25,
         exit_status="ok",
         bins={"target_chains": "B"}, artifacts={"pdb_path": str(path)},

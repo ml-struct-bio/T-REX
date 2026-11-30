@@ -14,10 +14,10 @@ from trex.schemas import ResultRecord
 def _rec(rid, *, exit_status="ok", metrics=None, pdb=None):
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id="t", method_family="complexa_beam",
-        
+
         metrics=({"pLDDT": 95.0, "iPAE": 0.15, "binder_scRMSD": 0.8} if metrics is None else metrics),
           gpu_h=0.1, exit_status=exit_status,
-        artifacts=({"pdb_path": str(pdb)} if pdb else {}), 
+        artifacts=({"pdb_path": str(pdb)} if pdb else {}),
     )
 
 
@@ -94,10 +94,10 @@ def test_strategy_feedback_near_miss_dedups_on_foldseek_near_miss():
     def nm(rid, nm_bin):
         return ResultRecord(
             result_id=rid, parent_ids=[], target_id="t", method_family="complexa_beam",
-            
+
             metrics={"pLDDT": 95.0, "iPAE": 0.18, "binder_scRMSD": 1.7},
               gpu_h=0.2, exit_status="ok",
-            bins={"foldseek_near_miss": nm_bin, "foldseek": "STALE_SAME"}, 
+            bins={"foldseek_near_miss": nm_bin, "foldseek": "STALE_SAME"},
         )
 
     recs = [nm("n1", "NM_a"), nm("n2", "NM_b")]

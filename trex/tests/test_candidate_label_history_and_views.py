@@ -103,6 +103,3 @@ def test_optional_proton_payload_and_comparator_metadata_are_not_rewritten_by_la
     render(candidate, evidence, [card], "full")
     render(candidate, evidence, [card], "core")
     assert to_jsonable(candidate) == before and digest(to_jsonable(candidate)) == digest(before)
-
-
-

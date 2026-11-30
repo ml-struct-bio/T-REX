@@ -94,5 +94,3 @@ def test_current_prompt_has_one_public_narrative_and_adaptive_choices(key):
     assert 'primary:true' in prompt
     assert all((field not in prompt for field in OLD_PROSE))
     assert 'feedback' in prompt and 'native settings' in prompt.replace('methods/native', 'native')
-
-

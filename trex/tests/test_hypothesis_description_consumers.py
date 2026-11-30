@@ -112,4 +112,3 @@ def test_primary_role_is_not_new_observation_but_exact_question_revision_needs_r
         'evidence_refs':[],'scope_ref':scope,'evidence_signature':memory.evidence_signature(h,state)}
     _, history=memory.commit_updates([update],[h],archive_id=state['archive_id'],author_call_id='call',created_at=1.)
     assert memory.view(changed,state,history=history)['scientific_assessment']['latest']['review_status']=='needs_review'
-

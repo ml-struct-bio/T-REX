@@ -17,7 +17,7 @@ STRUCTURAL_PAIR = {"TREX_CAMPAIGN_GOAL_PROFILE": "structural_campaign",
 def _rec(rid, *, metrics, bins=None, fam="complexa_beam") -> ResultRecord:
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id="t1", method_family=fam,
-         metrics=metrics, 
+         metrics=metrics,
          gpu_h=0.3, exit_status="ok",  # type: ignore[arg-type]
         bins=bins or {},
     )
@@ -155,7 +155,7 @@ def test_refold_join_is_archived_without_a_duplicate_default_summary(tmp_path):
         return ResultRecord(
             result_id=name, parent_ids=[], target_id=target,
             method_family=("structure_refilter" if bins.get("af2_strict_basis") == "advisory_refold" else "complexa_beam"),
-            metrics=metrics,  
+            metrics=metrics,
             gpu_h=0.3, exit_status="ok", bins=bins,  # type: ignore[arg-type]
         )
 
@@ -204,7 +204,7 @@ def test_strict_su_top_bin_share_needs_min_population(tmp_path):
         # A complete, primary canonical L row (strict evidence under the structural campaign pair).
         return ResultRecord(
             result_id=rid, parent_ids=[f"chain_{rid}", f"g_{rid}"], target_id="t1", method_family="structure_refilter",
-             metrics=m,  
+             metrics=m,
             gpu_h=0.3, exit_status="ok", bins={
                 "foldseek": fb, "foldseek_su": fb, "observation_profile": "canonical_af2_binder_aligned",
                 "evaluation_status": "complete", "canonical_primary": "true", "canonical_evaluation_class": "strict",

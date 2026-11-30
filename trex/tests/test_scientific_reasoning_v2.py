@@ -20,4 +20,3 @@ def test_candidate_named_array_reference_is_recovered_only_when_input_backed() -
     (_, repairs, invalid) = normalize_input_references({'candidate_id': 'cand_abc', 'evidence_refs': [ref]}, json.dumps(ambiguous_payload), {'candidates'})
     assert repairs == []
     assert invalid == [ref]
-

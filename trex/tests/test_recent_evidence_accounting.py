@@ -91,4 +91,3 @@ def test_chained_recent_is_none_when_lane_went_dry_but_lifetime_high():
     assert mh.chained_su_per_gpu_h is not None
     assert mh.chained_strict_yield_su_recent == 0
     assert mh.chained_su_per_gpu_h_recent is None
-

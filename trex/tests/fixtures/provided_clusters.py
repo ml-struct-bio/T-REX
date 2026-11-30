@@ -10,4 +10,3 @@ def provided_clustering(request):
         foldseek_su_status='ok',
         foldseek_su_coverage=sum(bool(r.bins.get('foldseek_su')) for r in strict) / len(strict) if strict else 1.0,
     )
-

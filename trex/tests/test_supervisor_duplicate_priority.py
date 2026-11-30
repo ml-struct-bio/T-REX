@@ -171,4 +171,3 @@ def test_materialize_decisions_preserves_the_single_authored_reasoning_string():
     obj={'candidate_decisions':[{**_dec('c1','rescue'),'reasoning_trace':trace}]}
     [decision]=_materialize_decisions(obj)
     assert decision.reasoning_trace==trace
-

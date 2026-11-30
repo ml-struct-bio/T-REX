@@ -167,7 +167,7 @@ def test_legacy_show_status_and_archive_readers_preserve_raw_history(
     archive, launches = _mixed_archive(tmp_path / "historical-archive")
     archive.append(DispatchRecord("D-old", "dispatch-tick", "historical", "started",
                                   launch_id="L-historical"))
-    result = ResultRecord("R-old", ["historical"], "custom_001", "complexa_beam", 
+    result = ResultRecord("R-old", ["historical"], "custom_001", "complexa_beam",
                           {"pLDDT": 95.},   .01, "ok")
     archive.append(result)
     before = _file_hashes(tmp_path)

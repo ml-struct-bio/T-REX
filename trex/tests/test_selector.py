@@ -15,5 +15,3 @@ def test_selector_config_holds_only_the_slot_count_and_the_recent_started_window
 
 
 from trex.tests.fixtures.selector import _sup_decision, _evidence  # noqa: F401
-
-

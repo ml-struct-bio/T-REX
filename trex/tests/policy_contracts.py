@@ -81,10 +81,10 @@ def s7_panel_selection() -> dict[str, Any]:
             parent_ids=[],
             target_id="t",
             method_family="complexa_beam",
-            
+
             metrics={"pLDDT": 95, "iPAE": 0.18, "binder_scRMSD": 1.1, "calibrated_structure_confidence": q, "calibrated_interface_confidence": q, "hotspot_contact_satisfaction": q, "clash_developability_score": q},
-            
-            
+
+
             gpu_h=1.0,
             exit_status="ok",
             artifacts={"pdb_path": str(pdb)},

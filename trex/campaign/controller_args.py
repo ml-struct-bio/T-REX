@@ -208,4 +208,3 @@ def _resolve_profile_settings(args: argparse.Namespace) -> None:
         raise SystemExit("LLM effort/capture require thinking")
     # Per-call records name the run profile and its decoding.
     os.environ["TREX_LLM_RESOLVED"] = json.dumps(resolved.as_record(), sort_keys=True)
-

@@ -160,5 +160,3 @@ def test_unrecognized_context_raw_payloads_paths_and_typed_refs_are_unchanged():
               "unknown": unknown, "ref": exact}
     from trex.llm.context_packing import encode
     assert json.loads(encode(source)) == source
-
-

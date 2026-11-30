@@ -17,10 +17,10 @@ def _strict_candidate(
         parent_ids=[],
         target_id="t",
         method_family="complexa_beam" if canonical is None else "structure_refilter",
-        
+
         metrics={"pLDDT": p, "iPAE": 0.18, "binder_scRMSD": 1.1},
-        
-        
+
+
         gpu_h=0.2,
         exit_status="ok",
         bins={"foldseek_su": fs, "strict_sequence_cluster_id": seq, **canonical_bins},

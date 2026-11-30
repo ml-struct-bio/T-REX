@@ -86,10 +86,10 @@ def test_best_near_miss_backups_are_separate_from_panel(tmp_path):
         parent_ids=[],
         target_id="t",
         method_family="complexa_beam",
-        
+
         metrics={"pLDDT": 92.0, "iPAE": 0.35, "binder_scRMSD": 1.1},
-        
-        
+
+
         gpu_h=0.2,
         exit_status="ok",
         bins={"foldseek": "NM_a"},
@@ -191,10 +191,10 @@ def test_production_bins_family_uses_refilter_source_family():
             parent_ids=[],
             target_id="t",
             method_family="structure_refilter",
-            
+
             metrics={"pLDDT": 92, "iPAE": 0.17, "binder_scRMSD": 1.1},
-            
-            
+
+
             gpu_h=1.0,
             exit_status="ok",
             bins={"foldseek_su": f"fs_{rid}", "refilter_source_family": src_family},
@@ -218,10 +218,10 @@ def test_production_bins_family_falls_back_to_method_family():
         parent_ids=[],
         target_id="t",
         method_family="complexa_beam",
-        
+
         metrics={"pLDDT": 92, "iPAE": 0.17, "binder_scRMSD": 1.1},
-        
-        
+
+
         gpu_h=1.0,
         exit_status="ok",
         bins={"foldseek_su": "fs_r3"},

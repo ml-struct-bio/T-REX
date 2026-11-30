@@ -56,7 +56,7 @@ def parse(tmp_path):
 def legacy_record(prediction):
     return ResultRecord(
         result_id="legacy", parent_ids=[], target_id="synthetic",
-        method_family="structure_refilter", 
+        method_family="structure_refilter",
         metrics={"pLDDT": 95., "iPAE": .1, "binder_scRMSD": 1.},
           gpu_h=.01, exit_status="ok",
         bins={"af2_strict_basis": "canonical", "binder_chain": "A"},

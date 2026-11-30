@@ -127,5 +127,3 @@ def test_partial_or_sourcefree_display_does_not_guess_family_stage_or_implicit_p
 def test_official_request_profile_default_requires_valid_chain_context(native_request):
     expected = ACIDIC_ON_PROFILE_ID if native_request["target_chain"] == "A" and native_request["binder_chain"] == "D" else None
     assert execution_metadata({"request": native_request})["solver_profile_id"] == expected
-
-

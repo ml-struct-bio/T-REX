@@ -108,7 +108,7 @@ def test_designed_chains_is_controller_owned_not_llm_tunable():
 def _complexa_rec(rid: str, iptm: float, min_ipae: float) -> ResultRecord:
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id="t1",
-        method_family="complexa_beam", 
+        method_family="complexa_beam",
         metrics={"pLDDT": 92.0, "iPAE": 0.20, "binder_scRMSD": 1.2,
                  "complexa_native_ipTM": iptm, "complexa_native_min_ipae": min_ipae,
                  "complexa_native_avg_ipsae": iptm, "complexa_native_max_ipsae": iptm},
@@ -173,7 +173,7 @@ def test_mpnn_scores_reach_unified_diagnostic_rollup():
     recs = [
         ResultRecord(
             result_id=f"m{i}", parent_ids=[], target_id="t1",
-            method_family="proteinmpnn_redesign", 
+            method_family="proteinmpnn_redesign",
             metrics={},   gpu_h=0.01,
             exit_status="ok",
             bins={"mpnn_global_score": f"{1.0 + 0.1 * i:.4f}",
@@ -193,7 +193,7 @@ def test_plugin_binder_ptm_now_aggregated(fake_generator):
     recs = [
         ResultRecord(
             result_id=f"b{i}", parent_ids=[], target_id="t1",
-            method_family="fake_generator", 
+            method_family="fake_generator",
             metrics={"pLDDT": 92.0, "iPAE": 0.2, "binder_scRMSD": 1.0,
                      "fake_generator_binder_pTM_avg": 0.62},
               gpu_h=1.0, exit_status="ok",

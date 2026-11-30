@@ -112,4 +112,3 @@ def test_mixed_plan_selected_conditions_reach_controller_reservation(trimer, tmp
     batch=state['batches'][candidate.candidate_id]
     assert batch.get('admission_mode')!='paired_block'
     assert state['rounds'][batch['round_ids'][0]]['quota']==min(16,count)
-

@@ -141,7 +141,7 @@ def parse_output(directory, ctx):
     child = parsed['canonical_pose_path']
     return [ResultRecord(result_id=FAMILY+'_'+digest([ctx.candidate_id, parsed['prediction_sha256']])[:24],
         parent_ids=list(ctx.parent_ids), target_id=ctx.target_id, method_family=FAMILY,
-        metrics=parsed['native_metrics'], 
+        metrics=parsed['native_metrics'],
         gpu_h=0., exit_status='ok',  tick_id=ctx.tick_id or None,
         bins={'needs_canonical_score_conversion':'1', 'native_stage':'terminal_optimized_prediction',
               'final_emission_ordinal':'0', 'binder_sequence':parsed['sequence'],

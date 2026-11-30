@@ -196,4 +196,3 @@ def test_exact_lookup_allows_an_omitted_old_question_without_expanding_default_v
     body['context_expansions'][0]['row']['description'] = 'forged replacement'
     (good, bad) = memory.prepare([update], context=context, user_payload=json.dumps(body), usage=out.usage)
     assert not good and bad[0]['reason'] == 'question_not_supplied'
-

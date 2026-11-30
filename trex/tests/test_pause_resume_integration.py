@@ -228,7 +228,7 @@ def test_real_main_pause_keeps_mixed_work_and_resume_does_not_repeat_native(
         if phase["first"]:
             return []
         return [ResultRecord("L:" + ctx.parent_ids[0], list(ctx.parent_ids), ctx.target_id,
-                             "structure_refilter", 
+                             "structure_refilter",
                              {"pLDDT": 95., "iPAE": .1, "binder_scRMSD": .5},   0., "ok",
                              {"evaluation_status": "complete", "canonical_evaluation_class": "strict"},
                              {"pdb_path": str(base_pdb)})]

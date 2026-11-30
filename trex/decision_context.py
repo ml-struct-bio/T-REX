@@ -189,7 +189,7 @@ def evidence_view(evidence):
     scalar = ("tick_id", "target_id", "elapsed_wall_h", "remaining_wall_h", "state_label",
         "strict_count", "run_su_count", "run_su_count_delta",
         "su_per_gpu_h_recent", "duplicate_fraction", "top_bin_share", "top_bin_sample_count",
-        "strict_su_sample_count", "near_miss_count",  
+        "strict_su_sample_count", "near_miss_count",
         "recent_allocated_worker_gpu_h", "foldseek_su_status", "foldseek_su_coverage",
         "structural_diversity_profile",
         "gpu_h_since_last_su")

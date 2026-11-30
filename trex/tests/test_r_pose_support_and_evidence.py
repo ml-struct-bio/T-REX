@@ -175,7 +175,7 @@ def _result(rid, family, artifacts=None, **bins):
     from trex.schemas import ResultRecord
     metrics = ({"pLDDT": 91.0, "iPAE": 0.2, "binder_scRMSD": 1.0, "iptm": 0.85}
                if family == "structure_refilter" else {})
-    return ResultRecord(result_id=rid, parent_ids=[], target_id="t", method_family=family, 
+    return ResultRecord(result_id=rid, parent_ids=[], target_id="t", method_family=family,
                         metrics=metrics,   gpu_h=0.1, exit_status="ok",
                         bins=bins, artifacts=dict(artifacts or {}))
 

@@ -104,12 +104,12 @@ def _result(
         artifacts["pdb_dir"] = pdb_dir
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id=target,
-        method_family="proteinmpnn_redesign", 
+        method_family="proteinmpnn_redesign",
         metrics=dict(_PASS_METRICS),
-        
+
          gpu_h=1.0, exit_status=exit_status,  # type: ignore[arg-type]
         bins=bins if bins is not None else {"design": "d1"},
-        artifacts=artifacts, 
+        artifacts=artifacts,
     )
 
 

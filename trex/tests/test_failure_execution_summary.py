@@ -14,7 +14,7 @@ def result(rid="R1", category="oom", **bins):
     failure = ({"failure_category": category, "failure_certainty": "observed_signature",
                 "failure_phase": "backend_execution", "failure_excerpt": "CUDA out of memory"}
                if category else {})
-    return ResultRecord(rid, ["candidate-" + rid], "target", "complexa_best_of_n", 
+    return ResultRecord(rid, ["candidate-" + rid], "target", "complexa_best_of_n",
                         {},   .1,
                         "nonzero_exit" if category else "ok", {**failure, **bins},
                         {"worker_log": "/recorded/log", "failure_log_tail_sha256": "a" * 64})

@@ -52,8 +52,8 @@ def test_canonical_sample_count_excludes_infrastructure_failure(status, metrics,
     child = _chain_for_parent("chain_c", parent.result_id)
     result = ResultRecord(
         result_id="scored", parent_ids=[child.candidate_id, parent.result_id],
-        target_id="t", method_family="structure_refilter", 
-        metrics=metrics,  
+        target_id="t", method_family="structure_refilter",
+        metrics=metrics,
         gpu_h=0.1, exit_status=status,
         bins={"refilter_role": "canonical_score_conversion", "refilter_source": parent.result_id},
     )

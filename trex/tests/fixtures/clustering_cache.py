@@ -27,10 +27,10 @@ def _result(rid: str, pdb_path: Path, *, seq: str = "GS") -> ResultRecord:
         parent_ids=[],
         target_id="t1",
         method_family="complexa_beam",
-        
+
         metrics=dict(_PASS_METRICS),
-        
-        
+
+
         gpu_h=0.1,
         exit_status="ok",
         bins={"binder_sequence": seq},

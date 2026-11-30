@@ -27,7 +27,7 @@ def measurement(index, profile):
     return ResultRecord(
         result_id=str(index), parent_ids=[f"launch-{index}"], target_id="one-target",
         method_family="structure_refilter" if profile is not None else "complexa_beam",
-        metrics={"ipTM": 0.2 if index < 3 else 0.8}, 
+        metrics={"ipTM": 0.2 if index < 3 else 0.8},
          gpu_h=0.1, exit_status="ok", bins=bins,
         artifacts={"output_chain_map": json.dumps({"binder_chain": "B",
             "sequence_sha256": {"B": f"sequence-{index}"}})})

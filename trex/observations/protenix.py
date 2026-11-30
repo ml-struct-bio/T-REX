@@ -130,7 +130,7 @@ def parse(directory, context):
             if _sha(inside(directory, name)) != sha:
                 raise ValueError('Protenix completed artifact changed')
     return [ResultRecord(result_id=FAMILY + '_' + digest(launch)[:24], parent_ids=list(context.parent_ids),
-        target_id=context.target_id, method_family=FAMILY, 
+        target_id=context.target_id, method_family=FAMILY,
         metrics={FAMILY + '_completed_samples': float(len(seen)), FAMILY + '_planned_samples': float(len(planned))},
         gpu_h=0., exit_status='ok', tick_id=context.tick_id,
         bins={'evaluation_status': 'native_complete' if seen == planned else 'native_partial',

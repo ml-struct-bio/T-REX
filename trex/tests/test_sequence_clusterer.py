@@ -42,10 +42,10 @@ def _result(rid: str, pdb: Path, *, target: str = "t1") -> ResultRecord:
         parent_ids=[],
         target_id=target,
         method_family="complexa",
-        
+
         metrics=dict(_PASS_METRICS),
-        
-        
+
+
         gpu_h=0.1,
         exit_status="ok",
         bins={"binder_chain": "B"},

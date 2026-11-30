@@ -283,7 +283,7 @@ def _record(root, context, manifest, profile, states, primary, main, binder_chai
         bins["requested_binder_length_range"] = f"{lengths[0]}-{lengths[1]}"
     return ResultRecord(
         result_id=result_id, parent_ids=list(context.parent_ids), target_id=context.target_id,
-        method_family="bindcraft2", 
+        method_family="bindcraft2",
         metrics=all_metrics, gpu_h=0.0,
         exit_status="ok",  tick_id=context.tick_id or None,
         bins=bins, artifacts=artifacts,

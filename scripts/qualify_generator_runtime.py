@@ -133,7 +133,7 @@ def main():
             report["parent_sha256"] = sha256(args.parent_pdb)
             parent_record = annotate_output_identity(ResultRecord(
                 result_id=candidate.parent_result_id, parent_ids=[], target_id=args.target_id,
-                method_family="qualification_fixture", 
+                method_family="qualification_fixture",
                 metrics={}, gpu_h=0.0, exit_status="ok",
                 bins={}, artifacts={
                     "pdb_path": str(args.parent_pdb.resolve()),

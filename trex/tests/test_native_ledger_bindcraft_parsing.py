@@ -123,4 +123,3 @@ def test_ledger_merges_only_identical_molecule_pose_protocol():
 def test_filter_evaluation_reports_missing_values_not_passes():
     (failed, margins, missing) = evaluate_filters({'a': '0.4'}, {'a': {'threshold': 0.5, 'higher': True}, 'b': {'threshold': 1, 'higher': False}, 'c': {'threshold': 'Infinity', 'higher': False}}, lambda name: 'u')
     assert failed == ['a'] and missing == ['b'] and math.isclose(margins[0]['margin'], 0.1)
-

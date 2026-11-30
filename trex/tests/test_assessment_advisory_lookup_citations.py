@@ -69,5 +69,3 @@ def test_mixed_does_not_make_all_citations_contrary(campaign, monkeypatch):
     history[0]['scope_ref'] = {'archive_id':adapter.origin, 'kind':'hypothesis', 'local_id':hypothesis.hypothesis_id, 'row_sha256':digest(to_jsonable(hypothesis))}
     view = memory.view(hypothesis, {'archive_id':adapter.origin}, history=history)
     assert supporting not in view['scientific_assessment']['prior_contrary_refs']
-
-
