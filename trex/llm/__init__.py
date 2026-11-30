@@ -1,17 +1,4 @@
-"""Multi-provider LLM abstraction for the agent loop.
-
-Supports: Claude (Anthropic), GPT (OpenAI), Gemini (Google),
-and any OpenAI-compatible API (vLLM, Ollama, etc.)
-
-Usage:
-    from trex.llm import create_client
-
-    client = create_client("gpt-5.4-mini")        # OpenAI
-    client = create_client("claude-haiku-4-5")     # Anthropic
-    client = create_client("gemini-2.0-flash")     # Google
-    client = create_client("ollama/gemma3:27b")    # Local via OpenAI-compat
-"""
-
+"""Decision transports: Claude Code CLI, local Qwen and (outside campaign profiles) provider SDKs."""
 from .base import LLMClient, LLMResponse, ToolCall
 from .registry import create_client, list_providers
 

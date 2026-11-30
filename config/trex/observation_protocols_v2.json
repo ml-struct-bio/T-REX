@@ -1,0 +1,335 @@
+{
+  "schema": "trex.observation-protocols.v1",
+  "version": "observation_protocols_v2",
+  "status": "implemented_unqualified",
+  "meaning": "Frozen advisory observation protocol specifications. A specification grants no execution: each protocol needs a trex.observation-qualification.v1 receipt bound to its spec SHA256, the campaign target/evaluator profiles and the listed sources. Experimental endpoints stay unmeasured.",
+  "protocols": {
+    "mouse_af2_refold": {
+      "kind": "mouse_refold",
+      "role": "advisory_observation",
+      "strict_or_SU": false,
+      "campaign_observation_profile": "canonical_af2_binder_aligned",
+      "axes_profile": "canonical_af2_binder_aligned",
+      "execution_family": "observation_af2",
+      "target_input": "campaign.target.mouse",
+      "chain_policy": "prepared_chain_identity_v1",
+      "initial_pose": {"correspondence": "explicit_target_residue_pairs_v1"},
+      "evaluator": {"runner": "trex.af2_refilter_runner", "af2_protocol": "af2_refold", "seed": 0},
+      "attempts": {"attempt_cap_s": "campaign_L_attempt_cap_s", "max_attempts": 2},
+      "axes": {"pLDDT": "binder mean, 0-100", "iPAE": "symmetric target-binder PAE mean / 31",
+               "RMSD": "binder-aligned CA RMSD against the unchanged input binder"},
+      "experimental": {"cross_reactivity": "unmeasured"},
+      "meaning": "Common mouse complex refold with explicitly bound target structure and residue correspondence; no experimental binding claim."
+    },
+    "esmfold2_complex_prediction": {
+      "kind": "complex_prediction",
+      "kind_meaning": "Independent fold of the prepared target assembly and binder; historical complex_prediction enum retained",
+      "role": "advisory_observation",
+      "strict_or_SU": false,
+      "execution_family": "observation_esmfold2_r",
+      "predictor": {
+        "model": "biohub/ESMFold2",
+        "checkpoint": "full or Fast, explicitly selected in the frozen sample plan",
+        "plugin_provider": "trex_esmfold2_r.adapter:definition",
+        "runtime_family": "esmfold2_r_multichain",
+        "assets": "same pinned ESMFold2 checkpoint assets as the selected model",
+        "conditioning": "sequence_only",
+        "msa": "query_only",
+        "templates": "none",
+        "initial_guess": "none",
+        "fold_settings": "plugin-native FOLD_PROTOCOL: num_loops 20, num_sampling_steps 200, num_diffusion_samples 1, lm_dropout 0.3",
+        "multichain_input": "one ProteinInput per prepared physical target chain, then binder; identical chains remain separate"
+      },
+      "target": "All prepared physical target chains, with exact sequences and chain correspondence",
+      "sample_budget": {
+        "seeds": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "num_diffusion_samples_per_seed": 1,
+        "status": "candidate; frozen by the GPU qualification receipt of this spec",
+        "basis": "five independently seeded native-default folds; starting profile of five samples. Not five diffusion samples of one seed."
+      },
+      "sample_models": ["esmfold2_full", "esmfold2_fast"],
+      "default_sample_models": ["esmfold2_full"],
+      "primary_model": "esmfold2_full",
+      "pose_reference": "frozen design metric reference of the molecule's canonical primary L input (never an L or R prediction)",
+      "chain_permutation": "Prepared chain identity; no inferred rotational symmetry or permutation",
+      "contact_definition": {
+        "heavy_atom_contact_A": 5.0,
+        "interface_residue_A": 10.0,
+        "source": "DockQ Fnat/iRMS/LRMS conventions applied against the frozen design pose (design_agreement_DockQ)"
+      },
+      "labels": [
+        "invalid/mapping_incomplete",
+        "low_binder_confidence",
+        "no_contacts",
+        "relocated",
+        "same_region_pose_disagreement",
+        "design_consistent"
+      ],
+      "categories": {
+        "design_consistent": "support",
+        "relocated": "pose_disagreement",
+        "same_region_pose_disagreement": "pose_disagreement",
+        "no_contacts": "pose_disagreement",
+        "low_binder_confidence": "inconclusive",
+        "invalid/mapping_incomplete": "inconclusive"
+      },
+      "pose_policy": null,
+      "R_support_without_qualified_policy": "inconclusive_or_unavailable",
+      "attempts": {
+        "max_attempts": 2,
+        "attempt_cap_s": "required in the campaign protocol configuration",
+        "retry": "transient classes only"
+      },
+      "chain_policy": "prepared_chain_identity_v1",
+      "campaign_observation_profile": "canonical_af2_binder_aligned"
+    },
+    "protenix_target_comparison": {
+      "kind": "complex_prediction",
+      "kind_meaning": "Matched same-binder predictions across explicit target states; raw confidence only",
+      "role": "advisory_observation",
+      "strict_or_SU": false,
+      "execution_family": "observation_protenix",
+      "evaluator_family": "protenix",
+      "predictor": {
+        "implementation": "unchanged official Protenix runner/inference.py",
+        "revision": "4c355be4553512f72453ecbfb65e69f4c35d1413",
+        "conditioning": "target homology MSA plus binder query-only; no templates, no paired MSA or design-pose conditioning",
+        "models": {
+          "protenix-v2": {
+            "cycles": 10,
+            "diffusion_steps": 200
+          },
+          "protenix_mini_default_v0.5.0": {
+            "cycles": 4,
+            "diffusion_steps": 5
+          }
+        },
+        "ranking": "official sorted_by_ranking_score"
+      },
+      "sample_budget": {
+        "seeds": [
+          101
+        ]
+      },
+      "sample_models": [
+        "protenix-v2",
+        "protenix_mini_default_v0.5.0"
+      ],
+      "default_sample_models": [
+        "protenix-v2"
+      ],
+      "primary_model": "protenix-v2",
+      "samples_per_seed": 5,
+      "native_metric_prefix": "protenix",
+      "contact_definition": {
+        "heavy_atom_contact_A": 5,
+        "interface_residue_A": 10,
+        "source": "Coordinate diagnostics against the frozen design pose; no experimental binding claim"
+      },
+      "pose_reference": "No cross-state pose support verdict; identical binder sequence across states",
+      "R_support_without_qualified_policy": "inconclusive_or_unavailable",
+      "pose_policy": null,
+      "attempts": {
+        "max_attempts": 2,
+        "attempt_cap_s": "required in campaign protocol configuration",
+        "retry": "existing transient classes only"
+      },
+      "chain_policy": "prepared_chain_identity_v1",
+      "campaign_observation_profile": "canonical_af2_binder_aligned",
+      "target_input": "protocol.target_panel"
+    },
+    "protenix_complex_prediction": {
+      "kind": "complex_prediction",
+      "kind_meaning": "Official Protenix fold of all prepared target chains and one binder",
+      "role": "advisory_observation",
+      "strict_or_SU": false,
+      "execution_family": "observation_protenix",
+      "evaluator_family": "protenix",
+      "predictor": {
+        "implementation": "unchanged official Protenix runner/inference.py",
+        "revision": "4c355be4553512f72453ecbfb65e69f4c35d1413",
+        "conditioning": "target homology MSA plus binder query-only; no templates, no paired MSA or design-pose conditioning",
+        "models": {
+          "protenix-v2": {
+            "cycles": 10,
+            "diffusion_steps": 200
+          },
+          "protenix_mini_default_v0.5.0": {
+            "cycles": 4,
+            "diffusion_steps": 5
+          }
+        },
+        "ranking": "official sorted_by_ranking_score"
+      },
+      "sample_budget": {
+        "seeds": [
+          101
+        ]
+      },
+      "sample_models": [
+        "protenix-v2",
+        "protenix_mini_default_v0.5.0"
+      ],
+      "default_sample_models": [
+        "protenix-v2"
+      ],
+      "primary_model": "protenix-v2",
+      "samples_per_seed": 5,
+      "native_metric_prefix": "protenix",
+      "contact_definition": {
+        "heavy_atom_contact_A": 5,
+        "interface_residue_A": 10,
+        "source": "Coordinate diagnostics against the frozen design pose; no experimental binding claim"
+      },
+      "pose_reference": "frozen design metric reference; no prediction used as predictor input",
+      "R_support_without_qualified_policy": "inconclusive_or_unavailable",
+      "pose_policy": null,
+      "attempts": {
+        "max_attempts": 2,
+        "attempt_cap_s": "required in campaign protocol configuration",
+        "retry": "existing transient classes only"
+      },
+      "chain_policy": "prepared_chain_identity_v1",
+      "campaign_observation_profile": "canonical_af2_binder_aligned"
+    },
+    "boltz2_complex_prediction": {
+      "kind": "complex_prediction",
+      "kind_meaning": "Independent fold of the prepared target assembly and binder; historical complex_prediction enum retained",
+      "role": "advisory_observation",
+      "strict_or_SU": false,
+      "execution_family": "observation_boltz2",
+      "evaluator_family": "boltz2",
+      "chain_policy": "prepared_chain_identity_v1",
+      "campaign_observation_profile": "canonical_af2_binder_aligned",
+      "predictor": {
+        "model": "Boltz-2",
+        "implementation": "official boltz predict",
+        "conditioning": "target MSA plus binder single-sequence; no templates or design-pose conditioning",
+        "recycling_steps": 3,
+        "sampling_steps": 200,
+        "diffusion_samples_per_seed": 1,
+        "affinity_head": "not used: protein-protein binder"
+      },
+      "sample_budget": {"seeds": [0]},
+      "sample_models": ["boltz2"],
+      "default_sample_models": ["boltz2"],
+      "primary_model": "boltz2",
+      "native_metric_prefix": "boltz2",
+      "target": "Prepared physical target chains; current MSA adapter supports one chain or identical-sequence homomers",
+      "contact_definition": {
+        "heavy_atom_contact_A": 5.0,
+        "interface_residue_A": 10.0,
+        "source": "DockQ Fnat/iRMS/LRMS conventions applied against the frozen design pose (design_agreement_DockQ)"
+      },
+      "pose_reference": "frozen design metric reference of the molecule's canonical primary L input (never an L or R prediction)",
+      "R_support_without_qualified_policy": "inconclusive_or_unavailable",
+      "pose_policy": null,
+      "attempts": {
+        "max_attempts": 2,
+        "attempt_cap_s": "required in campaign protocol configuration",
+        "retry": "existing transient classes only"
+      }
+    },
+    "proton_energy_decomposition": {
+      "kind": "energy_decomposition",
+      "decision": "interface_linkage_diagnostic",
+      "role": "advisory_observation",
+      "strict_or_SU": false,
+      "execution_family": null,
+      "source": "native Proton arm receipt interface_linkage_diagnostic {self, binder_neighbors, target_neighbors} and selective_energy",
+      "consistency": {"sum_equals_selective_energy_abs_tol": 1e-06},
+      "meaning": "model-internal conditional-gap decomposition on fixed tables; never binding free energy, a hard gate or a pH prediction",
+      "gpu_h": 0.0
+    }
+  },
+  "r_pose_profiles": {
+    "r_pose_heuristic_cr050_dockq023_v1": {
+      "status": "named_heuristic_not_enabled_by_default",
+      "contact_recovery_min": 0.5,
+      "design_agreement_DockQ_min": 0.23,
+      "binder_plddt_min": null,
+      "binder_plddt_rule": "null: low_binder_confidence is never assigned by this profile",
+      "same_region_rule": "at least one shared design-interface target residue under the selected permutation",
+      "aggregate": "unanimous_all_planned_samples_v1",
+      "meaning": "Design-agreement heuristic only. Not a known-answer pose, binding call or R qualification."
+    },
+    "design_pose_support_v1": {
+      "status": "fixed_support_criterion",
+      "rule": "design_pose_support_v1",
+      "models": {
+        "esmfold2_full": {"iptm_min": 0.5, "binder_plddt_min": 70, "ca8_jaccard_min": 0.4},
+        "esmfold2_fast": {"iptm_min": 0.5, "binder_plddt_min": 70, "ca8_jaccard_min": 0.4}
+      },
+      "not_available_in_trex": {
+        "boltz2": {"iptm_min": 0.6, "recall_min": 0.5, "reason": "no T-REX Boltz-2 observation backend"}
+      },
+      "min_supporting_models": 2,
+      "af2_gate": {
+        "rule": "design_pose_af2_gate_v1",
+        "status": "AF2 counts as one support model when the canonical L of the design passes this gate",
+        "applies_to": "originals: every T-REX campaign design, redesign roots included, is assessed as an original",
+        "binder_plddt_min": 80,
+        "ipsae_min": 0.30,
+        "ipsae_pae_cutoff_A": 15.0,
+        "contact_cutoff_A": 5.0,
+        "iptm_min_original": 0.80,
+        "scrmsd_max_original_exclusive": 2.5,
+        "definitions": {
+          "binder_plddt": "canonical L pLDDT (binder mean, 0-100)",
+          "ipsae_min": "min of ipSAE binder->whole trimer and trimer->binder from the canonical L PAE (af2_confidence.npz pae_A), DunbrackLab/ColabDesign formula: max over rows of mean 1/(1+(PAE/d0)^2) over PAE < 15 A, d0 = max(1, 1.24*(max(27,n)-15)^(1/3) - 1.8)",
+          "iptm": "canonical L ipTM (missing fails)",
+          "scrmsd": "canonical L binder_scRMSD: binder CA RMSD after the target fit, minimum over the C3 cyclic images (target frame; used only when the row carries the self-aligned diagnostic bin); missing reads 99",
+          "key_contact": "key_ok = (not parent_key_contact) or key_contact == 1, where key_contact = every target hotspot (target constraint, prediction numbering) or one C3 cyclic image of them has a heavy atom within 5 A (inclusive) of a binder heavy atom in the canonical L prediction, and parent_key_contact = the design's own L key contact for an original; key_contact is computed and reported",
+          "order": "pLDDT, ipSAE presence, key contact, ipSAE, ipTM, scRMSD; the first failure is reported"
+        },
+        "not_applied": {
+          "parent_ipsae_delta": "original_fallback none: no parent ipSAE for originals",
+          "recall_min_variants": "variants only",
+          "liabilities_and_sequence_novelty": "length/Cys/homopolymer liabilities and sequence novelty are separate list-eligibility checks, not part of this gate; left out of the AF2 support count"
+        },
+        "source": "trex/observations/r_pose.py af2_gate, ipsae_both, key_contact; thresholds in this gate"
+      },
+      "definitions": {
+        "iptm": "ESMFold2 prediction.iptm of the whole target+binder complex (receipt native_iptm_all_chains)",
+        "binder_plddt": "mean binder pLDDT x 100",
+        "ca8_jaccard": "Jaccard of target residues (whole trimer, selected chain permutation) whose CA is within 8 A (inclusive) of any binder CA, prediction vs frozen design pose; 0 when both sets are empty",
+        "comparison": "each value >= its minimum (inclusive); a missing value fails; a sample whose pose mapping failed is invalid, not a disagreement",
+        "per_sample": "verdict support | no_support | invalid; per-model aggregate over seeds and the AF2 support rule are campaign configuration (r_pose_policy.per_model_aggregate, r_pose_policy.af2_support_rule)", "majority_of_valid_seeds": "support / no_support by a strict majority of valid seeds; an even split or no valid seed is inconclusive and never counted as support"
+      },
+      "source": {
+        "thresholds": "models and min_supporting_models of this profile",
+        "rule": "trex/observations/r_pose.py support_verdict, support_summary",
+        "ca8_jaccard": "trex/observations/r_pose.py ca_site_jaccard (CA cutoff 8.0 A)"
+      },
+      "labels": "none: this profile defines no pose labels; pose_support stays inconclusive_or_unavailable",
+      "meaning": "Advisory support verdicts from independent structure predictors; not binding, pH or strict/SU evidence."
+    }
+  },
+  "geometry": {
+    "flags_definition_id": "c3_homotrimer_geometry_flags_v2",
+    "flags_definition": {
+      "contact_A": 4.5,
+      "contact_basis": "primary heavy-atom contact cutoff of the reference homotrimer analysis",
+      "overlap_severe_proxy_A": 2.0,
+      "missing_region": {"absent_mature_positions": [1, 2, 3, 4, 5], "anchor": "first observed residue (mature 6) N atom of each protomer", "reach_A": 19.0, "reach_basis": "5 residues x 3.8 A maximal CA-CA extension"},
+      "clefts": "configured hotspot cleft and its two C3 rotation images",
+      "structures": ["frozen_design_input", "canonical_L_prediction"]
+    },
+    "default_status_policy": "frozen design mapping error -> blocked; prediction-label or configuration error -> review_required (design flags kept); otherwise review_required; never clear without an explicitly selected automated rule profile or a human review",
+    "rule_profiles": {
+      "c3_homotrimer_geometry_rules_v1": {
+        "status": "opt_in_unqualified",
+        "blocked_if_any": [],
+        "clear_if_all": [],
+        "otherwise": "review_required",
+        "meaning": "Geometry diagnostics only; no hotspot, full-context or distance-based admission gate."
+      }
+    }
+  }
+}

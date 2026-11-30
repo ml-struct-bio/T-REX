@@ -1,7 +1,7 @@
 """Configuration contracts shared by the live-tick phases.
 
-The public names continue to be re-exported from :mod:`trex.live_tick` for
-backward compatibility.  Keeping the contracts here lets individual phases
+The public names are also re-exported from :mod:`trex.live_tick`.  Keeping the
+contracts here lets individual phases
 depend on configuration without importing the orchestration module.
 """
 
@@ -9,9 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..candidate_builder import BuilderConfig
 from ..critic import CriticCallConfig
-from ..lifecycle import LifecycleConfig
 from ..planner import PlannerCallConfig
 from ..selector import SelectorConfig
 from ..supervisor import SupervisorCallConfig
@@ -31,11 +29,6 @@ class FoldseekConfig:
     collapse_tm_score: float = 0.60
     timeout_seconds: int = 600
     whole_archive_window: int = 400
-    strict_tm08_diagnostic_enabled: bool = False
-    fine_tm_score: float = 0.80
-    fine_strict_window: int = 160
-    fine_min_strict: int = 4
-    fine_refresh_every_ticks: int = 5
     near_miss_refresh_every_ticks: int = 5
 
 
@@ -65,12 +58,15 @@ class LiveTickConfig:
     available_slots: int = 3
     worker_wall_gpu_count: int = 3
     window_size: int = 60
+    # When set (campaign runs), "recent" is the last this-many hours of wall time
+    # and recent rates use worker-wall GPU-h; None uses the 60-record window.
+    recent_window_h: float | None = None
     planner: PlannerCallConfig = PlannerCallConfig()
     supervisor: SupervisorCallConfig = SupervisorCallConfig()
     unified_reasoner: bool = False
     selector: SelectorConfig = SelectorConfig()
-    builder: BuilderConfig = BuilderConfig()
-    lifecycle: LifecycleConfig = LifecycleConfig()
+    unavailable_families: tuple[str, ...] = ()
+    # Critic guard config; unused: campaigns run no Critic (--enable-critic must be 0).
     critic: CriticCallConfig = CriticCallConfig()
     foldseek: FoldseekConfig = FoldseekConfig()
     sequence_dedup: SequenceDedupConfig = SequenceDedupConfig()

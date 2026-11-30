@@ -6,7 +6,7 @@ from trex.llm import create_client
 
 
 def test_public_namespace_exports_runtime():
-    assert trex.SCHEMA_VERSION == "v7.3.3-reward-guard"
+    assert not hasattr(trex, "SCHEMA_VERSION")
     assert callable(controller.main)
     assert callable(create_client)
 

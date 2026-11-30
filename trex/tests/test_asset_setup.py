@@ -176,7 +176,6 @@ def setup_fixture(tmp_path):
         "complexa": "checkpoints/complexa/complexa.ckpt",
         "af2": "checkpoints/af2/params_model_1.npz",
         "proteinmpnn": "checkpoints/proteinmpnn/v_48_020.pt",
-        "boltzgen": "checkpoints/boltzgen/fixture",
         "qwen": "checkpoints/Qwen3.6-27B-FP8/fixture",
         "targets": "targets/toy.txt",
     }
@@ -186,7 +185,7 @@ def setup_fixture(tmp_path):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b"synthetic asset")
         m["components"][key] = {"files": [entry(path)]}
-    backends = [tmp_path / name for name in ("complexa", "community", "bindcraft")]
+    backends = [tmp_path / name for name in ("complexa", "community")]
     for backend in backends:
         backend.mkdir()
     return root, m, backends, tmp_path / "env file.sh"
@@ -198,9 +197,9 @@ def test_configure_shared_af2_and_quoted_paths_idempotent(tmp_path, shared_check
     if shared_checkout:
         backends[1] = backends[0]
     assets.configure(root, m, *backends, env)
-    assert (
-        backends[0] / "community_models/ckpts/AF2/params_model_1.npz"
-    ).resolve() == (backends[2] / "params/params_model_1.npz").resolve()
+    source = (root / "checkpoints/af2/params_model_1.npz").resolve()
+    for backend in backends:
+        assert (backend / "community_models/ckpts/AF2/params_model_1.npz").resolve() == source
     assert "export TREX_TARGET_ASSET_ROOT='" in env.read_text()
     original = env.read_bytes()
     assets.configure(root, m, *backends, env)
@@ -209,8 +208,8 @@ def test_configure_shared_af2_and_quoted_paths_idempotent(tmp_path, shared_check
 
 def test_configure_checks_all_conflicts_before_writing(tmp_path):
     root, m, backends, env = setup_fixture(tmp_path)
-    collision = backends[2] / "params/params_model_1.npz"
-    collision.parent.mkdir()
+    collision = backends[1] / "community_models/ckpts/AF2/params_model_1.npz"
+    collision.parent.mkdir(parents=True)
     collision.write_bytes(b"old data")
     with pytest.raises(ValueError, match="mismatch"):
         assets.configure(root, m, *backends, env)
@@ -241,7 +240,7 @@ def test_real_manifest_is_portable_and_has_expected_components():
         "complexa",
         "af2",
         "proteinmpnn",
-        "boltzgen",
+        "boltzgen",  # The published immutable ZIP retains its historical asset inventory.
         "qwen",
         "targets",
         "colabdesign_bindcraft",
@@ -289,61 +288,6 @@ def test_real_manifest_is_portable_and_has_expected_components():
         ).read_bytes()
 
 
-def installed_colabdesign_fixture(tmp_path):
-    relative = "colabdesign/mpnn/weights_soluble/v_48_020.pkl"
-    # Deliberately not a serialized model: verification must only hash bytes.
-    data = b"not a pickle; verification must not execute it"
-    path = tmp_path / relative
-    path.parent.mkdir(parents=True)
-    path.write_bytes(data)
-    component = {
-        "package_version": "1.1.3",
-        "files": [entry("checkpoints/colabdesign_bindcraft/" + relative, data)],
-    }
-    return {"components": {"colabdesign_bindcraft": component}}, path
-
-
-def mock_package_metadata(monkeypatch, tmp_path, version="1.1.3"):
-    import types
-
-    calls = []
-
-    def run(command, **kwargs):
-        calls.append(command)
-        assert "-I" in command
-        assert "import colabdesign" not in command[-1]
-        return types.SimpleNamespace(
-            stdout=json.dumps({"version": version, "site": str(tmp_path)})
-        )
-
-    monkeypatch.setattr(assets.subprocess, "run", run)
-    return calls
-
-
-def test_verify_installed_colabdesign_weights_without_deserialization(
-    tmp_path, monkeypatch
-):
-    m, _ = installed_colabdesign_fixture(tmp_path)
-    calls = mock_package_metadata(monkeypatch, tmp_path)
-    python = tmp_path / "environment/bin/python"
-    assets.verify_bindcraft(m, python)
-    assert calls[0][0] == str(python)
-
-
-@pytest.mark.parametrize("failure", ["missing", "corrupt", "version"])
-def test_verify_installed_colabdesign_rejects_mismatch(tmp_path, monkeypatch, failure):
-    m, path = installed_colabdesign_fixture(tmp_path)
-    mock_package_metadata(
-        monkeypatch, tmp_path, "different" if failure == "version" else "1.1.3"
-    )
-    if failure == "missing":
-        path.unlink()
-    elif failure == "corrupt":
-        path.write_bytes(b"x" * path.stat().st_size)
-    with pytest.raises(ValueError):
-        assets.verify_bindcraft(m, tmp_path / "python")
-
-
 def test_documentation_fetch_and_import_preserve_notices_and_setup(tmp_path):
     import zipfile
 
@@ -379,7 +323,6 @@ def test_documentation_fetch_and_import_preserve_notices_and_setup(tmp_path):
         ("setup/serving_requirements.lock.txt", "config/trex/serving_requirements.lock.txt"),
         ("setup/complexa_requirements.lock.txt", "config/trex/complexa_requirements.lock.txt"),
         ("setup/bindcraft_requirements.lock.txt", "config/trex/bindcraft_requirements.lock.txt"),
-        ("setup/boltzgen_requirements.lock.txt", "config/trex/boltzgen_requirements.lock.txt"),
         ("setup/complexa-dependencies.patch", "external/patches/complexa-dependencies.patch"),
         ("setup/bindcraft-production.patch", "external/patches/bindcraft-production.patch"),
     ],

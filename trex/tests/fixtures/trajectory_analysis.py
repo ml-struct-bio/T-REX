@@ -5,6 +5,10 @@ from pathlib import Path
 from typing import Any
 from trex.success_criteria import is_strict_success
 
+#: Two mount spellings of the same storage; a path recorded under one also matches the other.
+MOUNT_ALIASES = ("/storage/", "/mnt/storage/")
+
+
 def _path_aliases(path: str | Path) -> set[str]:
     p = Path(path)
     aliases = {str(p)}
@@ -12,11 +16,12 @@ def _path_aliases(path: str | Path) -> set[str]:
         aliases.add(str(p.resolve()))
     except OSError:
         pass
+    first, second = MOUNT_ALIASES
     for alias in tuple(aliases):
-        if alias.startswith("/tigress/"):
-            aliases.add("/projects/" + alias[len("/tigress/"):])
-        elif alias.startswith("/projects/"):
-            aliases.add("/tigress/" + alias[len("/projects/"):])
+        if alias.startswith(first):
+            aliases.add(second + alias[len(first):])
+        elif alias.startswith(second):
+            aliases.add(first + alias[len(second):])
     return aliases
 
 

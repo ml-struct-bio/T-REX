@@ -1,12 +1,23 @@
 """OpenAI (GPT) LLM client. Also works with any OpenAI-compatible API."""
 
 import json
+import os
+import time
 import uuid
 from typing import List, Optional
 
 from openai import OpenAI
 
 from .base import LLMClient, LLMResponse, ToolCall
+
+
+class OpenAIResponseError(RuntimeError):
+    """A failed provider response with observed attempts and unknown usage kept explicit."""
+
+    def __init__(self, message, *, failure_kind, attempt_count, usage=None):
+        super().__init__(message)
+        self.usage = {"input_tokens": None, "output_tokens": None, "cost_usd": None,
+                      **(usage or {}), "failure_kind": failure_kind, "attempt_count": attempt_count}
 
 
 def _convert_tools_to_openai(tools: List[dict]) -> List[dict]:
@@ -108,15 +119,22 @@ class OpenAIClient(LLMClient):
         base_url: Optional[str] = None,
         api_key: Optional[str] = None,
         enable_thinking: bool = False,
+        capture_thinking: bool = False,
+        check_local_context: bool = False,
         **kwargs,
     ):
         super().__init__(model)
         self.enable_thinking = enable_thinking
+        self.capture_thinking = capture_thinking
+        self.check_local_context = check_local_context
         client_kwargs = {}
         if base_url:
             client_kwargs["base_url"] = base_url
         if api_key:
             client_kwargs["api_key"] = api_key
+        self.timeout = float(kwargs.get("timeout", 300))
+        self.max_retries = int(kwargs.pop("max_retries", 1))
+        kwargs["max_retries"] = 0
         client_kwargs.update(kwargs)
         self.client = OpenAI(**client_kwargs)
 
@@ -129,7 +147,10 @@ class OpenAIClient(LLMClient):
         temperature: Optional[float] = None,
     ) -> LLMResponse:
         oai_messages = _convert_messages_to_openai(messages, system)
-        effective_max = max(max_tokens, 8192) if self.enable_thinking else max_tokens
+        # The plain OpenAI-compatible client raises the output floor when thinking
+        # is requested; the qualified local-Qwen transport keeps the exact budget.
+        effective_max = (max(max_tokens, 8192) if self.enable_thinking and not self.check_local_context
+                         else max_tokens)
 
         kwargs = {
             "model": self.model,
@@ -140,12 +161,88 @@ class OpenAIClient(LLMClient):
             kwargs["temperature"] = float(temperature)
         if tools:
             kwargs["tools"] = _convert_tools_to_openai(tools)
-        if self.enable_thinking:
+        if self.check_local_context:
+            # Qualified local-Qwen transport: explicit flag on every request.
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": self.enable_thinking}}
+        elif self.enable_thinking:
+            # Plain OpenAI-compatible client: Qwen/vLLM flag only when requested;
+            # other OpenAI-compatible endpoints never receive chat_template_kwargs.
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
 
-        resp = self.client.chat.completions.create(**kwargs)
+        from ..execution.deadline import remaining_call_seconds
+        started = time.monotonic()
+        context_budget = None
+        if self.check_local_context:
+            from .context_guard import check_context
+            context_budget = check_context(
+                self.client.base_url, model=self.model, messages=oai_messages,
+                max_tokens=max_tokens, enable_thinking=self.enable_thinking,
+                timeout=remaining_call_seconds(self.timeout), tools=kwargs.get("tools"),
+            )
+        for attempt in range(self.max_retries + 1):
+            kwargs["timeout"] = remaining_call_seconds(self.timeout - (time.monotonic() - started))
+            provider_budget = None
+            provider_token = None
+            attempt_usage = None
+            failure = None
+            invoked = False
+            try:
+                if os.environ.get("TREX_PROVIDER_BUDGET_ROOT"):
+                    from ..execution.provider_budget import ProviderBudget
+                    provider_budget = ProviderBudget(os.environ["TREX_PROVIDER_BUDGET_ROOT"])
+                    provider_token = provider_budget.reserve(
+                        # Bound model-visible content, as the Claude transport
+                        # does; JSON escaping is not additional prompt content.
+                        prompt="\n".join(m["content"] if isinstance(m.get("content"), str)
+                                         else json.dumps(m.get("content"), ensure_ascii=False)
+                                         for m in oai_messages) +
+                               (json.dumps(kwargs["tools"], ensure_ascii=False) if tools else ""),
+                        max_output_tokens=effective_max)
+                invoked = True
+                resp = self.client.chat.completions.create(**kwargs)
+                if resp is None:
+                    raise OpenAIResponseError("Provider returned an empty response",
+                        failure_kind="provider_error", attempt_count=attempt + 1)
+                reported = getattr(resp, "usage", None)
+                attempt_usage = {
+                    "input_tokens": getattr(reported, "prompt_tokens", None),
+                    "output_tokens": getattr(reported, "completion_tokens", None),
+                    # Local serving has no API-dollar receipt. Unknown is not $0.
+                    "cost_usd": None,
+                    "resolved_models": [getattr(resp, "model", None)],
+                }
+                for detail, key in (("prompt_tokens_details", "cached_tokens"),
+                                    ("completion_tokens_details", "reasoning_tokens")):
+                    native = getattr(reported, detail, None)
+                    value = getattr(native, key, None)
+                    if value is not None:
+                        attempt_usage[key] = value
+                break
+            except Exception as exc:
+                from .local_server import owned_server_stop_requested
+                if invoked and self.check_local_context and owned_server_stop_requested():
+                    stopped = OpenAIResponseError("Owned local model server stopped during campaign shutdown",
+                        failure_kind="stopped", attempt_count=attempt + 1, usage=attempt_usage)
+                    failure = f"{type(stopped).__name__}: {stopped}"
+                    raise stopped from exc
+                failure = f"{type(exc).__name__}: {exc}"
+                if attempt == self.max_retries or type(exc).__name__ not in {
+                    "APITimeoutError", "APIConnectionError", "RateLimitError", "InternalServerError"}:
+                    raise
+            except BaseException as exc:
+                failure = f"{type(exc).__name__}: {exc}"
+                raise
+            finally:
+                if provider_token:
+                    provider_budget.finish(provider_token, usage=attempt_usage, failure=failure)
+        if self.check_local_context:
+            # Loopback served alias must match exactly; provider APIs may return
+            # dated snapshot names, so other endpoints are not checked here.
+            if resp.model != self.model:
+                raise ValueError(f"Model substitution: requested {self.model}, observed {resp.model}")
         choice = resp.choices[0]
-        thinking_text = getattr(choice.message, "reasoning", None) or ""
+        thinking_text = (getattr(choice.message, "reasoning", None)
+                         or getattr(choice.message, "reasoning_content", None) or "")
 
         # Parse tool calls
         tool_calls = []
@@ -157,36 +254,41 @@ class OpenAIClient(LLMClient):
                     arguments=json.loads(tc.function.arguments),
                 ))
 
+        usage = {
+            # Missing provider counts stay unknown (None), never zero.
+            "input_tokens": getattr(resp.usage, "prompt_tokens", None) if resp.usage else None,
+            "output_tokens": getattr(resp.usage, "completion_tokens", None) if resp.usage else None,
+            "resolved_models": [resp.model],
+            "stop_reason": choice.finish_reason,
+            "thinking_enabled": self.enable_thinking,
+            "context_budget": context_budget,
+            "reasoning_text": thinking_text if self.capture_thinking else "",
+            "attempt_count": attempt + 1,
+        }
+        if choice.finish_reason == "content_filter":
+            usage["failure_kind"] = "refusal"
+        elif choice.finish_reason == "length":
+            usage["failure_kind"] = "truncation"
+        if self.check_local_context:
+            # The loopback served alias was checked above. That alone does not
+            # establish the checkpoint: identity is verified only when the
+            # launcher verified the weights manifest and exported its digest.
+            from ..provenance import model_digest_from_env
+            digest = model_digest_from_env()
+            usage.update(provider="vllm", requested_model=self.model,
+                         resolved_model=resp.model,
+                         resolved_model_status="verified" if digest else "served_alias_only",
+                         model_identity_basis="local_response_model_exact_match",
+                         model_weights_digest=digest,
+                         checkpoint_identity_basis=(
+                             "weights_manifest_content_sha256" if digest
+                             else "unverified_no_weights_manifest_digest"))
+
         return LLMResponse(
             text=choice.message.content or "",
             tool_calls=tool_calls,
-            stop_reason="tool_use" if tool_calls else "end_turn",
+            stop_reason="tool_use" if tool_calls else (choice.finish_reason or "end_turn"),
             model=resp.model,
-            usage={
-                "input_tokens": resp.usage.prompt_tokens,
-                "output_tokens": resp.usage.completion_tokens,
-            } if resp.usage else None,
+            usage=usage,
             thinking=thinking_text,
         )
-
-    def format_tool_result(self, tool_call: ToolCall, result: str) -> dict:
-        # Return in canonical (Anthropic) format — conversion happens in chat()
-        return {
-            "type": "tool_result",
-            "tool_use_id": tool_call.id,
-            "content": result,
-        }
-
-    def format_assistant_message(self, response: LLMResponse) -> dict:
-        # Store in canonical (Anthropic) format — conversion happens in chat()
-        content = []
-        if response.text:
-            content.append({"type": "text", "text": response.text})
-        for tc in response.tool_calls:
-            content.append({
-                "type": "tool_use",
-                "id": tc.id,
-                "name": tc.name,
-                "input": tc.arguments,
-            })
-        return {"role": "assistant", "content": content}

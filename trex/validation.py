@@ -21,8 +21,12 @@ from pathlib import Path
 from typing import Iterable
 
 from Bio.PDB import PDBParser
+import yaml
 
 from .capability_registry import default_registry
+# The one transient-error rule lives in the stdlib-only identity module
+# (storage_write applies it too); re-exported here for this module and its callers.
+from .identity import transient_failure  # noqa: F401
 from .provenance import verify_model_manifest
 from .resource_paths import publication_data_path
 
@@ -36,8 +40,10 @@ TARGET_REGISTRY = publication_data_path(REPO_ROOT, "config/targets/registry.json
 TARGET_ASSET_MANIFEST = publication_data_path(
     REPO_ROOT, "config/targets/assets.sha256.json"
 )
-PRODUCTION_STACK = publication_data_path(
-    REPO_ROOT, "config/reproducibility/production_stack.json"
+# Reviewed native-backend overlay pins (Complexa AF2 strictness/events)
+# required by the campaign AF2 settings.
+CAMPAIGN_STACK = publication_data_path(
+    REPO_ROOT, "config/reproducibility/campaign_stack.json"
 )
 AF2_ASSET_MANIFEST = publication_data_path(
     REPO_ROOT, "config/reproducibility/af2_parameters_manifest.json"
@@ -46,8 +52,6 @@ PROTEINMPNN_ASSET_MANIFEST = publication_data_path(
     REPO_ROOT, "config/reproducibility/proteinmpnn_weights_manifest.json"
 )
 DEFAULT_FAMILIES = (
-    "bindcraft",
-    "boltzgen",
     "complexa_beam",
     "complexa_best_of_n",
     "complexa_fk_steering",
@@ -55,7 +59,7 @@ DEFAULT_FAMILIES = (
     "proteinmpnn_redesign",
     "structure_refilter",
 )
-INSTALLATION_VALIDATION_SCHEMA_VERSION = "trex.installation-validation.v1"
+INSTALLATION_VALIDATION_SCHEMA = "trex.installation-validation"
 
 
 @dataclass(frozen=True)
@@ -64,10 +68,19 @@ class Check:
     status: str
     detail: str
     required: bool = True
+    # The check failed because of a transient error (see transient_failure), so the same
+    # input may pass on retry; a start whose failures are all transient exits 1, not 4.
+    transient: bool = False
 
     @property
     def passed(self) -> bool:
         return self.status == "ok" or not self.required
+
+
+def selected_stack_path() -> Path:
+    from .campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    return CAMPAIGN_STACK
 
 
 def _env_path(name: str, default: Path | None = None) -> Path | None:
@@ -163,11 +176,16 @@ def _equivalent_source_checks(
             detail = (
                 f"tree={observed or '<unavailable>'} expected={expected} "
                 f"tracked_source_unchanged={diff.returncode == 0}"
+                + (f" git_diff_exit={diff.returncode} stderr={diff.stderr.strip()[:500]}"
+                   if diff.returncode > 1 else "")
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            ok, detail = False, str(exc)
+            ok, detail, transient = False, str(exc), transient_failure(exc)
+        else:
+            transient = False
         checks.append(
-            Check(f"{component} source {relative}", "ok" if ok else "fail", detail)
+            Check(f"{component} source {relative}", "ok" if ok else "fail", detail,
+                  transient=not ok and transient)
         )
     return checks
 
@@ -266,7 +284,8 @@ def _target_checks(
             for chain in model
         }
     except Exception as exc:
-        checks.append(Check("PDB parse", "fail", f"{type(exc).__name__}: {exc}"))
+        checks.append(Check("PDB parse", "fail", f"{type(exc).__name__}: {exc}",
+                            transient=transient_failure(exc)))
         return checks, config, pdb, expected_id
 
     missing_chains = [chain for chain in chains if chain not in residues_by_chain]
@@ -316,6 +335,60 @@ def _target_checks(
     return checks, config, pdb, expected_id
 
 
+def _complexa_target_check(repo, config, pdb, target_id, *, required, config_dir=None):
+    """Check the native target actually selected by generation.task_name.
+
+    The controller's JSON/PDB checks alone cannot validate a separate native
+    registry. Read it without rewriting either target or backend settings.
+    """
+    try:
+        from .backends.complexa_config import config_directory
+        registry_path = (config_dir if config_dir is not None else config_directory(repo)) / "targets/targets_dict.yaml"
+        registry = yaml.safe_load(registry_path.read_text())
+        entry = registry["target_dict_cfg"][target_id]
+        # Hydra resolves the fallback expression even when target_path is supplied.
+        for field in ('source', 'target_filename'):
+            if not isinstance(entry.get(field), str) or not entry[field]:
+                raise ValueError(f'missing native Hydra field: {field}')
+        if 'pdb_id' not in entry:
+            raise ValueError('missing native Hydra field: pdb_id (null is allowed)')
+        constraint = json.loads(config.read_text())
+        lengths = entry.get("binder_length")
+        if not (isinstance(lengths, list) and len(lengths) == 2
+                and all(type(n) is int and n > 0 for n in lengths)
+                and lengths[0] <= lengths[1]):
+            raise ValueError("missing or invalid native binder_length")
+        native_path = entry.get("target_path")
+        if native_path:
+            native_pdb = Path(native_path)
+        else:
+            native_pdb = Path("assets/target_data") / entry["source"] / (entry["target_filename"] + ".pdb")
+        if not native_pdb.is_absolute():
+            native_pdb = repo / native_pdb
+        if _sha256(native_pdb) != _sha256(pdb):
+            raise ValueError("native target PDB differs from campaign PDB")
+        if set(entry.get("hotspot_residues") or []) != set(constraint.get("hotspots") or []):
+            raise ValueError("native hotspots differ from campaign hotspots")
+        model = PDBParser(QUIET=True).get_structure("native_target", str(pdb))[0]
+        residues = {(c.id, r.id[1]) for c in model for r in c if r.id[0] == " "}
+        expected = {r for r in residues if r[0] in constraint["chain_ids"]}
+        selected = set()
+        for segment in entry["target_input"].split(","):
+            match = re.fullmatch(r"([A-Za-z0-9])([0-9]+)-([0-9]+)", segment.strip())
+            if not match:
+                raise ValueError("unsupported native target_input; verify residue mapping explicitly")
+            chain, start, end = match.groups()
+            selected.update(r for r in residues if r[0] == chain and
+                            int(start) <= r[1] <= int(end))
+        if selected != expected:
+            raise ValueError("native target_input differs from configured campaign chains/residues")
+        return Check("Complexa native target", "ok", f"{target_id}: PDB, hotspots, residue selection and binder_length verified")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError) as exc:
+        return Check("Complexa native target", "fail" if required else "warn",
+                     f"{target_id}: {type(exc).__name__}: {exc}; check configs/targets/targets_dict.yaml",
+                     required=required, transient=transient_failure(exc))
+
+
 def validate_install(
     *,
     target: str,
@@ -331,7 +404,7 @@ def validate_install(
 ) -> list[Check]:
     """Return all preflight checks; callers decide how to render failures."""
     families = _family_set(enabled_families)
-    checks, _, _, _ = _target_checks(
+    checks, resolved_config, resolved_pdb, resolved_id = _target_checks(
         target,
         target_config=target_config,
         target_pdb=target_pdb,
@@ -388,16 +461,18 @@ def validate_install(
             cap = registry.get(family)
             if cap is None or cap.preflight is None:
                 continue
+            transient = False
             try:
                 ok, detail = cap.preflight()
             except Exception as exc:  # noqa: BLE001 - operator hook boundary.
-                ok, detail = False, f"{type(exc).__name__}: {exc}"
+                ok, detail, transient = False, f"{type(exc).__name__}: {exc}", transient_failure(exc)
             checks.append(
                 Check(
                     f"{family} adapter preflight",
                     "ok" if ok else ("fail" if require_backends else "warn"),
                     detail,
                     required=require_backends,
+                    transient=transient,
                 )
             )
 
@@ -419,8 +494,8 @@ def validate_install(
             required=require_backends,
         )
     )
-    if verify_backend_revisions and PRODUCTION_STACK.is_file():
-        tool_stack = json.loads(PRODUCTION_STACK.read_text()).get("components", {})
+    if verify_backend_revisions and selected_stack_path().is_file():
+        tool_stack = json.loads(selected_stack_path().read_text()).get("components", {})
         for label, executable, component in (
             ("Foldseek version", foldseek, "foldseek"),
             ("MMseqs2 version", mmseqs, "mmseqs2"),
@@ -439,19 +514,20 @@ def validate_install(
                 detail = (observed.stdout or observed.stderr).strip()
                 ok = observed.returncode == 0 and bool(expected) and expected in detail
             except (OSError, subprocess.SubprocessError) as exc:
-                ok, detail = False, str(exc)
+                ok, detail, transient = False, str(exc), transient_failure(exc)
+            else:
+                transient = False
             checks.append(
                 Check(
                     label,
                     "ok" if ok else "fail",
                     f"expected={expected or '<missing>'} observed={detail or '<unavailable>'}",
+                    transient=not ok and transient,
                 )
             )
 
     need_complexa = any(family.startswith("complexa_") for family in families)
     need_af2 = bool({"structure_refilter", "proteinmpnn_redesign"} & families)
-    need_bindcraft = "bindcraft" in families
-    need_boltzgen = "boltzgen" in families
     complexa = _env_path(
         "TREX_COMPLEXA_REPO", REPO_ROOT / "external" / "Proteina-Complexa"
     )
@@ -460,13 +536,6 @@ def validate_install(
         "TREX_COMPLEXA_PYTHON",
         complexa / ".venv" / "bin" / "python" if complexa else None,
     )
-    bindcraft = _env_path("TREX_BINDCRAFT_REPO", REPO_ROOT / "external" / "BindCraft")
-    bindcraft_env = _env_path(
-        "TREX_BINDCRAFT_ENV",
-        bindcraft / ".venv" if bindcraft else None,
-    )
-    boltzgen = _env_path("TREX_BOLTZGEN_REPO", REPO_ROOT / "external" / "BoltzGen")
-    boltzgen_bin = _env_path("TREX_BOLTZGEN_BIN")
 
     def path_check(
         name: str, path: Path | None, required: bool, kind: str = "exists"
@@ -487,6 +556,12 @@ def validate_install(
         )
 
     path_check("Proteina-Complexa checkout", complexa, need_complexa)
+    if need_complexa and complexa and resolved_config and resolved_pdb and resolved_id:
+        if require_backends:
+            from .campaign_profiles import goal_profile
+            goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+        checks.append(_complexa_target_check(complexa, resolved_config, resolved_pdb,
+                                            resolved_id, required=require_backends))
     path_check(
         "Proteina-Complexa env.sh",
         complexa / "env.sh" if complexa else None,
@@ -549,6 +624,7 @@ def validate_install(
                     "fail" if require_backends else "warn",
                     str(exc),
                     required=require_backends,
+                    transient=transient_failure(exc),
                 )
             )
         else:
@@ -567,98 +643,80 @@ def validate_install(
     if "proteinmpnn_redesign" in families:
         manifest_check("ProteinMPNN weights", mpnn_root, PROTEINMPNN_ASSET_MANIFEST)
 
-    path_check(
-        "BindCraft checkout",
-        bindcraft / "bindcraft.py" if bindcraft else None,
-        need_bindcraft,
-        "file",
-    )
-    path_check(
-        "BindCraft Python",
-        bindcraft_env / "bin" / "python" if bindcraft_env else None,
-        need_bindcraft,
-        "exec",
-    )
-    path_check("BoltzGen checkout", boltzgen, need_boltzgen)
-    path_check("BoltzGen executable", boltzgen_bin, need_boltzgen, "exec")
-
     if require_model:
-        controller_python = _env_path("TREX_CONTROLLER_PYTHON")
-        checks.append(
-            Check(
-                "campaign serving/controller Python",
-                "ok"
-                if controller_python
-                and controller_python.is_file()
-                and os.access(controller_python, os.X_OK)
-                else "fail",
-                str(controller_python) if controller_python else "not configured",
-            )
-        )
-        model_path = _env_path("TREX_QWEN_MODEL_PATH")
-        model_manifest = _env_path(
-            "TREX_MODEL_MANIFEST",
-            publication_data_path(
-                REPO_ROOT, "config/trex/qwen3_6_27b_fp8_model_manifest.json"
-            ),
-        )
-        checks.append(
-            Check(
-                "Qwen model directory",
-                "ok" if model_path and model_path.is_dir() else "fail",
-                str(model_path) if model_path else "not configured",
-            )
-        )
-        checks.append(
-            Check(
-                "Qwen model manifest",
-                "ok" if model_manifest and model_manifest.is_file() else "fail",
-                str(model_manifest) if model_manifest else "not configured",
-            )
-        )
-        if (
-            model_path
-            and model_path.is_dir()
-            and model_manifest
-            and model_manifest.is_file()
-        ):
-            try:
-                digest = verify_model_manifest(
-                    model_path,
-                    json.loads(model_manifest.read_text()),
-                    verify_content=verify_checkpoint_content,
-                )
-            except Exception as exc:
-                checks.append(
-                    Check("Qwen model manifest verification", "fail", str(exc))
-                )
+        from .campaign_profiles import goal_profile
+        goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+        from .llm.claude_cli_client import cli_metadata, DEFAULT_MODEL
+        from .llm.registry import detect_provider
+        controller_python = _env_path("TREX_CONTROLLER_PYTHON") or Path(sys.executable)
+        checks.append(Check("campaign controller Python",
+                            "ok" if controller_python.is_file() and os.access(controller_python, os.X_OK) else "fail",
+                            str(controller_python)))
+        try:
+            provider = detect_provider(os.environ.get("TREX_LLM_MODEL", DEFAULT_MODEL))
+            if provider == "vllm":
+                from .llm.registry import local_qwen_metadata
+                metadata = local_qwen_metadata()
+                checks.append(Check("local Qwen model", "ok", metadata["content_sha256"] or "external loopback model identity verified"))
+                import importlib.util
+                for module in ("openai", "httpx"):
+                    checks.append(Check(f"Qwen transport {module}", "ok" if importlib.util.find_spec(module) else "fail", "install trex-binder-design[qwen]"))
+                server = json.loads(os.environ.get("TREX_LOCAL_SERVER_CONFIG", "{}"))
+                if server:
+                    executable = Path(server["python"])
+                    checks.append(Check("Qwen serving Python", "ok" if executable.is_file() and os.access(executable, os.X_OK) else "fail", str(executable)))
+                    probe = subprocess.run([str(executable), "-c",
+                        "import importlib.util; assert importlib.util.find_spec('vllm'), 'vllm not installed'"],
+                        capture_output=True, text=True, timeout=15)
+                    checks.append(Check("Qwen serving vLLM", "ok" if probe.returncode == 0 else "fail",
+                        str(executable) if probe.returncode == 0 else probe.stderr[-500:]))
+            elif provider == "claude_cli":
+                metadata = cli_metadata()
+                checks.append(Check("Claude Code subscription", "ok",
+                                    f"{metadata['cli_version']} / {metadata['auth_method']} / {metadata['binary']}"))
             else:
-                checks.append(Check("Qwen model manifest verification", "ok", digest))
+                # Provider routing outside campaign profiles: declared only;
+                # account, endpoint and model identity are not verified here.
+                checks.append(Check("decision model provider", "ok",
+                                    f"{provider}: {os.environ.get('TREX_LLM_MODEL')} (routing outside campaign profiles; unverified)"))
+        except Exception as exc:
+            checks.append(Check("decision model availability", "fail", str(exc),
+                                transient=transient_failure(exc)))
 
     if verify_backend_revisions:
-        if not PRODUCTION_STACK.is_file():
+        stack_path = selected_stack_path()
+        if not stack_path.is_file():
             checks.append(
                 Check(
                     "production stack manifest",
                     "fail",
-                    f"not found: {PRODUCTION_STACK}",
+                    f"not found: {stack_path}",
                 )
             )
             return checks
-        stack = json.loads(PRODUCTION_STACK.read_text())
+        stack = json.loads(stack_path.read_text())
         paths = {
             "proteina_complexa": (complexa, need_complexa or need_af2),
             "proteina_complexa_community": (
                 legacy,
                 need_af2 or "proteinmpnn_redesign" in families,
             ),
-            "bindcraft": (bindcraft, need_bindcraft),
-            "boltzgen": (boltzgen, need_boltzgen),
         }
         for name, (path, enabled) in paths.items():
             if not enabled:
                 continue
             component = stack.get("components", {}).get(name, {})
+            # Pin the reviewed target-frame native-backend safety overlay, including
+            # untracked diagnostic helpers, without weakening CLI validation.
+            for relative, expected_sha in component.get("reviewed_source_sha256", {}).items():
+                source_path = (path / relative).resolve() if path else None
+                within_checkout = source_path is not None and source_path.is_relative_to(path.resolve())
+                observed_sha = _sha256(source_path) if within_checkout and source_path.is_file() else None
+                checks.append(Check(
+                    f"{name} reviewed source {relative}",
+                    "ok" if observed_sha == expected_sha else "fail",
+                    f"expected={expected_sha} observed={observed_sha or '<missing-or-outside-checkout>'}",
+                ))
             expected = component.get("git_commit")
             if path and path.is_dir() and expected:
                 observed = _git_head(path)
@@ -686,36 +744,6 @@ def validate_install(
                     )
                 )
                 checks.extend(equivalent_checks)
-            if name == "bindcraft" and path and path.is_dir():
-                component = stack.get("components", {}).get(name, {})
-                patch_name = component.get("patch")
-                expected_patch_sha = component.get("patch_file_sha256")
-                if patch_name and expected_patch_sha:
-                    patch_path = publication_data_path(REPO_ROOT, str(patch_name))
-                    observed_patch_sha = (
-                        _sha256(patch_path) if patch_path.is_file() else None
-                    )
-                    checks.append(
-                        Check(
-                            "bindcraft patch artifact",
-                            "ok"
-                            if observed_patch_sha == expected_patch_sha
-                            else "fail",
-                            f"expected={expected_patch_sha} "
-                            f"observed={observed_patch_sha or '<missing>'}",
-                        )
-                    )
-                expected_diff = component.get("production_tracked_diff_sha256")
-                if expected_diff:
-                    observed_diff = _git_diff_sha256(path)
-                    checks.append(
-                        Check(
-                            "bindcraft tracked patch",
-                            "ok" if observed_diff == expected_diff else "fail",
-                            f"expected={expected_diff} "
-                            f"observed={observed_diff or '<clean-or-unavailable>'}",
-                        )
-                    )
     return checks
 
 
@@ -766,7 +794,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "ok": not failed,
-                    "schema_version": INSTALLATION_VALIDATION_SCHEMA_VERSION,
+                    "schema": INSTALLATION_VALIDATION_SCHEMA,
                     "failure_count": len(failed),
                     "checks": [asdict(check) for check in checks],
                 },

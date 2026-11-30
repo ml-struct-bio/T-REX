@@ -1,0 +1,441 @@
+diff --git a/src/proteinfoundation/rewards/alphafold2_reward.py b/src/proteinfoundation/rewards/alphafold2_reward.py
+index cb033ed..6ff57ec 100644
+--- a/src/proteinfoundation/rewards/alphafold2_reward.py
++++ b/src/proteinfoundation/rewards/alphafold2_reward.py
+@@ -298,6 +298,8 @@ class AF2RewardModel(BaseRewardModel):
+                     logger.info("  %s: %.4f", k, v.item())
+             logger.info("total_reward: %.4f", reward_dict[TOTAL_REWARD_KEY].item())
+             logger.info("--------------------------------")
++            from proteinfoundation.rewards.evaluation_events import emit_protocol_receipt
++            emit_protocol_receipt(pdb_path, self, requires_grad=requires_grad, sequence=sequence)
+             return reward_dict
+ 
+         except Exception:
+diff --git a/src/proteinfoundation/rewards/base_reward.py b/src/proteinfoundation/rewards/base_reward.py
+index 9b51f39..976983b 100644
+--- a/src/proteinfoundation/rewards/base_reward.py
++++ b/src/proteinfoundation/rewards/base_reward.py
+@@ -19,6 +19,13 @@ from typing import Any
+ 
+ import torch
+ 
++from proteinfoundation.rewards.evaluation_events import (
++    AF2EvaluationError,
++    canonical_af2_metrics,
++    emit_af2_event,
++    strict_af2_verification,
++)
++
+ # Standard keys for reward model output. All models must return a dict with these keys.
+ REWARD_KEY = "reward"
+ GRAD_KEY = "grad"
+@@ -340,6 +347,17 @@ class CompositeRewardModel(BaseRewardModel):
+                 model_kwargs["output_pdb_path"] = output_path
+             try:
+                 result = model.score(pdb_path=pdb_path, requires_grad=requires_grad, **model_kwargs)
++                if name == "af2folding" or type(model).__name__ == "AF2RewardModel":
++                    if strict_af2_verification():
++                        canonical_af2_metrics(result)
++                        emit_af2_event(pdb_path, result=result, model=name)
++                    else:
++                        # Upstream behavior: progress observability never
++                        # changes the reward result.
++                        try:
++                            emit_af2_event(pdb_path, result=result, model=name)
++                        except Exception as progress_error:
++                            warnings.warn(f"Could not persist AF2 progress event: {progress_error}")
+                 model_results[name] = result
+                 if name in folding_keys_to_save and os.path.exists(output_path):
+                     refolded_pdb_paths[name] = output_path
+@@ -352,6 +370,15 @@ class CompositeRewardModel(BaseRewardModel):
+                     total_reward,
+                 )
+             except Exception as e:
++                if name == "af2folding" or type(model).__name__ == "AF2RewardModel":
++                    try:
++                        emit_af2_event(pdb_path, error=e, model=name)
++                    except Exception as progress_error:
++                        warnings.warn(f"Could not persist AF2 failure event: {progress_error}")
++                    if strict_af2_verification():
++                        raise AF2EvaluationError(
++                            f"AF2 verification failed for {pdb_path}: {type(e).__name__}: {e}"
++                        ) from e
+                 warnings.warn(f"Error computing reward from folding model '{name}': {e}")
+ 
+         # Phase 2: Run all non-folding models
+diff --git a/src/proteinfoundation/rewards/evaluation_events.py b/src/proteinfoundation/rewards/evaluation_events.py
+new file mode 100644
+index 0000000..a460fdb
+--- /dev/null
++++ b/src/proteinfoundation/rewards/evaluation_events.py
+@@ -0,0 +1,146 @@
++"""AF2 verification and durable, worker-local campaign progress.
++
++No GPU imports. Under the strict verification contract a failed verifier is
++not a reward (neither zero nor infinity): the caller raises before any
++ranking/resampling receives an invalid result. Without it, upstream
++warn-and-continue behavior is unchanged.
++"""
++
++import json
++import math
++import os
++import time
++from pathlib import Path
++
++# iPAE/31 is a normalized distance, not a probability. AF2's 64-bin PAE head
++# has its last bin center at 31.75 A, so the normalized maximum is 31.75/31.
++AF2_PAE_NORM_MAX = 31.75 / 31.0
++METRIC_RANGE_ATOL = 1e-6
++
++
++class AF2EvaluationError(RuntimeError):
++    """The AF2 verifier did not produce a complete finite observation."""
++
++
++def strict_af2_verification():
++    """Fail-closed AF2 verification is opted into by the launcher.
++
++    T-REX Complexa launches export TREX_AF2_STRICT_VERIFICATION=1. Any other
++    value keeps the upstream warn-and-continue reward behavior.
++    """
++    return os.environ.get("TREX_AF2_STRICT_VERIFICATION", "").strip() == "1"
++
++
++def canonical_af2_metrics(result):
++    rewards = result.get("reward") or {}
++    try:
++        metrics = {
++            "pLDDT": 100.0 * float(rewards["plddt_log"]),
++            "iPAE": float(rewards["i_pae"]),
++            "binder_scRMSD": float(rewards["rmsd"]),
++        }
++        total = float(result["total_reward"])
++    except (KeyError, TypeError, ValueError, RuntimeError) as exc:
++        raise AF2EvaluationError("AF2 result is missing scalar canonical metrics/reward") from exc
++    if not all(math.isfinite(x) for x in (*metrics.values(), total)):
++        raise AF2EvaluationError("AF2 result has non-finite canonical metrics/reward")
++    if not (0 <= metrics["pLDDT"] <= 100
++            and 0 <= metrics["iPAE"] <= AF2_PAE_NORM_MAX + METRIC_RANGE_ATOL
++            and metrics["binder_scRMSD"] >= 0):
++        raise AF2EvaluationError("AF2 result has out-of-range canonical metrics")
++    return metrics
++
++
++def emit_af2_event(pdb_path, *, result=None, error=None, model="af2folding"):
++    """Append and fsync one observation; no event is emitted without a configured path.
++
++    A worker-local append file avoids shared-archive writes. Template/search
++    protocol identity is supplied by the launcher and cannot be inferred from
++    metric values. Errors remain errors and never carry synthetic metrics.
++    """
++    event_path = os.environ.get("TREX_AF2_PROGRESS_JSONL")
++    if not event_path:
++        return
++    protocol_id = os.environ.get("TREX_AF2_PROGRESS_PROTOCOL_ID")
++    if not protocol_id:
++        raise AF2EvaluationError("Progress path configured without protocol identity")
++    candidate_id = os.environ.get("TREX_CANDIDATE_ID")
++    if not candidate_id:
++        raise AF2EvaluationError("Progress path configured without candidate identity")
++    payload = {
++        "schema_version": 1,
++        "event": "error" if error is not None else "progress",
++        "timestamp": time.time(),
++        "protocol_id": protocol_id,
++        "candidate_id": candidate_id,
++        "trial_id": str(Path(pdb_path).resolve()),
++        "phase": "af2_score",
++        "completed_work": 0 if error is not None else 1,
++        "model": model,
++    }
++    if error is not None:
++        payload.update(error_type=type(error).__name__, error_message=str(error)[:4000])
++    else:
++        canonical = canonical_af2_metrics(result)
++        payload["canonical_metrics"] = canonical
++        payload["metrics"] = {
++            "plddt": canonical["pLDDT"],
++            "ipae": 31.0 * canonical["iPAE"],
++            "binder_scrmsd": canonical["binder_scRMSD"],
++        }
++        iptm = (result.get("reward") or {}).get("i_ptm_log")
++        if iptm is not None:
++            iptm = float(iptm)
++            if math.isfinite(iptm) and 0 <= iptm <= 1:
++                payload["metrics"]["iptm"] = iptm
++    encoded = (json.dumps(payload, sort_keys=True, allow_nan=False) + "\n").encode()
++    fd = os.open(event_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
++    try:
++        if os.write(fd, encoded) != len(encoded):
++            raise OSError("Incomplete AF2 progress write")
++        os.fsync(fd)
++    finally:
++        os.close(fd)
++
++
++def emit_protocol_receipt(pdb_path, evaluator, *, requires_grad, sequence):
++    """Record observed AF2 settings before the native evaluator clears its inputs."""
++    event_path = os.environ.get("TREX_AF2_PROGRESS_JSONL")
++    if not event_path:
++        return
++    import hashlib
++    model = evaluator.model
++    numbers = evaluator.model_nums
++    if isinstance(numbers, int):
++        numbers = [numbers]
++    names = [model._model_names[int(i)] for i in numbers]
++    target_length = int(model._lengths[0])
++    binder_mask = model._inputs["rm_template_seq"][target_length:]
++    rm_binder_seq = bool(len(binder_mask) and all(bool(x) for x in binder_mask))
++    actual = {
++        "id": "af2_refold", "use_bfloat16": bool(model._args["use_bfloat16"]),
++        "use_remat": bool(model._args["use_remat"]), "rm_binder_seq": rm_binder_seq,
++        "query_sequence": "input_pdb_wildtype" if sequence is None else "provided_sequence",
++        "model_names": names, "num_recycles": int(evaluator.num_recycles),
++        "use_initial_guess": bool(evaluator.use_initial_guess),
++        "use_multimer": bool(evaluator.use_multimer),
++        "dropout": bool(model.opt.get("dropout", False)),
++        "sample_models": bool(requires_grad) if sequence is not None else False,
++    }
++    pdb = Path(pdb_path).resolve()
++    receipt = {"schema_version": 1, "candidate_id": os.environ.get("TREX_CANDIDATE_ID"),
++               "launch_protocol_id": os.environ.get("TREX_AF2_PROGRESS_PROTOCOL_ID"),
++               "pdb_path": str(pdb), "pdb_sha256": hashlib.sha256(pdb.read_bytes()).hexdigest(),
++               "timestamp": time.time(), "actual": actual,
++               "backprop": bool(requires_grad),
++               "use_initial_atom_pos": bool(evaluator.use_initial_atom_pos)}
++    directory = Path(event_path).parent / "af2_protocol_receipts"
++    directory.mkdir(exist_ok=True)
++    key = hashlib.sha256(str(pdb).encode()).hexdigest()
++    destination = directory / (key + ".json")
++    temporary = destination.with_suffix(".tmp")
++    with temporary.open("w") as handle:
++        json.dump(receipt, handle, sort_keys=True, allow_nan=False)
++        handle.flush()
++        os.fsync(handle.fileno())
++    temporary.replace(destination)
+diff --git a/src/proteinfoundation/rewards/refinement_checkpoints.py b/src/proteinfoundation/rewards/refinement_checkpoints.py
+new file mode 100644
+index 0000000..c22c8ae
+--- /dev/null
++++ b/src/proteinfoundation/rewards/refinement_checkpoints.py
+@@ -0,0 +1,68 @@
++"""Durable completed-sample artifacts; no score, qualification or search change.
++
++Copied into the reviewed native checkout. Only enabled by T-REX's launch-scoped
++progress environment. Commit artifact bytes before the manifest; incomplete
++writes have no manifest and cannot be reported as completed work.
++"""
++import hashlib
++import json
++import os
++from pathlib import Path
++import time
++import uuid
++
++
++def _atomic(path, payload):
++    temporary = path.with_suffix(path.suffix + ".tmp")
++    with temporary.open("wb") as handle:
++        handle.write(payload)
++        handle.flush()
++        os.fsync(handle.fileno())
++    temporary.replace(path)
++    fd = os.open(path.parent, os.O_RDONLY)
++    try:
++        os.fsync(fd)
++    finally:
++        os.close(fd)
++
++
++def begin_refinement(sample_count):
++    progress = os.environ.get("TREX_AF2_PROGRESS_JSONL")
++    candidate = os.environ.get("TREX_CANDIDATE_ID")
++    protocol = os.environ.get("TREX_AF2_PROGRESS_PROTOCOL_ID")
++    if not (progress and candidate and protocol):
++        return None
++    directory = Path(progress).parent / "refinement_checkpoints" / uuid.uuid4().hex
++    directory.mkdir(parents=True)
++    phase = {"schema_version": 1, "candidate_id": candidate, "launch_protocol_id": protocol,
++             "started_at": time.time(), "sample_count": int(sample_count),
++             "phase": "sequence_refinement_before_final_reward_and_filter"}
++    _atomic(directory / "phase.json", json.dumps(phase, sort_keys=True).encode())
++    return directory
++
++
++def persist_completed_sample(directory, index, source_pdb, refined_pdb):
++    if directory is None:
++        return
++    phase = json.loads((directory / "phase.json").read_text())
++    if not 0 <= int(index) < phase["sample_count"]:
++        raise ValueError("Refinement checkpoint index outside phase")
++    source = Path(source_pdb).read_bytes()
++    payload = Path(refined_pdb).read_bytes()
++    if not payload:
++        raise ValueError("Empty refinement checkpoint")
++    artifact = directory / f"sample_{int(index):06d}.pdb"
++    manifest = artifact.with_suffix(".json")
++    data = {**phase, "sample_index": int(index), "completed_at": time.time(),
++            "input_sha256": hashlib.sha256(source).hexdigest(),
++            "artifact": artifact.name, "artifact_sha256": hashlib.sha256(payload).hexdigest(),
++            "evaluation_status": "pending_final_reward_and_filter", "su_eligible": False}
++    # A repeated completion may confirm the same bytes; it must never overwrite
++    # a different result under the same sample identity.
++    if manifest.exists():
++        old = json.loads(manifest.read_text())
++        if old["artifact_sha256"] != data["artifact_sha256"] or old["input_sha256"] != data["input_sha256"]:
++            raise ValueError("Conflicting refinement checkpoint")
++        return
++    _atomic(artifact, payload)
++    _atomic(manifest, json.dumps(data, sort_keys=True).encode())
+diff --git a/src/proteinfoundation/search/sequence_hallucination.py b/src/proteinfoundation/search/sequence_hallucination.py
+index 9ed21d1..49d57f3 100644
+--- a/src/proteinfoundation/search/sequence_hallucination.py
++++ b/src/proteinfoundation/search/sequence_hallucination.py
+@@ -19,6 +19,7 @@ from loguru import logger
+ from proteinfoundation.rewards.alphafold2_reward_utils import add_helix_binder_loss, add_i_ptm_loss, add_rg_loss
+ from proteinfoundation.utils.pdb_utils import get_chain_ids_from_pdb, load_pdb, write_prot_to_pdb
+ from proteinfoundation.utils.tensor_utils import concat_dict_tensors
++from proteinfoundation.rewards.refinement_checkpoints import begin_refinement, persist_completed_sample
+ 
+ _DEFAULT_LOSS_WEIGHTS: dict[str, float] = {
+     "pae": 0.4,
+@@ -173,6 +174,11 @@ class SequenceHallucination:
+         loss_weights = {**_DEFAULT_LOSS_WEIGHTS, **user_weights}
+ 
+         logger.info(f"Refinement: {bs} samples, soft={enable_soft}, greedy={enable_greedy}")
++        checkpoint_dir = None
++        try:
++            checkpoint_dir = begin_refinement(bs)
++        except OSError as exc:
++            logger.warning(f"Refinement checkpoint initialization failed: {exc}")
+ 
+         # IMPROVEMENT: temp dir is now cleaned up in a finally block;
+         # the original left it behind.
+@@ -322,6 +328,13 @@ class SequenceHallucination:
+                             "chain_index": chain_index.clone().unsqueeze(0),
+                         }
+                     )
++                    # Preserve only validated completed structures. Checkpoint
++                    # IO failure must not turn a refined sample into a duplicate
++                    # original sample in the surrounding recovery block.
++                    try:
++                        persist_completed_sample(checkpoint_dir, i, temp_pdb_path, save_pdb_filename)
++                    except (OSError, ValueError) as exc:
++                        logger.warning(f"Refinement checkpoint write failed for sample {i + 1}: {exc}")
+                     elapsed = time.time() - t0
+                     logger.info(f"Refined sample {i + 1}/{bs} in {elapsed:.1f}s")
+ 
+diff --git a/src/proteinfoundation/proteina.py b/src/proteinfoundation/proteina.py
+--- a/src/proteinfoundation/proteina.py
++++ b/src/proteinfoundation/proteina.py
+@@ -741,6 +741,7 @@
+                 final_prots,
+                 expanded_hotspot_mask,
+                 ligand,
++                checkpoint_finals=True,
+             )
+ 
+         # ---- Combine output ----
+diff --git a/src/proteinfoundation/rewards/reward_utils.py b/src/proteinfoundation/rewards/reward_utils.py
+--- a/src/proteinfoundation/rewards/reward_utils.py
++++ b/src/proteinfoundation/rewards/reward_utils.py
+@@ -66,6 +66,8 @@
+     sample_prots: dict[str, torch.Tensor],
+     target_hotspot_mask: torch.Tensor | None = None,
+     ligand: Any | None = None,
++    *,
++    checkpoint_finals: bool = False,
+ ) -> dict[str, torch.Tensor]:
+     """Compute reward for given sample_prots using the reward model.
+ 
+@@ -93,6 +95,7 @@
+     target_chain, binder_chain = None, None
+     temp_dir = tempfile.mkdtemp()
+     temp_pdb_paths = []
++    cleanup_temp = True
+ 
+     try:
+         for i in range(batch_size):
+@@ -127,6 +130,15 @@
+             if target_chain is None:
+                 target_chain, binder_chain = get_chain_ids_from_pdb(temp_pdb_path)
+ 
++        if checkpoint_finals:
++            from proteinfoundation.rewards.native_final_checkpoints import checkpoint_final_pdbs
++            # A storage failure must retain the original temporary structures too.
++            cleanup_temp = False
++            checkpoint_final_pdbs(temp_pdb_paths, target_chain=target_chain,
++                                  binder_chain=binder_chain,
++                                  metadata_tags=sample_prots.get("metadata_tag"))
++            cleanup_temp = True
++
+         # Collect per-sample total_reward and components, then stack into tensors
+         total_rewards_list = []
+         component_keys = set()
+@@ -182,6 +194,9 @@
+         return result
+     finally:
+         try:
+-            shutil.rmtree(temp_dir)
++            if cleanup_temp:
++                shutil.rmtree(temp_dir)
++            else:
++                logger.error(f"Final checkpoint failed; original structures retained at {temp_dir}")
+         except Exception as e:
+             logger.warning(f"Failed to clean up temporary directory {temp_dir}: {e}")
+diff --git a/src/proteinfoundation/rewards/native_final_checkpoints.py b/src/proteinfoundation/rewards/native_final_checkpoints.py
+new file mode 100644
+--- /dev/null
++++ b/src/proteinfoundation/rewards/native_final_checkpoints.py
+@@ -0,0 +1,49 @@
++"""Preserve generated finals before native scoring; never assign metric credit.
++
++Enabled only by the existing strict AF2/progress contract. Intermediate search
++lookaheads do not call this helper. No GPU imports or scientific transformations.
++"""
++import hashlib
++import json
++import os
++from pathlib import Path
++import tempfile
++
++
++def checkpoint_final_pdbs(paths, *, target_chain, binder_chain, metadata_tags=None):
++    progress = os.environ.get("TREX_AF2_PROGRESS_JSONL")
++    if os.environ.get("TREX_AF2_STRICT_VERIFICATION") != "1" or not progress:
++        return None
++    candidate = os.environ.get("TREX_CANDIDATE_ID")
++    protocol = os.environ.get("TREX_AF2_PROGRESS_PROTOCOL_ID")
++    if not candidate or not protocol:
++        raise ValueError("Final checkpoint requires candidate and launch protocol identity")
++    root = Path(progress).resolve().parent / "native_final_checkpoints"
++    root.mkdir(parents=True, exist_ok=True)
++    directory = Path(tempfile.mkdtemp(prefix="finals_", dir=root))
++    rows = []
++    for index, source in enumerate(paths):
++        data = Path(source).read_bytes()
++        destination = directory / f"sample_{index:05d}.pdb"
++        with destination.open("xb") as handle:
++            handle.write(data)
++            handle.flush()
++            os.fsync(handle.fileno())
++        rows.append({"index": index, "path": destination.name,
++                     "sha256": hashlib.sha256(data).hexdigest(),
++                     "source_name": Path(source).name,
++                     "metadata_tag": metadata_tags[index] if metadata_tags is not None else None})
++    manifest = {"schema_version": "trex.native-final-checkpoint.v1",
++                "candidate_id": candidate, "protocol_id": protocol,
++                "stage": "generated_before_native_reward", "metric_status": "unmeasured",
++                "target_chain": target_chain, "binder_chain": binder_chain,
++                "count": len(rows), "structures": rows,
++                "interpretation": "Raw checkpoint only; consult separate native/canonical results for scores. No automatic admission or success credit."}
++    pending = directory / "manifest.json.tmp"
++    with pending.open("x") as handle:
++        json.dump(manifest, handle, sort_keys=True, indent=2)
++        handle.write("\n")
++        handle.flush()
++        os.fsync(handle.fileno())
++    pending.replace(directory / "manifest.json")
++    return directory / "manifest.json"

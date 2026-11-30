@@ -22,21 +22,19 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+from .document_formats import document_schema
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover - production runs on Linux.
     fcntl = None
 
 
-PROVENANCE_SCHEMA = "v7.3.3_run_provenance_v2"
-LEGACY_PROVENANCE_SCHEMAS = frozenset(
-    {
-        "v7.3.3_run_provenance_v1",
-    }
-)
-SUPPORTED_PROVENANCE_SCHEMAS = LEGACY_PROVENANCE_SCHEMAS | {PROVENANCE_SCHEMA}
-MODEL_MANIFEST_SCHEMA = "v7.3.3_model_manifest_v1"
-PROVENANCE_CAPTURE_OUTPUT_SCHEMA_VERSION = "trex.provenance-capture.v1"
+PROVENANCE_SCHEMA = "trex.run-provenance"
+BASIC_PROVENANCE_SCHEMA = "trex.run-provenance-basic"
+SUPPORTED_PROVENANCE_SCHEMAS = frozenset({PROVENANCE_SCHEMA, BASIC_PROVENANCE_SCHEMA})
+MODEL_MANIFEST_SCHEMA = "trex.model-manifest"
+PROVENANCE_CAPTURE_SCHEMA = "trex.provenance-capture"
 _MODEL_MANIFEST_NAME = ".trex_model_manifest.json"
 _SOURCE_SUFFIXES = {".json", ".patch", ".py", ".sh", ".slurm", ".txt", ".yaml", ".yml"}
 _GIT_LFS_DISABLED = [
@@ -76,17 +74,16 @@ def source_tree_digest(source_root: Path) -> tuple[str, int]:
     """Hash the publication-relevant T-REX source and launch configuration."""
     roots = [
         source_root / "trex",
+        # Method plugins (adapters, native drivers, packaged specs) execute in the run.
+        source_root / "plugins",
         source_root / "config" / "trex",
         source_root / "config" / "targets",
         source_root / "config" / "reproducibility",
         source_root / "scripts",
     ]
     explicit = [
-        source_root / "slurm" / "T-REX.slurm",
         source_root / "pyproject.toml",
         source_root / "README.md",
-        source_root / "docs" / "all_prompts.py",
-        source_root / "docs" / "all_prompts_snapshot.txt",
     ]
     files: list[Path] = []
     for root in roots:
@@ -131,7 +128,7 @@ def build_model_manifest(model_path: Path) -> dict[str, Any]:
         raise RuntimeError(f"model directory is empty: {model_path}")
     rows = [(row["path"], int(row["size"]), row["sha256"]) for row in files]
     return {
-        "schema_version": MODEL_MANIFEST_SCHEMA,
+        "schema": MODEL_MANIFEST_SCHEMA,
         "model_name": model_path.name,
         "content_sha256": _digest_rows(rows),
         "n_files": len(files),
@@ -153,7 +150,7 @@ def verify_model_manifest(
     additionally compares every file's SHA256 and is intended for release
     audits because model trees can contain tens of gigabytes.
     """
-    if manifest.get("schema_version") != MODEL_MANIFEST_SCHEMA:
+    if document_schema(manifest) != MODEL_MANIFEST_SCHEMA:
         raise ValueError("unsupported model manifest schema")
     expected = manifest.get("files") or []
     if not expected or not manifest.get("content_sha256"):
@@ -389,10 +386,12 @@ def git_state(
     }
 
 
+PROVENANCE_PACKAGES = ("trex-binder-design", "biopython", "numpy", "PyYAML")
+
+
 def _package_versions() -> dict[str, str | None]:
-    packages = ("vllm", "torch", "openai", "pydantic", "numpy", "scipy")
     versions: dict[str, str | None] = {}
-    for package in packages:
+    for package in PROVENANCE_PACKAGES:
         try:
             versions[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
@@ -424,16 +423,37 @@ def capture_run_provenance(args: argparse.Namespace) -> dict[str, Any]:
     from .prompt_catalog import runtime_prompt_metadata
 
     source_root = Path(args.source_root).resolve()
-    model_path = Path(args.model_path).resolve()
     target_pdb = Path(args.target_pdb).resolve()
     target_config = Path(args.target_config).resolve()
-    model_manifest_path = Path(args.model_manifest).resolve()
-    model_manifest = json.loads(model_manifest_path.read_text())
+    from .llm.claude_cli_client import cli_metadata, DEFAULT_MODEL
+    from .llm.registry import detect_provider
+    from .campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    client_model = getattr(args, "llm_model", None) or DEFAULT_MODEL
+    provider = detect_provider(client_model)
+    if provider == "claude_cli":
+        runner = cli_metadata()
+        model_metadata = {"provider": provider, "client_model": client_model,
+                          "served_name": client_model.split("/", 1)[1],
+                          "content_sha256": None, "weights_available_locally": False,
+                          "runner": runner}
+    elif provider == "vllm":
+        from .llm.registry import local_qwen_metadata
+        model_metadata = local_qwen_metadata()
+    else:
+        # Provider routing outside campaign profiles: identity is the requested
+        # model only; no checkpoint or account verification is implied.
+        model_metadata = {"provider": provider, "client_model": client_model,
+                          "served_name": client_model, "content_sha256": None,
+                          "weights_available_locally": False,
+                          "base_url": getattr(args, "llm_base_url", None)}
+    from .llm.profiles import resolve_from_environment
+    llm_resolved = resolve_from_environment(client_model)
+    from .af2_protocol import selected_protocol  # the protocol AF2 workers run (backends/af2.py)
     p2_python = os.environ.get("TREX_COMPLEXA_PYTHON") or None
     p2_python_resolved = (
         str(Path(p2_python).expanduser().resolve()) if p2_python else None
     )
-    model_digest = verify_model_manifest(model_path, model_manifest)
     source_digest, source_file_count = source_tree_digest(source_root)
     output_path = Path(args.out).resolve()
     patch_root = output_path.parent / "repository_patches"
@@ -443,8 +463,6 @@ def capture_run_provenance(args: argparse.Namespace) -> dict[str, Any]:
     for name, path in (
         ("complexa", os.environ.get("TREX_COMPLEXA_REPO", "")),
         ("legacy_complexa", os.environ.get("TREX_LEGACY_COMPLEXA_REPO", "")),
-        ("bindcraft", os.environ.get("TREX_BINDCRAFT_REPO", "")),
-        ("boltzgen", os.environ.get("TREX_BOLTZGEN_REPO", "")),
     ):
         if path and Path(path).is_dir():
             backends[name] = git_state(
@@ -454,9 +472,12 @@ def capture_run_provenance(args: argparse.Namespace) -> dict[str, Any]:
     charged_gpus = (
         float(charged_gpus_raw) if charged_gpus_raw not in (None, "") else None
     )
-    critic_enabled = bool(int(args.critic_enabled))
+    # Campaign provenance never records an enabled Critic; the declared flag is
+    # still parsed as an integer.
+    int(args.critic_enabled)
+    critic_enabled = False
     payload: dict[str, Any] = {
-        "schema_version": PROVENANCE_SCHEMA,
+        "schema": PROVENANCE_SCHEMA,
         "source": {
             "tree_sha256": source_digest,
             "n_files": source_file_count,
@@ -464,13 +485,8 @@ def capture_run_provenance(args: argparse.Namespace) -> dict[str, Any]:
             or None,
         },
         "model": {
-            "served_name": args.served_model,
-            "client_model": getattr(args, "llm_model", None),
-            "path": str(model_path),
-            "content_sha256": model_digest,
-            "manifest_path": str(model_manifest_path),
-            "n_files": model_manifest.get("n_files"),
-            "total_bytes": model_manifest.get("total_bytes"),
+            **model_metadata,
+            "resolved_models_source": "llm_call_records.jsonl provider_usage.resolved_models",
         },
         "target": {
             "name": args.target,
@@ -487,6 +503,11 @@ def capture_run_provenance(args: argparse.Namespace) -> dict[str, Any]:
             "enabled_families": [x for x in args.enabled_families.split(",") if x],
             "worker_gpus": [x for x in args.worker_gpus.split(",") if x],
             "charged_gpus": charged_gpus,
+            "allocation_budget_gpu_h": charged_gpus * float(args.max_wall_h) if charged_gpus else None,
+            "charged_gpu_h_window": "controller wall time; scheduler startup/shutdown billing requires sacct",
+            "llm_gpu": os.environ.get("TREX_LLM_GPU") or None,
+            "allocation_deadline_epoch": os.environ.get("TREX_ALLOCATION_DEADLINE_EPOCH") or None,
+            "scoring_protocol": selected_protocol(),
             "seed": int(args.seed),
             "critic_enabled": critic_enabled,
             "evidence_skip_enabled": bool(int(args.evidence_skip_enabled)),
@@ -505,10 +526,18 @@ def capture_run_provenance(args: argparse.Namespace) -> dict[str, Any]:
         "repositories": backends,
         "backend_extensions": backend_extension_provenance(),
         "prompts": runtime_prompt_metadata(
-            model=getattr(args, "llm_model", None),
-            base_url=getattr(args, "llm_base_url", None),
+            model=llm_resolved.model,
+            base_url=None,
+            timeout_s=llm_resolved.timeout_s,
+            max_tokens=llm_resolved.max_tokens,
+            max_retries=llm_resolved.max_retries,
+            enable_thinking=llm_resolved.enable_thinking,
+            effort=llm_resolved.effort,
+            capture_thinking=llm_resolved.capture_thinking,
             critic_enabled=critic_enabled,
         ),
+        # Named LLM profile and effective decoding.
+        "llm_resolved": llm_resolved.as_record(),
     }
     campaign_name = getattr(args, "campaign_name", None)
     campaign_source_sha256 = getattr(args, "campaign_source_sha256", None)
@@ -552,9 +581,9 @@ def _parser() -> argparse.ArgumentParser:
     capture = sub.add_parser("capture", help="write run_provenance.json")
     capture.add_argument("--out", required=True)
     capture.add_argument("--source-root", required=True)
-    capture.add_argument("--model-path", required=True)
-    capture.add_argument("--model-manifest", required=True)
-    capture.add_argument("--served-model", required=True)
+    capture.add_argument("--model-path", help=argparse.SUPPRESS)
+    capture.add_argument("--model-manifest", help=argparse.SUPPRESS)
+    capture.add_argument("--served-model", help=argparse.SUPPRESS)
     capture.add_argument(
         "--llm-model",
         help="exact provider-qualified model identifier passed to LLM clients",
@@ -605,7 +634,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "source_tree_sha256": payload["source"]["tree_sha256"],
-                    "schema_version": PROVENANCE_CAPTURE_OUTPUT_SCHEMA_VERSION,
+                    "schema": PROVENANCE_CAPTURE_SCHEMA,
                     "model_content_sha256": payload["model"]["content_sha256"],
                     "target_pdb_sha256": payload["target"]["pdb_sha256"],
                 },

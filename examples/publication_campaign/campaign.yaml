@@ -1,0 +1,62 @@
+# Minimal first T-REX campaign on CD45: one worker GPU, two hours, Claude Code CLI.
+# Before use, copy this folder outside the T-REX checkout, copy CD45.pdb into it
+# (see README.md) and replace the one path marked REPLACE below.
+schema: trex.campaign
+name: cd45-first-run
+target:
+  name: cd45
+  pdb: CD45.pdb                      # copied from T-REX-assets/targets/bindcraft_targets/
+  constraint: target.constraint.json
+  residue_map: target_residue_map.tsv
+  scope: cd45_benchmark_crop_chain_A
+run:
+  archive_root: /REPLACE/absolute/path/to/trex-runs   # pass the same path as --runs-root
+  max_wall_hours: 2
+  seed: 0
+  worker_gpus: ['0']                 # standard layout: ['0', '1', '2', '3'] with max_wall_hours: 12
+  llm_gpu: null                      # Claude Code CLI uses no local GPU
+  enabled_families:
+    - complexa_beam
+    - proteinmpnn_redesign
+    - structure_refilter             # canonical AF2 evaluation; always required
+llm:
+  profile: opus5_32k_medium          # or sonnet55_32k_medium
+  binary: claude                     # resolved through TREX_CLAUDE_BINARY or PATH
+  max_cost_usd: null                 # no monetary cap; set a number to enable one
+policy:
+  critic: false
+  evidence_skip: false
+  exemplars: true
+  foldseek_su_tm_score: 0.6
+  foldseek_collapse_tm_score: 0.6
+  selector_mode_window_k: 1
+memory:
+  cross_campaign_path: null
+  target_context_path: target.context.json
+execution:
+  context_preset: goals
+  campaign_goal_profile: structural_campaign
+  information_profile: structural_task_aware
+  canonical_observation_profile: canonical_af2_binder_aligned
+  planner_card_profile: hypothesis_cards
+  controller_policy: llm_adaptive
+  evaluation_policy: sequence_evaluation_batches
+  evaluation_tranche_size: 1  # Reserve the first unique sequence and its AF2 retry at launch.
+  # Optional numeric strict cutoffs; omitted axes keep the defaults shown here.
+  # strict_thresholds:
+  #   pLDDT: 90.0
+  #   iPAE: {numerator: 7, denominator: 31}
+  #   binder_scRMSD: 1.5
+  structural_diversity_profile: tm_score_0_6
+  af2_protocol: af2_refold
+  tranche_config_path: common.template.json
+  binder_length_limits: [10, 250]
+  binder_length_request: [50, 120]
+  complexa_reward_contract: confidence_reward
+  complexa_mcts_initial_default: native_generic
+  sequence_only_hotspots: null
+  official_binder_defaults: true
+  complexa_max_batch_size: null
+  automatic_observation: null        # no optional cross-model predictions
+  adaptive_timeout:
+    enabled: false

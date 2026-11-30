@@ -15,7 +15,7 @@ set -euo pipefail
 
 REPO="${TREX_REPO_ROOT:-${SLURM_SUBMIT_DIR:-}}"
 PYTHON="${TREX_TEST_PYTHON:-python}"
-TREX_WORKER_GPUS="${TREX_WORKER_GPUS:-1,2,3}"
+TREX_WORKER_GPUS="${TREX_WORKER_GPUS:-0,1,2,3}"
 
 [[ -r "${REPO}/trex/controller.py" ]] || {
   echo "[FATAL] submit from the T-REX root or set TREX_REPO_ROOT" >&2
@@ -40,7 +40,7 @@ VISIBLE_GPU_COUNT="$(nvidia-smi --list-gpus | wc -l)"
   echo "[FATAL] Slurm allocation exposes no GPUs" >&2
   exit 2
 }
-TREX_EXPECTED_WORKER_COUNT="${TREX_EXPECTED_WORKER_COUNT:-$((VISIBLE_GPU_COUNT - 1))}"
+TREX_EXPECTED_WORKER_COUNT="${TREX_EXPECTED_WORKER_COUNT:-${VISIBLE_GPU_COUNT}}"
 if [[ ! "${TREX_EXPECTED_WORKER_COUNT}" =~ ^[1-9][0-9]*$ ]]; then
   echo "[FATAL] TREX_EXPECTED_WORKER_COUNT must be a positive integer" >&2
   exit 2
@@ -55,10 +55,6 @@ fi
 seen_indices=","
 seen_uuids=","
 for gpu in "${WORKER_GPUS[@]}"; do
-  if [[ "${gpu}" == "0" ]]; then
-    echo "[FATAL] GPU 0 is reserved for the local LLM in the production layout" >&2
-    exit 2
-  fi
   if [[ "${seen_indices}" == *,"${gpu}",* ]]; then
     echo "[FATAL] duplicate worker GPU index: ${gpu}" >&2
     exit 2
@@ -90,7 +86,6 @@ export TREX_WORKER_GPUS
   "${REPO}/trex/tests/test_live_tick.py::test_worker_wall_gpu_count_scales_beyond_reference_pool" \
   "${REPO}/trex/tests/test_event_driven_controller.py" \
   "${REPO}/trex/tests/test_output_identity.py" \
-  "${REPO}/trex/tests/test_output_identity_boundaries.py" \
-  "${REPO}/trex/tests/test_selector.py::test_batch_diversity_caps_family_repetition"
+  "${REPO}/trex/tests/test_output_identity_boundaries.py"
 
 echo "T-REX multi-GPU smoke passed: visible=${VISIBLE_GPU_COUNT} workers=${#WORKER_GPUS[@]}"

@@ -1,0 +1,8 @@
+schema: trex.campaign-prompt-index.v1
+modules:
+- common.yaml
+- structural.yaml
+- assessment.yaml
+- output.yaml
+- repair.yaml
+- objective.yaml

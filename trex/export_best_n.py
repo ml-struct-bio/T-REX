@@ -11,16 +11,26 @@ panel survives even if the per-run scratch output dirs are later cleaned, and
 writes a manifest (CSV + JSON) joining each design to its score, strict metrics,
 and structural/sequence dedup bins.
 
+Order readiness: eligibility is the live evidence's canonical-SU rule
+(``evidence.attribution.is_canonical_su_record`` under the run's own canonical
+observation profile), the SU Foldseek TM and fallback binder chain come from the
+run's records (``run_provenance.json``, ``tranche_controller_config.json``), every
+row carries its binder sequence verified against the recorded molecule key and
+its generating method family, distinct structure bins are reported only from an
+``ok`` Foldseek pass, and the default output lies beside the archive.
+
 Usage:
     python -m trex.export_best_n \
         --archive-root <ARCHIVE> --target-id 02_PDL1 --n 100 \
-        --out-dir <ARCHIVE>/wetlab_panel_best100
+        --out-dir <ARCHIVE>_best100_export
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import re
 import tempfile
 import json
 import shutil
@@ -31,53 +41,138 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .archive import Archive
-from .output_identity import prepare_archive_results
+from .output_identity import prepare_archive_results, structure_file
 from .foldseek_clusterer import apply_clusters_to_bins, cluster_archive_pdbs
-from .panel import _has_structure_artifact, production_bins, production_quality
+from .panel import _has_structure_artifact, production_quality
 from .schemas import ResultRecord
 from .sequence_clusterer import (
+    STRICT_SEQUENCE_CLUSTER_KEY,
+    strict_sequence_cluster_id,
     apply_sequence_clusters_to_bins,
     cluster_archive_sequences,
 )
-from .success_criteria import STRICT_SUCCESS, is_strict_success
+from .success_criteria import STRICT_SUCCESS
 
 # Strict axes carried into the manifest for operator review (order = report order).
 _STRICT_AXES = tuple(STRICT_SUCCESS.keys())
-_DIAGNOSTIC_AXES = ("ipTM", "min_ipae", "avg_ipsae", "interface_contact_density")
-BEST_N_MANIFEST_SCHEMA_VERSION = "trex.best-n-manifest.v1"
-BEST_N_OUTPUT_SCHEMA_VERSION = "trex.best-n-export.v1"
+# i_con is a contact loss (lower = more contacts), exported as ``interface_contact_loss``.
+# ``iptm`` is the canonical AF2 evaluation's ipTM; ``ipTM`` is the ``af2_legacy_refold`` value.
+_DIAGNOSTIC_AXES = ("ipTM", "iptm", "min_ipae", "avg_ipsae", "interface_contact_loss")
+BEST_N_MANIFEST_SCHEMA = "trex.best-n-manifest"
+BEST_N_OUTPUT_SCHEMA = "trex.best-n-export"
 _OUTPUT_ENTRY_NAMES = frozenset({"manifest.json", "manifest.csv", "pdbs"})
 _MANIFEST_FIELD_ORDER = (
     "rank",
     "result_id",
     "target_id",
-    "backend_family",
+    "method_family",
+    "generating_family",
+    "binder_sequence",
+    "molecule_key",
+    "sequence_status",
     "production_quality",
     *_STRICT_AXES,
     *_DIAGNOSTIC_AXES,
     "structure_bin",
-    "sequence_bin",
+    STRICT_SEQUENCE_CLUSTER_KEY,
     "binder_chain",
     "target_chains",
     "output_chain_identity",
+    "campaign_scoring_protocol",
+    "scoring_protocol_id",
+    "scoring_protocol_status",
+    "scoring_protocol_sha256",
+    "scoring_input_sha256",
+    "scoring_seed",
     "src_pdb",
     "dst_pdb",
 )
 
 
+# The T-REX live SU Foldseek TM; used only when the run recorded none.
+DEFAULT_SU_TM_SCORE = 0.60
+
+
+def default_out_dir(archive_root: Path, n: int) -> Path:
+    """The default export directory lies beside the archive, never inside it."""
+    root = Path(archive_root).expanduser().resolve()
+    return root.parent / f"{root.name}_best{n}_export"
+
+
+def run_settings(archive_root: Path) -> dict:
+    """The run's own SU TM, canonical observation profile and target chains.
+
+    TM from ``run_provenance.json`` (``controller.foldseek_su_tm_score``, the live
+    SU threshold); profile and target chains from ``tranche_controller_config.json``.
+    A value the archive does not record is None.
+    """
+    def read(name):
+        try:
+            value = json.loads((Path(archive_root) / name).read_text())
+        except (OSError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+    tm = (read("run_provenance.json").get("controller") or {}).get("foldseek_su_tm_score")
+    config = read("tranche_controller_config.json")
+    chains = (config.get("target_profile") or {}).get("target_chains")
+    return {"su_tm_score": float(tm) if type(tm) in (int, float) else None,
+            "observation_profile": config.get("observation_profile"),
+            "target_chains": [str(c) for c in chains] if isinstance(chains, list) else None}
+
+
+def _verified_sequence(rec: ResultRecord, binder_chain: str) -> tuple[str, str, str]:
+    """Binder sequence of the exported structure, verified against the recorded molecule key.
+
+    Returns ``(sequence, molecule_key, status)``; the sequence is empty unless it is
+    order-usable (``verified``, or ``structure_only`` when the row records no key).
+    """
+    from .identity import canonical_sequence, molecule_key
+    from .sequence_clusterer import _sequence_for_result
+    recorded = str((rec.bins or {}).get("molecule_key") or "")
+    sequence, _ = _sequence_for_result(rec, binder_chain_id=binder_chain)
+    if not sequence:
+        return "", recorded, "binder_sequence_unavailable"
+    try:
+        sequence = canonical_sequence(sequence)
+    except ValueError:
+        return "", recorded, "noncanonical_binder_sequence"
+    key = molecule_key(sequence)
+    if not recorded:
+        return sequence, key, "structure_only"
+    return (sequence, key, "verified") if key == recorded else ("", recorded, "molecule_key_mismatch")
+
+
+def _af2_scoring_input(rec: ResultRecord) -> tuple[str, str]:
+    """Return the input hash and seed from the verified, archive-bound AF2 report."""
+    unknown = ("unknown", "unknown")
+    if rec.bins.get("scoring_protocol_status") != "verified":
+        return unknown
+    report_path = rec.artifacts.get("af2_report_path")
+    report_hash = rec.artifacts.get("af2_report_sha256")
+    if not report_path or not report_hash:
+        return unknown
+    try:
+        raw = Path(report_path).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != report_hash:
+            return unknown
+        report = json.loads(raw)
+    except (OSError, ValueError, TypeError):
+        return unknown
+    execution_input = report.get("execution_input") if isinstance(report, dict) else None
+    if not isinstance(execution_input, dict):
+        return unknown
+    input_hash = execution_input.get("input_sha256")
+    seed = execution_input.get("seed")
+    return (
+        input_hash if isinstance(input_hash, str) and re.fullmatch(r"[0-9a-f]{64}", input_hash) else "unknown",
+        str(seed) if type(seed) is int else "unknown",
+    )
+
+
 def _structure_source(rec: ResultRecord) -> str:
-    """PDB/CIF path for this record, or '' if none on disk."""
-    art = rec.artifacts or {}
-    p = art.get("pdb_path")
-    if p and Path(p).is_file():
-        return p
-    d = art.get("pdb_dir")
-    if d and Path(d).is_dir():
-        for pat in ("*.pdb", "*.cif", "*.mmcif"):
-            hit = sorted(Path(d).glob(pat))
-            if hit:
-                return str(hit[0])
-    return ""
+    """Use the exact structure recorded for the exported result."""
+    path = structure_file(rec.artifacts or {})
+    return str(path) if path is not None else ""
 
 
 def _validate_output_directory(out_dir: Path, *, overwrite: bool) -> Path:
@@ -154,7 +249,7 @@ def _write_export_artifacts(
     (staging_dir / "manifest.json").write_text(
         json.dumps(
             {
-                "schema_version": BEST_N_MANIFEST_SCHEMA_VERSION,
+                "schema": BEST_N_MANIFEST_SCHEMA,
                 "archive_root": str(archive_root),
                 "target_id": target_id,
                 "diagnostics": diagnostics,
@@ -178,15 +273,21 @@ def export_best_n(
     foldseek_binary: str = "foldseek",
     mmseqs_binary: str = "mmseqs",
     require_structure_artifact: bool = True,
-    su_tm_score: float = 0.60,
+    su_tm_score: float | None = None,
     sequence_identity: float = 0.90,
     sequence_coverage: float = 0.80,
     overwrite: bool = False,
 ) -> dict:
+    """``su_tm_score`` None uses the run's recorded SU TM (``run_settings``), else 0.60."""
     if n < 1:
         raise ValueError("n must be positive")
     if not target_id.strip():
         raise ValueError("target_id must be non-empty")
+    settings = run_settings(archive.root)
+    tm_source = ("explicit" if su_tm_score is not None else
+                 "run_provenance" if settings["su_tm_score"] is not None else "default_no_run_provenance")
+    if su_tm_score is None:
+        su_tm_score = settings["su_tm_score"] if settings["su_tm_score"] is not None else DEFAULT_SU_TM_SCORE
     for name, value in (
         ("su_tm_score", su_tm_score),
         ("sequence_identity", sequence_identity),
@@ -196,17 +297,30 @@ def export_best_n(
             raise ValueError(f"{name} must be in (0, 1]")
     out_dir = _validate_output_directory(out_dir, overwrite=overwrite)
 
+    from types import SimpleNamespace
+    from .campaign.environment import applied_environment
+    from .evidence.attribution import is_canonical_su_record, resolve_generating_family
+    from .final_su import archive_observation_profile
+    from .schemas import ActionCandidate
+    from .tick.archive_snapshot import index_actions_by_spawned_result
+    from .tick.evidence_clustering import _fallback_binder_chain_id
+    # The live SU fallback binder chain for the run's target chains ("B" without a config).
+    binder_chain = _fallback_binder_chain_id(SimpleNamespace(chain_ids=settings["target_chains"] or []))
     results = prepare_archive_results(
         (r for r in archive.iter_records(ResultRecord) if r.target_id == target_id), archive.root,
     )
-    strict = [
-        r
-        for r in results
-        if r.exit_status == "ok"
-        and is_strict_success(r.metrics)
-        and r.bins.get("output_chain_identity") != "unresolved"
-        and (not require_structure_artifact or _has_structure_artifact(r))
-    ]
+    spawning = index_actions_by_spawned_result(list(archive.iter_records(ActionCandidate)), results)
+    # The live evidence's canonical-SU rule, evaluated under the run's own observation profile,
+    # resolved from the archive as final_su resolves it (never the ambient shell).
+    profile, _ = archive_observation_profile(archive.root)
+    with applied_environment({"TREX_CANONICAL_OBSERVATION_PROFILE": profile}):
+        strict = [
+            r
+            for r in results
+            if is_canonical_su_record(r, spawning)
+            and r.bins.get("output_chain_identity") != "unresolved"
+            and (not require_structure_artifact or _has_structure_artifact(r))
+        ]
 
     diagnostics: dict = {
         "target_id": target_id,
@@ -218,10 +332,12 @@ def export_best_n(
     }
 
     # Annotate strict records with strict-only structural (foldseek_su) and
-    # sequence (sequence_su) bins so the manifest shows how much structural /
+    # sequence (strict_sequence_cluster_id) bins so the manifest shows how much structural /
     # sequence redundancy is present among the top-N (the SAME bins the
     # objective's SU and the diversity panel use). Pure annotation — does not
     # change ranking or which designs are exported.
+    trusted_structure_bins: dict[str, str] = {}
+    trusted_sequence_result_ids: set[str] = set()
     if annotate_dedup and strict:
         strict_rids = {r.result_id for r in strict}
         struct = cluster_archive_pdbs(
@@ -230,11 +346,15 @@ def export_best_n(
             foldseek_binary=foldseek_binary,
             only_result_ids=strict_rids,
             min_tm_score=su_tm_score,
+            binder_chain_id=binder_chain,
         )
         apply_clusters_to_bins(
             results, struct.cluster_by_result_id, bin_key="foldseek_su"
         )
         diagnostics["foldseek_su_status"] = struct.status
+        # Only this export's ok Foldseek pass defines structure bins (no fallback IDs).
+        if struct.status == "ok":
+            trusted_structure_bins = dict(struct.cluster_by_result_id)
         seq = cluster_archive_sequences(
             results,
             target_id=target_id,
@@ -242,11 +362,12 @@ def export_best_n(
             only_result_ids=strict_rids,
             min_seq_id=sequence_identity,
             coverage=sequence_coverage,
-        )
-        apply_sequence_clusters_to_bins(
-            results, seq.cluster_by_result_id, bin_key="sequence_su"
+            binder_chain_id=binder_chain,
         )
         diagnostics["sequence_dedup_status"] = seq.status
+        if seq.status == "ok":
+            apply_sequence_clusters_to_bins(results, seq.cluster_by_result_id)
+            trusted_sequence_result_ids = set(seq.cluster_by_result_id)
 
     ranked = sorted(strict, key=lambda r: (-production_quality(r), r.result_id))[:n]
 
@@ -256,38 +377,56 @@ def export_best_n(
     n_copied = 0
     n_missing = 0
     family_counts: dict[str, int] = {}
+    sequence_status_counts: dict[str, int] = {}
     struct_bins: set[str] = set()
+    by_id = {r.result_id: r for r in results}
     for rank, rec in enumerate(ranked, start=1):
-        bins = production_bins(rec)
         src = _structure_source(rec)
         ext = Path(src).suffix or ".pdb"
-        dst = pdb_dir / f"rank{rank:03d}_{rec.backend_family}_{rec.result_id}{ext}"
+        dst = pdb_dir / f"rank{rank:03d}_{rec.method_family}_{rec.result_id}{ext}"
         if copy_pdbs:
             if src:
                 n_copied += 1
             else:
                 n_missing += 1
-        family_counts[rec.backend_family] = family_counts.get(rec.backend_family, 0) + 1
-        struct_bins.add(bins["structure"])
+        # The generating method (a canonical L row's design source), not structure_refilter.
+        family = resolve_generating_family(rec, by_result_id=by_id, spawning_actions=spawning)
+        family_counts[family] = family_counts.get(family, 0) + 1
+        sequence, key, sequence_status = _verified_sequence(rec, binder_chain)
+        sequence_status_counts[sequence_status] = sequence_status_counts.get(sequence_status, 0) + 1
+        structure_bin = trusted_structure_bins.get(rec.result_id, "")
+        if structure_bin:
+            struct_bins.add(structure_bin)
         row = {
             "rank": rank,
             "result_id": rec.result_id,
             "target_id": rec.target_id,
-            "backend_family": rec.backend_family,
+            "method_family": rec.method_family,
+            "generating_family": family,
+            "binder_sequence": sequence,
+            "molecule_key": key,
+            "sequence_status": sequence_status,
             "production_quality": round(production_quality(rec), 6),
-            "structure_bin": bins["structure"],
-            "sequence_bin": bins.get("sequence", ""),
-            "binder_chain": rec.artifacts.get("binder_chain", ""),
-            "target_chains": rec.artifacts.get("target_chains", ""),
+            "structure_bin": structure_bin,
+            STRICT_SEQUENCE_CLUSTER_KEY: (strict_sequence_cluster_id(rec)
+                if rec.result_id in trusted_sequence_result_ids else None),
+            "binder_chain": rec.bins.get("binder_chain", ""),
+            "target_chains": rec.bins.get("target_chains", ""),
             "output_chain_identity": rec.bins.get("output_chain_identity", "legacy_unverified"),
             "src_pdb": src,
             "dst_pdb": str(dst) if (copy_pdbs and src) else "",
         }
+        for name in ['campaign_scoring_protocol', 'scoring_protocol_id', 'scoring_protocol_status', 'scoring_protocol_sha256']:
+            row[name] = rec.bins.get(name, "unknown")
+        row["scoring_input_sha256"], row["scoring_seed"] = _af2_scoring_input(rec)
         for axis in _STRICT_AXES:
             row[axis] = rec.metrics.get(axis)
+        from .output_parsers.native_metrics import native_diagnostic_value
         for axis in _DIAGNOSTIC_AXES:
-            if axis in rec.metrics:
-                row[axis] = rec.metrics.get(axis)
+            # Native diagnostics use their exact current carrier.
+            value = native_diagnostic_value(rec, axis)
+            if value is not None:
+                row[axis] = value
         rows.append(row)
 
     diagnostics.update(
@@ -296,11 +435,18 @@ def export_best_n(
             "n_exported": len(rows),
             "n_pdbs_copied": n_copied,
             "n_pdbs_missing_source": n_missing,
-            "distinct_structure_bins": len(struct_bins),
+            # Unknown (null) unless this export's Foldseek pass succeeded.
+            "distinct_structure_bins": (len(struct_bins) if diagnostics["foldseek_su_status"] == "ok"
+                                        else None),
             "family_counts": family_counts,
+            "sequence_status_counts": sequence_status_counts,
             "settings": {
                 "ranking": "production_quality_descending_then_result_id",
+                "eligibility": "trex.evidence.attribution.is_canonical_su_record",
+                "observation_profile": profile,
                 "su_tm_score": su_tm_score,
+                "su_tm_score_source": tm_source,
+                "fallback_binder_chain": binder_chain,
                 "sequence_identity": sequence_identity,
                 "sequence_coverage": sequence_coverage,
                 "annotate_dedup": annotate_dedup,
@@ -335,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
         "--out-dir",
         type=Path,
         default=None,
-        help="default: <archive-root>/wetlab_panel_best<n>",
+        help="default: <archive-root>_best<n>_export beside the archive",
     )
     p.add_argument(
         "--no-copy", action="store_true", help="manifest only; do not copy PDB files"
@@ -345,7 +491,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--foldseek-binary", default="foldseek")
     p.add_argument("--mmseqs-binary", default="mmseqs")
-    p.add_argument("--su-tm-score", type=float, default=0.60)
+    p.add_argument("--su-tm-score", type=float, default=None,
+                   help="default: the run's recorded SU TM (run_provenance.json), else 0.60")
     p.add_argument("--sequence-identity", type=float, default=0.90)
     p.add_argument("--sequence-coverage", type=float, default=0.80)
     p.add_argument("--allow-missing-structure", action="store_true")
@@ -363,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir = (
             args.out_dir.expanduser().resolve()
             if args.out_dir is not None
-            else archive_root / f"wetlab_panel_best{args.n}"
+            else default_out_dir(archive_root, args.n)
         )
         diagnostics = export_best_n(
             Archive(archive_root),
@@ -384,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             json.dumps(
                 {
-                    "schema_version": BEST_N_OUTPUT_SCHEMA_VERSION,
+                    "schema": BEST_N_OUTPUT_SCHEMA,
                     "archive_root": str(archive_root),
                     "out_dir": str(out_dir),
                     "manifest_json": str(out_dir / "manifest.json"),

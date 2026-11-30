@@ -55,3 +55,47 @@ def test_complexa_environment_uses_absolute_installed_paths(tmp_path: Path) -> N
     assert f"UV_FOLDSEEK_EXEC={tmp_path / 'bin/foldseek'}" in text
     assert f"UV_MMSEQS_EXEC={tmp_path / 'bin/mmseqs'}" in text
     assert f"UV_DSSP_EXEC={tmp_path / 'BindCraft/functions/dssp'}" in text
+
+
+def test_setup_writes_a_prepare_installation_profile_and_no_env(tmp_path: Path, monkeypatch) -> None:
+    """`trex setup` writes the installed backend paths as installation.env, which
+    `trex prepare --installation-profile` accepts; it writes no `.env` in the checkout."""
+    import trex.setup_installation as setup
+    from trex import campaign_entry as ce
+
+    commands = []
+    monkeypatch.setattr(setup, "_run", lambda command, **kwargs: commands.append(command))
+    root = tmp_path / "T-REX"
+    complexa = root / "external/Proteina-Complexa"
+    complexa.mkdir(parents=True)
+    installed = (complexa / ".venv/bin/python", complexa / ".venv/bin/foldseek", complexa / ".venv/bin/mmseqs")
+    paths = {"proteina_complexa": complexa, "bindcraft": root / "external/BindCraft"}
+
+    def configure() -> None:
+        setup._configure_runtime(root, tmp_path / "assets", paths, *installed)
+
+    configure()
+    profile = root / "installation.env"
+    assert profile.read_text().startswith(MANAGED_HEADER)
+    assert not (root / ".env").exists()
+    values = ce.evaluate_profile(profile)
+    assert values == {
+        "TREX_COMPLEXA_REPO": str(complexa),
+        "TREX_COMPLEXA_PYTHON": str(installed[0]),
+        "TREX_LEGACY_COMPLEXA_REPO": str(complexa),
+        "TREX_FOLDSEEK_BIN": str(installed[1]),
+        "TREX_MMSEQS_BIN": str(installed[2]),
+    }
+    # The run-owned key check of `trex prepare`.
+    assert not [key for key in values
+                if key in ce.PREPARED_ENV | ce._execution_env_keys() | ce.UNAUTHORED_POLICY_ENV
+                or key.startswith(ce.UNAUTHORED_POLICY_PREFIXES)]
+
+    # A rerun regenerates the managed file; a user-authored file is never overwritten.
+    profile.write_text(MANAGED_HEADER + "TREX_COMPLEXA_REPO=/stale\n")
+    configure()
+    assert ce.evaluate_profile(profile) == values
+    profile.write_text("TREX_COMPLEXA_REPO=/mine\n")
+    with pytest.raises(SetupError, match="refusing to overwrite"):
+        configure()
+    assert profile.read_text() == "TREX_COMPLEXA_REPO=/mine\n"

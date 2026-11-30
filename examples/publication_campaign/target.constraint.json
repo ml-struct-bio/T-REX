@@ -1,0 +1,10 @@
+{
+  "target_id": "05_CD45",
+  "target_class": "immune_receptor",
+  "chain_ids": ["A"],
+  "hotspots": ["A1"],
+  "forbidden_surfaces": [],
+  "assay_geometry": null,
+  "developability_filters": {},
+  "panel_size_K": 8
+}

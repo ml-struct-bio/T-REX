@@ -16,24 +16,22 @@ from ..capability_registry import default_registry
 from ..panel import strict_margin_quality, strict_margin_units
 from ..refilter_roles import CANONICAL_SCORE_CONVERSION, PARENT_MODEL_REFOLD
 from ..schemas import ActionCandidate, ResultRecord, RouteValueSummary
-from ..score_conversion import high_value_pending_score_conversion
-from ..success_criteria import STRICT_SUCCESS, is_near_miss
+from ..score_conversion import pending_score_conversion_parents
+from ..success_criteria import STRICT_SUCCESS, canonical_metrics_valid, is_near_miss
 from .contracts import RouteDiagnosticEvaluator, RouteValueConfig
+from .sources import RouteSources
 from .route_status import (
     classify_marginal_route_status,
     classify_route_status,
 )
 from .attribution import (
     is_canonical_su_record,
-    _lineage_parent_records,
+    is_near_miss_credit,
     _refilter_role_for_record,
-    _score_conversion_lineage_records,
-    _score_conversion_parent_record,
     _su_key,
 )
 from .route_identity import (
     RouteIdentity,
-    _route_identity_for_record,
     route_role_label,
 )
 
@@ -55,6 +53,8 @@ class RouteAccumulator:
     generator_gpu_h: float = 0.0
     canonical_refilter_gpu_h: float = 0.0
     canonical_score_conversion_count: int = 0
+    canonical_score_conversion_valid_count: int = 0
+    canonical_score_conversion_incomplete_count: int = 0
     attempts: int = 0
     completions: int = 0
     strict_count: int = 0
@@ -103,29 +103,11 @@ def _aggregate_route_evidence(
     spawning_action_by_result_id: dict[str, ActionCandidate],
     config: RouteValueConfig,
     near_miss_dedup_trusted: bool,
+    sources: RouteSources | None = None,
 ) -> RouteAggregation:
     """Attribute compute, strict records, and unique SU to exact routes."""
-    by_result_id = {result.result_id: result for result in results}
-    lineage_cache: dict[str, tuple[ResultRecord, ...]] = {}
-    score_lineage_cache: dict[str, tuple[ResultRecord, ...]] = {}
-
-    def _cached_lineage(result: ResultRecord) -> tuple[ResultRecord, ...]:
-        cached = lineage_cache.get(result.result_id)
-        if cached is None:
-            cached = tuple(_lineage_parent_records(
-                result, by_result_id=by_result_id, spawning_actions=spawning_action_by_result_id,
-            ))
-            lineage_cache[result.result_id] = cached
-        return cached
-
-    def _cached_score_lineage(result: ResultRecord) -> tuple[ResultRecord, ...]:
-        cached = score_lineage_cache.get(result.result_id)
-        if cached is None:
-            cached = tuple(_score_conversion_lineage_records(
-                result, by_result_id=by_result_id, spawning_actions=spawning_action_by_result_id,
-            ))
-            score_lineage_cache[result.result_id] = cached
-        return cached
+    sources = sources if sources is not None else RouteSources(results, spawning_action_by_result_id)
+    by_result_id = sources.by_result_id
 
     window_ids = {result.result_id for result in window_results}
     def _gpu_suffix_ids(target_h: float) -> set[str]:
@@ -198,9 +180,7 @@ def _aggregate_route_evidence(
     route_key_by_result_id: dict[str, str] = {}
     route_info_by_result_id: dict[str, RouteIdentity] = {}
     for result in results:
-        info = _route_identity_for_record(
-            result, by_result_id=by_result_id, spawning_actions=spawning_action_by_result_id,
-        )
+        info = sources.identity(result)
         route_info_by_result_id[result.result_id] = info
         _get_or_create_route(info)
         route_key_by_result_id[result.result_id] = info["strategy_key"]
@@ -212,9 +192,16 @@ def _aggregate_route_evidence(
         route.attempts += 1
         if result.exit_status in ("ok", "no_artifacts"):
             route.completions += 1
-        if result.backend_family == "structure_refilter" and info.get("refilter_role") == CANONICAL_SCORE_CONVERSION:
+        if result.method_family == "structure_refilter" and info.get("refilter_role") == CANONICAL_SCORE_CONVERSION:
             route.canonical_refilter_gpu_h += result_gpu_h
             route.canonical_score_conversion_count += 1
+            # One range contract (defined in success_criteria): iPAE/31 may reach
+            # the AF2 last-bin bound 31.75/31, not a probability bound of 1.
+            valid = result.exit_status == "ok" and canonical_metrics_valid(result.metrics)
+            if valid:
+                route.canonical_score_conversion_valid_count += 1
+            else:
+                route.canonical_score_conversion_incomplete_count += 1
         else:
             route.generator_gpu_h += result_gpu_h
         if result.result_id in window_ids:
@@ -230,7 +217,7 @@ def _aggregate_route_evidence(
         # once per route bucket; direct parent records still keep their own
         # separate rows, so route rows are per-strategy costs, not a partition of
         # total worker GPU-h.
-        for parent in _cached_lineage(result):
+        for parent in sources.lineage(result):
             if route_key_by_result_id.get(parent.result_id) == info["strategy_key"]:
                 continue
             parent_gpu = float(parent.gpu_h or 0.0)
@@ -280,8 +267,7 @@ def _aggregate_route_evidence(
                     route.strict_quality_by_bin[su_key] = quality_row
         elif (
             near_miss_dedup_trusted
-            and result.exit_status == "ok"
-            and is_near_miss(result.metrics)
+            and is_near_miss_credit(result)
         ):
             route.near_miss_count += 1
             if result.result_id in window_ids:
@@ -294,10 +280,10 @@ def _aggregate_route_evidence(
         # per window so recent route value cannot explode on refilter-only
         # denominators.
         if (
-            result.backend_family == "structure_refilter"
+            result.method_family == "structure_refilter"
             and info.get("refilter_role") == CANONICAL_SCORE_CONVERSION
         ):
-            for parent in _cached_score_lineage(result):
+            for parent in sources.score_lineage(result):
                 parent_gpu = float(parent.gpu_h or 0.0)
                 if result.result_id in window_ids and parent.result_id not in window_ids:
                     charged = route.recent_parent_charge_ids
@@ -351,63 +337,23 @@ def _count_pending_score_conversions(
     spawning_action_by_result_id: dict[str, ActionCandidate],
 ) -> PendingScoreConversionCounts:
     """Count unscored artifacts without changing route-value semantics."""
-    by_result_id = aggregation.result_by_id
+    pending_parents = pending_score_conversion_parents(results, spawning_action_by_result_id)
     route_key_by_result_id = aggregation.route_key_by_result_id
-    scored_parent_ids: set[str] = set()
-    for result in results:
-        if (
-            result.backend_family == "structure_refilter"
-            and _refilter_role_for_record(result, spawning_actions=spawning_action_by_result_id) == CANONICAL_SCORE_CONVERSION
-        ):
-            parent = _score_conversion_parent_record(
-                result, by_result_id=by_result_id, spawning_actions=spawning_action_by_result_id,
-            )
-            if parent is not None:
-                scored_parent_ids.add(parent.result_id)
-
-    def _has_scoreable_artifact(result: ResultRecord) -> bool:
-        artifacts = result.artifacts or {}
-        artifact_path = artifacts.get("pdb_path") or artifacts.get("cif_path")
-        if artifact_path and Path(str(artifact_path)).exists():
-            return True
-        artifact_dir = artifacts.get("pdb_dir")
-        if artifact_dir and Path(str(artifact_dir)).exists():
-            d_path = Path(str(artifact_dir))
-            return any(d_path.glob("*.pdb")) or any(d_path.glob("*.cif")) or any(d_path.glob("*.mmcif"))
-        return False
-
-    def _record_has_canonical_axes(result: ResultRecord) -> bool:
-        metrics = result.metrics or {}
-        return all(isinstance(metrics.get(axis_name), (int, float)) for axis_name in ("pLDDT", "iPAE", "binder_scRMSD"))
-
-    def _needs_score_conversion(result: ResultRecord) -> bool:
-        capability = default_registry().get(result.backend_family)
-        if capability is not None and getattr(capability, "outputs_diagnostic_only", False):
-            return True
-        if str(result.backend_family).startswith("complexa_") and not _record_has_canonical_axes(result):
-            return True
-        return False
 
     pending_score_route_count: dict[str, int] = {}
     pending_score_family_count: dict[str, int] = {}
     pending_promising_score_route_count: dict[str, int] = {}
     pending_promising_score_family_count: dict[str, int] = {}
-    for result in results:
-        if (
-            result.exit_status == "ok"
-            and result.result_id not in scored_parent_ids
-            and _needs_score_conversion(result)
-            and _has_scoreable_artifact(result)
-        ):
-            route_key = route_key_by_result_id.get(result.result_id)
-            is_promising_pending = high_value_pending_score_conversion(result)
-            if route_key:
-                pending_score_route_count[route_key] = pending_score_route_count.get(route_key, 0) + 1
-                if is_promising_pending:
-                    pending_promising_score_route_count[route_key] = pending_promising_score_route_count.get(route_key, 0) + 1
-            pending_score_family_count[result.backend_family] = pending_score_family_count.get(result.backend_family, 0) + 1
+    for result_id, is_promising_pending in pending_parents.items():
+        result = aggregation.result_by_id[result_id]
+        route_key = route_key_by_result_id.get(result_id)
+        if route_key:
+            pending_score_route_count[route_key] = pending_score_route_count.get(route_key, 0) + 1
             if is_promising_pending:
-                pending_promising_score_family_count[result.backend_family] = pending_promising_score_family_count.get(result.backend_family, 0) + 1
+                pending_promising_score_route_count[route_key] = pending_promising_score_route_count.get(route_key, 0) + 1
+        pending_score_family_count[result.method_family] = pending_score_family_count.get(result.method_family, 0) + 1
+        if is_promising_pending:
+            pending_promising_score_family_count[result.method_family] = pending_promising_score_family_count.get(result.method_family, 0) + 1
 
     return PendingScoreConversionCounts(
         by_route=pending_score_route_count,
@@ -509,6 +455,14 @@ def _build_exact_route_summaries(
         )
         diagnostic_records = [by_result_id[result_id] for result_id in route.diagnostic_record_ids if result_id in by_result_id]
         diagnostic_score, diagnostic_axes, diagnostic_count = route_diagnostic_improvement(diagnostic_records, medium_recent_ids)
+        import os
+        diagnostic_progress = {}
+        if os.environ.get("TREX_DIAGNOSTIC_CREDIT", "legacy") == "bounded_progress_v1":
+            from ..diagnostic_progress import progress_summary
+            from ..evidence_reducer import DIAGNOSTIC_AXIS_THRESHOLDS, _diagnostic_axis_value
+            diagnostic_progress = progress_summary(
+                diagnostic_records, medium_recent_ids, DIAGNOSTIC_AXIS_THRESHOLDS,
+                _diagnostic_axis_value)
         quality_rows = list((route.strict_quality_by_bin or {}).values())
         quality_values = sorted(float(row["quality"]) for row in quality_rows)
         quality_n = len(quality_values)
@@ -543,17 +497,16 @@ def _build_exact_route_summaries(
             canonical_score_conversion_count=int(
                 route.canonical_score_conversion_count or 0
             ),
+            canonical_score_conversion_valid_count=route.canonical_score_conversion_valid_count,
+            canonical_score_conversion_incomplete_count=route.canonical_score_conversion_incomplete_count,
             attempts=int(route.attempts or 0),
             completions=int(route.completions or 0),
             strict_count=strict_count,
             new_su=new_su,
             record_recent_new_su=recent_su,
-            new_su_recent=recent_su,
             new_su_per_route_gpu_h=rate,
             record_recent_route_gpu_h=recent_gpu,
-            recent_route_gpu_h=recent_gpu,
             record_recent_new_su_per_route_gpu_h=recent_rate,
-            recent_new_su_per_route_gpu_h=recent_rate,
             new_su_recent_gpu=gpu_recent_su,
             gpu_recent_route_gpu_h=gpu_recent_gpu,
             gpu_recent_new_su_per_route_gpu_h=gpu_recent_rate,
@@ -575,6 +528,7 @@ def _build_exact_route_summaries(
             diagnostic_improvement_score=diagnostic_score,
             diagnostic_improvement_axes=diagnostic_axes,
             diagnostic_improvement_n=diagnostic_count,
+            diagnostic_progress=diagnostic_progress,
             evidence_refs=list(route.evidence_refs),
         ))
 
@@ -595,7 +549,7 @@ def _build_family_route_summaries(
     reg = default_registry()
     for family, capability in sorted(reg.capabilities.items()):
         family_routes = [r for r in route_rows if r.action_family == family]
-        direct_gpu_h = sum(float(r.gpu_h or 0.0) for r in results if r.backend_family == family)
+        direct_gpu_h = sum(float(r.gpu_h or 0.0) for r in results if r.method_family == family)
         route_gpu_h = sum(r.route_gpu_h for r in family_routes)
         # Refilter-only families own their direct GPU as plumbing/advisory rows;
         # generator family rows use route GPU including canonical scoring cost.
@@ -668,7 +622,7 @@ def _build_family_route_summaries(
             strategy_key=f"family::{family}", scope="family", family=family,
             root_family=None, action_family=family,
             scoring_family=(family if capability.role == "refilter" else None),
-            operator_id=capability.default_operator_id,
+            operator_id=None,
             config_signature="family_rollup",
             route_role=family_route_role,
             refilter_role=None,
@@ -678,17 +632,16 @@ def _build_family_route_summaries(
             canonical_score_conversion_count=sum(
                 r.canonical_score_conversion_count for r in family_routes
             ),
-            attempts=sum(r.attempts for r in family_routes) if family_routes else sum(1 for r in results if r.backend_family == family),
-            completions=sum(r.completions for r in family_routes) if family_routes else sum(1 for r in results if r.backend_family == family and r.exit_status in ("ok", "no_artifacts")),
+            canonical_score_conversion_valid_count=sum(r.canonical_score_conversion_valid_count or 0 for r in family_routes),
+            canonical_score_conversion_incomplete_count=sum(r.canonical_score_conversion_incomplete_count or 0 for r in family_routes),
+            attempts=sum(r.attempts for r in family_routes) if family_routes else sum(1 for r in results if r.method_family == family),
+            completions=sum(r.completions for r in family_routes) if family_routes else sum(1 for r in results if r.method_family == family and r.exit_status in ("ok", "no_artifacts")),
             strict_count=strict_count,
             new_su=new_su,
             record_recent_new_su=recent_su,
-            new_su_recent=recent_su,
             new_su_per_route_gpu_h=rate,
             record_recent_route_gpu_h=recent_gpu,
-            recent_route_gpu_h=recent_gpu,
             record_recent_new_su_per_route_gpu_h=recent_rate,
-            recent_new_su_per_route_gpu_h=recent_rate,
             new_su_recent_gpu=gpu_recent_su,
             gpu_recent_route_gpu_h=gpu_recent_gpu_h,
             gpu_recent_new_su_per_route_gpu_h=gpu_recent_rate,
@@ -717,6 +670,7 @@ def _build_family_route_summaries(
             diagnostic_improvement_score=family_diagnostic_score,
             diagnostic_improvement_axes=family_diagnostic_axes,
             diagnostic_improvement_n=family_diagnostic_count,
+            diagnostic_progress=(best_diagnostic_route.diagnostic_progress if best_diagnostic_route else {}),
             evidence_refs=[rid for r in family_routes for rid in r.evidence_refs[:1]][:6],
         ))
 
@@ -727,8 +681,9 @@ def _select_decision_relevant_routes(
     route_rows: list[RouteValueSummary],
     config: RouteValueConfig,
     gpu_h_since_last_su: float | None,
+    limit: int | None = 32,
 ) -> list[RouteValueSummary]:
-    """Return the bounded exact-route projection used by the Planner."""
+    """Rank routes; persisted scheduler state must request the complete list."""
     status_rank = {"promote": 0, "awaiting_score_conversion": 1, "healthy": 2, "diversify": 3, "collapse_risk": 4, "defer": 5, "observed": 6, "advisory": 7, "plumbing": 8, "untried": 9}
 
     def _decision_safe_route_rate(route_summary: RouteValueSummary) -> tuple[float | None, int]:
@@ -778,7 +733,7 @@ def _select_decision_relevant_routes(
 
     route_rows.sort(key=_route_row_priority)
 
-    return route_rows[:32]
+    return route_rows if limit is None else route_rows[:limit]
 
 
 def build_route_value_summaries(
@@ -789,6 +744,7 @@ def build_route_value_summaries(
     route_diagnostic_improvement: RouteDiagnosticEvaluator,
     near_miss_dedup_trusted: bool = True,
     gpu_h_since_last_su: float | None = None,
+    *, sources: RouteSources | None = None,
 ) -> list[RouteValueSummary]:
     """Build deterministic family and exact-route value summaries.
 
@@ -798,6 +754,7 @@ def build_route_value_summaries(
     """
     spawning_action_by_result_id = spawning_actions or {}
     aggregation = _aggregate_route_evidence(
+        sources=sources,
         results=results,
         window_results=window_results,
         spawning_action_by_result_id=spawning_action_by_result_id,
@@ -826,5 +783,6 @@ def build_route_value_summaries(
         route_rows=route_rows,
         config=config,
         gpu_h_since_last_su=gpu_h_since_last_su,
+        limit=None,
     )
     return family_rows + decision_routes

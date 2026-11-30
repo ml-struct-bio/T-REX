@@ -44,22 +44,17 @@ def near_miss_dedup_trusted(
             return float(coverage) >= 0.999
         except (TypeError, ValueError):
             return False
-    # Legacy/offline summaries may not have near-miss provenance. Preserve
-    # backwards-compatible interpretation for hand-authored tests and old JSONL,
-    # but live production statuses above are explicit and therefore enforced.
+    # Offline summaries (hand-authored tests, archived JSONL) may lack near-miss
+    # provenance and are read as ``legacy_or_unknown``; live production statuses
+    # above are explicit and therefore enforced.
     return st == "legacy_or_unknown"
+
 
 
 def near_miss_dedup_trusted_from_evidence(evidence: Any) -> bool:
     """EvidenceSummary-shaped wrapper for near_miss_dedup_trusted."""
 
     raw_n = getattr(evidence, "near_miss_count", 0)
-    # EvidenceReducer keeps raw near-miss exemplars/provenance visible to the
-    # LLM even when deterministic near-miss counts are zeroed because dedup is
-    # degraded. Deterministic control must still treat those exemplars as
-    # untrusted rescue counts.
-    if not raw_n and getattr(evidence, "production_near_miss_ids", None):
-        raw_n = len(getattr(evidence, "production_near_miss_ids", None) or [])
     return near_miss_dedup_trusted(
         getattr(evidence, "near_miss_dedup_status", "legacy_or_unknown"),
         getattr(evidence, "near_miss_dedup_coverage", None),

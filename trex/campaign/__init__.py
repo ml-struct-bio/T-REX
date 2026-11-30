@@ -6,24 +6,5 @@ loading, validation, target resolution, preflight checks, and concise archive
 status output.
 """
 
-from .config import ConfigError, load_campaign
-from .models import (
-    BackendPaths,
-    CampaignConfig,
-    MemoryConfig,
-    ResolvedCampaign,
-)
-from .provenance import CampaignProvenanceArtifact, write_campaign_provenance
-from .runtime import RuntimePaths
-
-__all__ = [
-    "BackendPaths",
-    "CampaignConfig",
-    "ConfigError",
-    "MemoryConfig",
-    "ResolvedCampaign",
-    "CampaignProvenanceArtifact",
-    "RuntimePaths",
-    "load_campaign",
-    "write_campaign_provenance",
-]
+# Import from submodules; the package imports nothing so that importing one
+# submodule does not load the rest of the package.

@@ -6,14 +6,17 @@ share one deterministic attribution contract.
 """
 
 from __future__ import annotations
+from typing import Sequence
+
+from ..evaluation_policy import record_policy
 
 from ..refilter_roles import (
     CANONICAL_SCORE_CONVERSION,
     PARENT_MODEL_REFOLD,
     infer_refilter_role,
 )
-from ..schemas import ActionCandidate, ResultRecord
-from ..success_criteria import is_strict_success
+from ..schemas import ActionCandidate, ResultRecord, TargetConstraint
+from ..success_criteria import is_near_miss, is_strict_success
 
 
 def _su_key(r: ResultRecord) -> str | None:
@@ -34,8 +37,8 @@ def _infer_refilter_role_for_record(
     *,
     spawning_actions: dict[str, ActionCandidate] | None = None,
 ) -> str | None:
-    """Role of a refilter-like ResultRecord, with legacy archive inference."""
-    if r.backend_family != "structure_refilter":
+    """Role of a refilter-like ResultRecord, inferred from its lineage when no role is recorded."""
+    if r.method_family != "structure_refilter":
         return None
     b = r.bins or {}
     if b.get("refilter_role"):
@@ -45,7 +48,7 @@ def _infer_refilter_role_for_record(
         role = infer_refilter_role(ac)
         if role:
             return role
-    if r.backend_family == "structure_refilter":
+    if r.method_family == "structure_refilter":
         if any((pid or "").startswith("chain_") for pid in (r.parent_ids or [])):
             return CANONICAL_SCORE_CONVERSION
         return PARENT_MODEL_REFOLD
@@ -66,7 +69,7 @@ def resolve_generating_record(
     parent_model_refold records are adaptive refold actions, so they stay on the
     structure_refilter family/role instead of being collapsed into their parent.
     """
-    if r.backend_family != "structure_refilter" or _depth > 8:
+    if r.method_family != "structure_refilter" or _depth > 8:
         return r
     if _infer_refilter_role_for_record(
         r, spawning_actions=spawning_actions
@@ -98,10 +101,10 @@ def resolve_generating_family(
     by_result_id: dict[str, ResultRecord],
     spawning_actions: dict[str, ActionCandidate],
 ) -> str:
-    """Generating family (the backend_family of resolve_generating_record)."""
+    """Generating family (the method_family of resolve_generating_record)."""
     return resolve_generating_record(
         r, by_result_id=by_result_id, spawning_actions=spawning_actions,
-    ).backend_family
+    ).method_family
 
 
 def _refilter_role_for_record(
@@ -116,30 +119,108 @@ def is_canonical_su_record(
     r: ResultRecord,
     spawning_actions: dict[str, ActionCandidate] | None = None,
 ) -> bool:
-    """Strict record eligible for official SU accounting.
+    """Strict result eligible under its observation profile's SU policy.
 
-    Official T-REX SU uses the canonical single-model AF2 score-conversion gate.
-    Current parsers keep diagnostic-native generator scores out of strict keys;
-    this helper therefore only blocks refilter rows whose role is explicitly
-    advisory (parent-model/cross-model refolds). Direct strict rows remain
-    backward-compatible for migrated archives and synthetic tests.
+    Canonical observation profiles require complete, primary canonical AF2.
+    Native AF2 measurements keep their own strict/SU interpretation.
+    Parent-model refolds remain advisory under either profile.
     """
-    if r.exit_status != "ok" or not is_strict_success(r.metrics):
+    if r.exit_status != "ok" or not is_strict_success(r.metrics, policy=record_policy(r)):
         return False
     explicit_role = (r.bins or {}).get("refilter_role")
     if explicit_role is None:
         ac = (spawning_actions or {}).get(r.result_id)
         explicit_role = infer_refilter_role(ac) if ac is not None else None
-    if r.backend_family == "structure_refilter":
-        # Unannotated legacy structure_refilter rows are treated as canonical
-        # score-conversion for backward-compatible replay. Explicit
-        # parent_model_refold rows are advisory and cannot mint SU.
+    if _canonical_observation_scope(r):
+        bins = r.bins or {}
+        return (r.method_family == "structure_refilter"
+                and explicit_role != PARENT_MODEL_REFOLD
+                and bins.get("observation_profile") in _CANONICAL_PROFILES
+                and bins.get("evaluation_status") == "complete"
+                and bins.get("canonical_evaluation_class") == "strict"
+                and bins.get("canonical_primary") == "true"
+                and structural_label_conflict(r) is None)
+    if r.method_family == "structure_refilter":
         return explicit_role != PARENT_MODEL_REFOLD
     return True
 
 
+from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES as _CANONICAL_PROFILES  # noqa: E402
+
+
+def _canonical_observation_scope(r: ResultRecord) -> bool:
+    """True when the campaign or the row itself is under a current canonical AF2 profile.
+
+    An unknown configured profile fails closed (treated as canonical).
+    """
+    if (r.bins or {}).get("observation_profile") in _CANONICAL_PROFILES:
+        return True
+    from ..af2_protocol import selected_observation_profile
+    try:
+        return selected_observation_profile() in _CANONICAL_PROFILES
+    except ValueError:
+        return True
+
+def structural_label_conflict(r: ResultRecord) -> str | None:
+    """Typed conflict of a complete canonical primary L row, else None.
+
+    ``label_value_conflict`` (completed canonical_evaluation_class disagrees with the raw metrics) or
+    ``invalid_complete_metrics``. Such a row is held until resolved: it earns no SU,
+    eligible SU or near-miss credit even when its numbers meet a boundary, and
+    ``structural_label_conflicts`` reports it (the same predicate as the row's
+    ``structural_progress`` status).
+    """
+    from ..structural_progress import label_conflict
+    return label_conflict(r.bins, r.metrics)
+
+
+def is_near_miss_credit(r: ResultRecord) -> bool:
+    """A near-miss that may earn near-miss credit/pool membership: ok, near-miss metrics, no typed conflict."""
+    return r.exit_status == "ok" and is_near_miss(r.metrics or {}, policy=record_policy(r)) and structural_label_conflict(r) is None
+
+
+def structural_label_conflicts(results, *, limit: int = 16) -> dict:
+    """Typed report of the rows ``structural_label_conflict`` holds (bounded; counts are exact)."""
+    by_status: dict[str, int] = {}
+    items: list[dict] = []
+    total = 0
+    for r in results:
+        status = structural_label_conflict(r)
+        if status is None:
+            continue
+        total += 1
+        by_status[status] = by_status.get(status, 0) + 1
+        items.append({"result_id": r.result_id, "status": status, "canonical_evaluation_class": (r.bins or {}).get("canonical_evaluation_class"),
+                      "raw_values_class": (None if status == "invalid_complete_metrics" else
+                                           "strict" if is_strict_success(r.metrics, policy=record_policy(r)) else "valid_nonstrict")})
+    if not total:
+        return {}
+    shown = items[-max(0, int(limit)):] if limit else []
+    return {"count": total, "by_status": by_status, "items": shown, "shown": len(shown), "omitted": total - len(shown),
+            "rule": ("A complete canonical L whose canonical_evaluation_class conflicts with its raw metrics "
+                     "(label_value_conflict) or whose metrics are invalid (invalid_complete_metrics) is held until "
+                     "resolved: it earns no SU, eligible_SU or near-miss credit and is not strict or "
+                     "near-miss evidence, even when its numbers meet a boundary. Newest items shown.")}
+
+
 # Compatibility alias for downstream callers.
 _is_canonical_su_record = is_canonical_su_record
+
+
+def _strict_su_owned(results, by_result_id, spawning_actions):
+    """Canonical SU records with their owner family, in SU-ownership order.
+
+    Credit goes to the generating family through evaluation lineage. Resolved generation
+    sorts before advisory refolds so ownership does not depend on archive order; the
+    first record of a cluster in this order owns it.
+    """
+    owned = [
+        (r, resolve_generating_family(
+            r, by_result_id=by_result_id, spawning_actions=spawning_actions))
+        for r in results
+        if _is_canonical_su_record(r, spawning_actions)
+    ]
+    return sorted(owned, key=lambda ro: ro[1] == "structure_refilter")
 
 
 def _direct_parent_record(
@@ -229,3 +310,46 @@ def _score_conversion_lineage_records(
             spawning_actions=spawning_actions,
         ),
     ]
+
+
+# Defined here and re-exported by trex.tick.evidence_clustering and trex.tick.archive_snapshot,
+# so the final SU recomputation needs no live-tick module.
+def _fallback_binder_chain_id(
+    target: TargetConstraint,
+    default: str = "B",
+) -> str:
+    target_chains = {
+        str(chain).strip()
+        for chain in (target.chain_ids or [])
+        if str(chain).strip()
+    }
+    if default and default not in target_chains:
+        return default
+    for code in range(ord("A"), ord("Z") + 1):
+        chain = chr(code)
+        if chain not in target_chains:
+            return chain
+    return default or "B"
+
+
+def index_actions_by_spawned_result(
+    actions: Sequence[ActionCandidate],
+    results: Sequence[ResultRecord],
+) -> dict[str, ActionCandidate]:
+    """Map result IDs to their immediate archived candidate parent.
+
+    Archives without ActionCandidate records produce an empty mapping, allowing
+    the reducer to use family-level recipe signatures.
+    """
+
+    action_by_candidate_id = {
+        action.candidate_id: action for action in actions
+    }
+    spawning_action_by_result_id: dict[str, ActionCandidate] = {}
+    for result in results:
+        for parent_id in result.parent_ids:
+            spawning_action = action_by_candidate_id.get(parent_id)
+            if spawning_action is not None:
+                spawning_action_by_result_id[result.result_id] = spawning_action
+                break
+    return spawning_action_by_result_id

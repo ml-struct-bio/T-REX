@@ -10,7 +10,7 @@ import pytest
 
 from trex.provenance import (
     MODEL_MANIFEST_SCHEMA,
-    PROVENANCE_CAPTURE_OUTPUT_SCHEMA_VERSION,
+    PROVENANCE_CAPTURE_SCHEMA,
     _run_text,
     build_model_manifest,
     capture_run_provenance,
@@ -28,7 +28,7 @@ def test_model_manifest_hashes_content_and_detects_size_change(tmp_path: Path):
     (model / "config.json").write_text("{}\n")
     (model / "weights.safetensors").write_bytes(b"weights")
     manifest = build_model_manifest(model)
-    assert manifest["schema_version"] == MODEL_MANIFEST_SCHEMA
+    assert manifest["schema"] == MODEL_MANIFEST_SCHEMA
     assert manifest["n_files"] == 2
     assert verify_model_manifest(model, manifest) == manifest["content_sha256"]
     assert (
@@ -73,7 +73,8 @@ def test_source_tree_digest_ignores_caches(tmp_path: Path):
     assert n_first == n_second == 1
 
 
-@pytest.mark.parametrize("launch_file", ["slurm/T-REX.slurm", "scripts/submit.sh"])
+@pytest.mark.parametrize("launch_file", ["scripts/submit.sh",
+                                         "plugins/trex-pxdesign/src/trex_pxdesign/adapter.py"])
 def test_source_tree_digest_detects_launch_changes(tmp_path: Path, launch_file: str):
     package = tmp_path / "trex"
     package.mkdir()
@@ -88,7 +89,10 @@ def test_source_tree_digest_detects_launch_changes(tmp_path: Path, launch_file: 
     assert first_count == second_count == 2
 
 
+@pytest.mark.slow
 def test_capture_writes_atomic_complete_record(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'target_frame_campaign')
+    monkeypatch.setattr("trex.llm.claude_cli_client.cli_metadata", lambda: {"provider": "claude_cli"})
     source = tmp_path / "source"
     package = source / "trex"
     package.mkdir(parents=True)
@@ -118,7 +122,7 @@ def test_capture_writes_atomic_complete_record(tmp_path: Path, monkeypatch):
         max_wall_h="47",
         foldseek_su_tm_score="0.6",
         foldseek_collapse_tm_score="0.6",
-        enabled_families="complexa_beam,bindcraft",
+        enabled_families="complexa_beam,complexa_mcts",
         worker_gpus="1,2,3",
         charged_gpus="4",
         seed="0",
@@ -128,13 +132,12 @@ def test_capture_writes_atomic_complete_record(tmp_path: Path, monkeypatch):
     payload = capture_run_provenance(args)
     archived = json.loads(Path(args.out).read_text())
     assert archived == payload
-    assert archived["controller"]["critic_enabled"] is True
-    assert archived["prompts"]["schema_version"] == "trex.prompt-catalog.v2"
-    assert archived["prompts"]["deterministic_guard"]["enabled"] is True
-    critic_metadata = archived["prompts"]["roles"]["critic"]
-    assert critic_metadata["usage_scope"] == "standalone_optional_llm"
-    assert critic_metadata["call_configuration"]["enabled"] is False
-    assert archived["model"]["content_sha256"] == model_manifest["content_sha256"]
+    # Current campaigns record the requested runtime with the effective critic disabled.
+    assert archived["controller"]["critic_enabled"] is False
+    assert archived["prompts"]["schema"] == 'trex.prompt-catalog'
+    assert archived["prompts"]["deterministic_guard"]["enabled"] is False
+    assert set(archived["prompts"]["roles"]) == {"planner", "supervisor"}
+    assert archived["model"]["content_sha256"] is None
     assert archived["target"]["pdb_sha256"]
     assert archived["source"]["tree_sha256"]
     assert (
@@ -144,7 +147,35 @@ def test_capture_writes_atomic_complete_record(tmp_path: Path, monkeypatch):
     assert model_digest_from_env() == model_manifest["content_sha256"]
 
 
-def test_capture_cli_emits_versioned_machine_json(capsys) -> None:
+@pytest.mark.parametrize("env_protocol, recorded", [(None, "af2_refold"), ("af2_legacy_refold", "af2_legacy_refold")])
+def test_capture_records_the_af2_protocol_the_workers_select(tmp_path: Path, monkeypatch, env_protocol, recorded):
+    """controller.scoring_protocol is af2_protocol.selected_protocol(): af2_refold when
+    TREX_AF2_PROTOCOL is unset, as backends/af2.py resolves it for every AF2 worker."""
+    monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", "target_frame_campaign")
+    if env_protocol is None:
+        monkeypatch.delenv("TREX_AF2_PROTOCOL", raising=False)
+    else:
+        monkeypatch.setenv("TREX_AF2_PROTOCOL", env_protocol)
+    monkeypatch.setattr("trex.llm.claude_cli_client.cli_metadata", lambda: {"provider": "claude_cli"})
+    (tmp_path / "source" / "trex").mkdir(parents=True)
+    (tmp_path / "source" / "trex" / "a.py").write_text("x = 1\n")
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "config.json").write_text("{}\n")
+    (tmp_path / "model_manifest.json").write_text(json.dumps(build_model_manifest(model)))
+    (tmp_path / "target.pdb").write_text("ATOM\n")
+    (tmp_path / "target.json").write_text("{}\n")
+    args = argparse.Namespace(
+        out=str(tmp_path / "archive" / "run_provenance.json"), source_root=str(tmp_path / "source"),
+        model_path=str(model), model_manifest=str(tmp_path / "model_manifest.json"), served_model="test/model",
+        target="test", target_id="target_id", target_pdb=str(tmp_path / "target.pdb"),
+        target_config=str(tmp_path / "target.json"), max_wall_h="1", foldseek_su_tm_score="0.6",
+        foldseek_collapse_tm_score="0.6", enabled_families="complexa_beam", worker_gpus="0", charged_gpus="1",
+        seed="0", critic_enabled="0", evidence_skip_enabled="0")
+    assert capture_run_provenance(args)["controller"]["scoring_protocol"] == recorded
+
+
+def test_capture_cli_emits_named_machine_json(capsys) -> None:
     payload = {
         "source": {"tree_sha256": "source-digest"},
         "model": {"content_sha256": "model-digest"},
@@ -161,7 +192,7 @@ def test_capture_cli_emits_versioned_machine_json(capsys) -> None:
     output = json.loads(capsys.readouterr().out)
     assert output == {
         "model_content_sha256": "model-digest",
-        "schema_version": PROVENANCE_CAPTURE_OUTPUT_SCHEMA_VERSION,
+        "schema": PROVENANCE_CAPTURE_SCHEMA,
         "source_tree_sha256": "source-digest",
         "target_pdb_sha256": "target-digest",
     }

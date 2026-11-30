@@ -1,0 +1,255 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "complexa_beam",
+  "variants": {
+    "target_frame": {
+      "method_family": "complexa_beam",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "target structure and design conditions",
+      "outputs": "selected complex structures and sequences",
+      "mechanism": "Flow-based generation keeps top-k reward-ranked branches at checkpoints.",
+      "interpretation_limit": "Native reward needs protocol-compatible canonical L evidence before SU credit.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "af577aa9ad9615ec36d8cf27d65a134b567f489c60443e7839e175fba06cf651"
+    },
+    "structural": {
+      "method_family": "complexa_beam",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "target structure and design conditions",
+      "outputs": "selected complex structures and sequences",
+      "mechanism": "Flow-based generation keeps top-k reward-ranked branches at checkpoints.",
+      "interpretation_limit": "Native reward needs protocol-compatible canonical L evidence before SU credit. sc_scale_noise changes backbone noise only; latent_noise_scale changes local-latent noise independently (native default 0.1). Search-work proxies exclude some refinement costs; use measured GPU-h.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "method_search_v1",
+      "card_sha256": "e4028e5755f02bdd0ae15ab1ee6d716f276e36f39ed8cfac1fca57cf5880ae4e"
+    }
+  },
+  "controller_domains": {
+    "base": {
+      "beam_width": {
+        "range": [
+          2.0,
+          16.0
+        ]
+      },
+      "n_branch": {
+        "range": [
+          2.0,
+          8.0
+        ]
+      },
+      "nsamples": {
+        "range": [
+          1.0,
+          8.0
+        ]
+      },
+      "nsteps": {
+        "range": [
+          100.0,
+          500.0
+        ]
+      },
+      "batch_size": {
+        "range": [
+          1.0,
+          16.0
+        ]
+      },
+      "sc_scale_noise": {
+        "range": [
+          0.05,
+          0.5
+        ]
+      },
+      "refinement_algorithm": {
+        "choices": [
+          "",
+          "sequence_hallucination"
+        ]
+      },
+      "n_greedy_iters": {
+        "range": [
+          0.0,
+          30.0
+        ]
+      },
+      "enable_greedy_optimization": {
+        "choices": [
+          true,
+          false
+        ]
+      },
+      "greedy_percentage": {
+        "range": [
+          1.0,
+          10.0
+        ]
+      },
+      "filter_samples_limit": {
+        "range": [
+          1.0,
+          1000.0
+        ]
+      },
+      "reward_i_pae_weight": {
+        "range": [
+          -2.0,
+          0.0
+        ]
+      },
+      "reward_plddt_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_min_ipae_weight": {
+        "range": [
+          -2.0,
+          0.0
+        ]
+      },
+      "reward_min_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_avg_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_max_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_i_con_weight": {
+        "range": [
+          -2.0,
+          2.0
+        ]
+      },
+      "reward_i_ptm_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "latent_noise_scale": {
+        "choices": [
+          0.05,
+          0.1,
+          0.2
+        ]
+      }
+    },
+    "core_method_search": {
+      "beam_width": {
+        "range": [
+          4.0,
+          8.0
+        ]
+      },
+      "n_branch": {
+        "range": [
+          4.0,
+          4.0
+        ]
+      },
+      "nsamples": {
+        "range": [
+          2.0,
+          4.0
+        ]
+      },
+      "nsteps": {
+        "range": [
+          300.0,
+          400.0
+        ]
+      },
+      "batch_size": {
+        "range": [
+          1.0,
+          4.0
+        ]
+      },
+      "sc_scale_noise": {
+        "range": [
+          0.2,
+          0.35
+        ]
+      },
+      "refinement_algorithm": {
+        "choices": [
+          "",
+          "sequence_hallucination"
+        ]
+      },
+      "n_greedy_iters": {
+        "range": [
+          0.0,
+          15.0
+        ]
+      },
+      "enable_greedy_optimization": {
+        "choices": [
+          false,
+          true
+        ]
+      },
+      "greedy_percentage": {
+        "range": [
+          1.0,
+          5.0
+        ]
+      },
+      "reward_i_pae_weight": {
+        "range": [
+          -1.5,
+          -0.5
+        ]
+      },
+      "reward_min_ipae_weight": {
+        "range": [
+          -1.0,
+          0.0
+        ]
+      },
+      "reward_plddt_weight": {
+        "range": [
+          0.0,
+          0.5
+        ]
+      },
+      "reward_i_ptm_weight": {
+        "range": [
+          0.0,
+          0.5
+        ]
+      }
+    }
+  },
+  "controller_budget": {
+    "cap": 65536,
+    "defaults": {
+      "nsteps": 400,
+      "nsamples": 4,
+      "beam_width": 4,
+      "n_branch": 4
+    },
+    "display_formula": "nsteps * nsamples * beam_width * n_branch"
+  }
+}

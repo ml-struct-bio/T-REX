@@ -1,14 +1,15 @@
 """Verified chain roles in output structures, independent of input chain labels.
 
 Residue sequences, rather than chain names or lengths, identify the target.
-Maps stored with new records remain verifiable without the original input file.
-Legacy archive recovery creates in-memory records and never rewrites an archive.
+Maps stored with records remain verifiable without the input file. Recovery of
+records without a stored map creates in-memory records and never rewrites an archive.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from io import StringIO
 from collections import Counter
 from dataclasses import replace
 from functools import lru_cache
@@ -24,28 +25,36 @@ MAP_KEY = "output_chain_map"
 STATUS_KEY = "output_chain_identity"
 
 
+def structure_file(artifacts: dict[str, str]) -> Path | None:
+    """Return the explicitly recorded primary structure when the file exists."""
+    recorded = artifacts.get("pdb_path") or artifacts.get("cif_path")
+    if not recorded:
+        return None
+    path = Path(recorded)
+    return path if path.is_file() else None
+
+
 def chain_sequences(path: Path) -> dict[str, tuple[str, ...]]:
     if path.suffix.lower() not in {".cif", ".mmcif"}:
         return _chain_residues(path)
     try:
-        stat = path.stat()
-        return _cif_sequences(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+        return _cif_sequences(path.read_text())
     except Exception as exc:
         raise ChainIdentityError(f"Cannot read chain identity from {path}") from exc
 
 
-@lru_cache(maxsize=16384)
-def _cif_sequences(path: str, size: int, modified: int) -> dict[str, tuple[str, ...]]:
+@lru_cache(maxsize=128)
+def _cif_sequences(content: str) -> dict[str, tuple[str, ...]]:
     from Bio.PDB import FastMMCIFParser, MMCIFParser
     from Bio.PDB.PDBExceptions import PDBConstructionException
 
     try:
-        model = next(FastMMCIFParser(QUIET=True).get_structure("output", path).get_models())
+        model = next(FastMMCIFParser(QUIET=True).get_structure("output", StringIO(content)).get_models())
     except (KeyError, ValueError, IndexError, PDBConstructionException):
         # Valid mmCIF may contain blank lines or omit optional # separators.
         # BioPython's fast reader assumes stricter row formatting. The full
-        # parser handles those files; the stat-keyed cache avoids repeat work.
-        model = next(MMCIFParser(QUIET=True).get_structure("output", path).get_models())
+        # parser handles those files; cache against the actual parsed content.
+        model = next(MMCIFParser(QUIET=True).get_structure("output", StringIO(content)).get_models())
     sequences = {
         chain.id: tuple(
             intern(residue.resname.strip().upper())
@@ -118,10 +127,42 @@ def validate_output_chains(mapping: Any, output_pdb: Path) -> dict[str, Any]:
 
 
 def _clear_identity_dependent_bins(bins: dict[str, Any]) -> None:
-    # Historical cluster labels cannot validate an unverified or changed chain.
+    from .sequence_clusterer import STRICT_SEQUENCE_CLUSTER_KEY
+    # Derived cluster labels cannot validate an unverified or changed chain.
     for key in tuple(bins):
-        if key.startswith("foldseek") or key in {"sequence", "sequence_su", "seq"}:
+        if key.startswith("foldseek") or key == STRICT_SEQUENCE_CLUSTER_KEY:
             bins.pop(key, None)
+
+
+def _verified_roles(artifacts, source, target_pdb, target_chains):
+    """Reuse a successful map only while its actual output and reference files are unchanged."""
+    from .file_memo import remember
+
+    path = Path(source)
+    chains = tuple(target_chains) if target_pdb is not None else ()
+    has_map = MAP_KEY in artifacts
+    saved = artifacts.get(MAP_KEY)
+
+    def verify():
+        if has_map:
+            mapping = validate_output_chains(json.loads(saved), path)
+            if target_pdb is not None:
+                reference = resolve_output_chains(path, target_pdb, chains)
+                if (mapping["binder_chain"] != reference["binder_chain"]
+                        or set(mapping["target_chains"]) != set(reference["target_chains"])):
+                    raise ChainIdentityError(
+                        "Saved output chain roles disagree with the target reference"
+                    )
+        elif target_pdb is not None:
+            mapping = resolve_output_chains(path, target_pdb, chains)
+        else:
+            raise ChainIdentityError("Output identity requires a target reference")
+        return mapping, ()
+
+    if has_map and not isinstance(saved, str):
+        return verify()[0]
+    paths = (path,) if target_pdb is None else (path, target_pdb)
+    return remember("output_chain_roles", (paths, chains, saved), paths, verify)
 
 
 def annotate_output_identity(
@@ -139,19 +180,18 @@ def annotate_output_identity(
     try:
         if not source:
             raise ChainIdentityError("Verified output identity has no structure path")
-        if MAP_KEY in artifacts:
-            mapping = validate_output_chains(
-                json.loads(artifacts[MAP_KEY]), Path(source)
+        if target_pdb is None and bins.get(STATUS_KEY) == "unresolved":
+            # Structure hashes alone cannot restore previously rejected roles.
+            raise ChainIdentityError(
+                bins.get("output_chain_identity_error")
+                or "Unresolved output identity requires a target reference"
             )
-        elif target_pdb is not None:
-            mapping = resolve_output_chains(Path(source), target_pdb, target_chains)
-        else:
-            raise ChainIdentityError("Output identity requires a target reference")
+        mapping = _verified_roles(artifacts, source, target_pdb, target_chains)
         artifacts[MAP_KEY] = json.dumps(mapping, sort_keys=True)
         if artifacts[MAP_KEY] != prior_map:
             _clear_identity_dependent_bins(bins)
-        artifacts["binder_chain"] = bins["binder_chain"] = mapping["binder_chain"]
-        artifacts["target_chains"] = bins["target_chains"] = ",".join(
+        bins["binder_chain"] = mapping["binder_chain"]
+        bins["target_chains"] = ",".join(
             mapping["target_chains"]
         )
         bins[STATUS_KEY] = "verified"
@@ -167,22 +207,17 @@ def annotate_output_identity(
 
 
 def archive_target_reference(archive_root: Path) -> tuple[Path, tuple[str, ...]] | None:
-    """Resolve a recorded reference and verify its bytes before legacy recovery."""
+    """Resolve a recorded reference and verify its bytes before recovering records without a map."""
     provenance = archive_root / "run_provenance.json"
     if not provenance.is_file():
         return None
     try:
         target = json.loads(provenance.read_text())["target"]
         pdb, config = Path(target["pdb_path"]), Path(target["config_path"])
-        ps, cs = pdb.stat(), config.stat()
         return _verified_reference(
             str(pdb.resolve()),
-            ps.st_size,
-            ps.st_mtime_ns,
             target.get("pdb_sha256"),
             str(config.resolve()),
-            cs.st_size,
-            cs.st_mtime_ns,
             target.get("config_sha256"),
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -191,15 +226,10 @@ def archive_target_reference(archive_root: Path) -> tuple[Path, tuple[str, ...]]
         ) from exc
 
 
-@lru_cache(maxsize=64)
 def _verified_reference(
     pdb: str,
-    pdb_size: int,
-    pdb_modified: int,
     expected: str,
     config: str,
-    config_size: int,
-    config_modified: int,
     expected_config: str,
 ) -> tuple[Path, tuple[str, ...]]:
     if not expected or hashlib.sha256(Path(pdb).read_bytes()).hexdigest() != expected:
@@ -215,16 +245,16 @@ def _verified_reference(
 def prepare_archive_results(
     records: Iterable[ResultRecord], archive_root: Path
 ) -> list[ResultRecord]:
-    """Recover legacy artifact identities when archived reference provenance exists."""
+    """Recover identities of records without a stored map when archived reference provenance exists."""
     rows = list(records)
     try:
         reference = archive_target_reference(archive_root)
     except ChainIdentityError:
-        # Invalid provenance must not revive unchecked legacy role annotations.
+        # Invalid provenance must not revive unchecked recorded role annotations.
         return [annotate_output_identity(row) for row in rows]
     if reference is None:
-        # New self-contained maps still validate. Legacy AF2 has its own report
-        # recovery; unlabelled Complexa is rejected by the clustering consumer.
+        # Self-contained maps still validate. AF2 records without a map have their own
+        # report recovery; unlabelled Complexa is rejected by the clustering consumer.
         return [
             annotate_output_identity(row) if MAP_KEY in row.artifacts else row
             for row in rows

@@ -24,6 +24,6 @@
   ],
   "model_name": "vanilla_model_weights",
   "n_files": 4,
-  "schema_version": "v7.3.3_model_manifest_v1",
+  "schema": "trex.model-manifest",
   "total_bytes": 26725204
 }

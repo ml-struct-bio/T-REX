@@ -2,141 +2,28 @@
 
 from __future__ import annotations
 
-import base64
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from trex.campaign.config import load_campaign
 from trex.cli import main
-from trex.public_cli import _submission_environment
 from trex.targets import resolve_target
+from trex.tests.fixtures.campaign_interface import _campaign_file
+from trex.tests.fixtures.tranche_controller import bridge  # noqa: F401
 
 
-_ONE_RESIDUE_PDB = """\
-ATOM      1  N   ALA A   1      11.104  13.207   9.121  1.00 20.00           N
-ATOM      2  CA  ALA A   1      12.560  13.207   9.121  1.00 20.00           C
-ATOM      3  C   ALA A   1      13.000  14.620   9.500  1.00 20.00           C
-TER
-END
-"""
+from trex.tests.fixtures.public_cli import _ONE_RESIDUE_PDB, _custom_campaign  # noqa: F401
 
 
-def _custom_campaign(tmp_path: Path) -> Path:
-    constraint = tmp_path / "target.json"
-    pdb = tmp_path / "target.pdb"
-    constraint.write_text(
-        json.dumps(
-            {
-                "target_id": "custom_001",
-                "target_class": "protein",
-                "chain_ids": ["A"],
-                "hotspots": ["A1"],
-                "panel_size_K": 8,
-            }
-        )
-    )
-    pdb.write_text(_ONE_RESIDUE_PDB)
-    source = tmp_path / "campaign.yaml"
-    source.write_text(
-        yaml.safe_dump(
-            {
-                "schema_version": "trex.campaign.v1",
-                "name": "public-interface-test",
-                "target": {
-                    "name": "custom",
-                    "constraint": str(constraint),
-                    "pdb": str(pdb),
-                },
-                "run": {
-                    "archive_root": str(tmp_path / "archive"),
-                    "max_wall_hours": 2.5,
-                    "seed": 4,
-                    "worker_gpus": [1, 2],
-                    "enabled_families": ["complexa_beam"],
-                },
-            },
-            sort_keys=False,
-        )
-    )
-    return source
+def test_design_alias_runs_the_existing_read_only_path(tmp_path: Path, bridge) -> None:
+    archive = tmp_path / "runs/campaign-a"
+    source = _campaign_file(tmp_path, simple_controller=bridge)
 
-
-def test_init_records_target_gpu_time_and_output(tmp_path: Path) -> None:
-    config = tmp_path / "campaign.yaml"
-
-    rc = main(
-        [
-            "init",
-            str(config),
-            "--target",
-            "cd45",
-            "--gpus",
-            "8",
-            "--hours",
-            "12.5",
-            "--output",
-            str(tmp_path / "runs"),
-        ]
-    )
-
-    assert rc == 0
-    payload = yaml.safe_load(config.read_text())
-    assert payload["target"]["name"] == "cd45"
-    assert payload["run"]["worker_gpus"] == [str(i) for i in range(1, 8)]
-    assert payload["run"]["max_wall_hours"] == 12.5
-    assert payload["run"]["archive_root"] == str(tmp_path / "runs")
-
-
-def test_init_rejects_invalid_resource_values(tmp_path: Path) -> None:
-    assert (
-        main(
-            [
-                "init",
-                str(tmp_path / "bad.yaml"),
-                "--target",
-                "cd45",
-                "--gpus",
-                "1",
-                "--output",
-                str(tmp_path / "runs"),
-            ]
-        )
-        == 2
-    )
-
-
-def test_design_alias_runs_the_existing_read_only_path(tmp_path: Path) -> None:
-    archive = tmp_path / "archive"
-
-    assert main(["design", str(_custom_campaign(tmp_path)), "--dry-run"]) == 0
+    assert main(["design", str(source), "--dry-run"]) == 0
     assert not archive.exists()
-
-
-def test_submission_environment_is_derived_from_yaml(tmp_path: Path) -> None:
-    campaign = load_campaign(_custom_campaign(tmp_path))
-
-    environment = _submission_environment(
-        campaign,
-        {
-            "TREX_CONTROLLER_PYTHON": "/installed/controller/python",
-            "TARGET": "stale-target",
-            "TREX_NUM_GPUS": "99",
-        },
-    )
-
-    assert environment["TARGET"] == "custom"
-    assert environment["TREX_NUM_GPUS"] == "3"
-    assert environment["TREX_MAX_WALL_H"] == "2.5"
-    assert environment["TREX_ARCHIVE_BASE"] == str(tmp_path / "archive")
-    assert environment["TREX_WORKER_GPUS"] == "1,2"
-    assert environment["TREX_CONTROLLER_PYTHON"] == "/installed/controller/python"
-    assert base64.b64decode(environment["TREX_CAMPAIGN_SOURCE_B64"]) == (
-        campaign.source_content
-    )
-    resolved = json.loads(base64.b64decode(environment["TREX_CAMPAIGN_RESOLVED_B64"]))
-    assert resolved["campaign"]["source_sha256"] == campaign.source_sha256
 
 
 def test_registered_target_accepts_bundle_or_targets_root(tmp_path: Path) -> None:
@@ -146,7 +33,7 @@ def test_registered_target_accepts_bundle_or_targets_root(tmp_path: Path) -> Non
     (config_dir / "registry.json").write_text(
         json.dumps(
             {
-                "schema_version": "trex_target_registry.v1",
+                'schema': 'trex.target-registry',
                 "targets": {
                     "demo": {
                         "config": "demo.json",
@@ -168,17 +55,6 @@ def test_registered_target_accepts_bundle_or_targets_root(tmp_path: Path) -> Non
 
     assert from_bundle.pdb_path == pdb.resolve()
     assert from_targets.pdb_path == pdb.resolve()
-
-
-def test_backend_defaults_match_documented_environment_layout(tmp_path: Path) -> None:
-    campaign = load_campaign(_custom_campaign(tmp_path))
-
-    assert campaign.config.backends.bindcraft_env == (
-        campaign.config.backends.bindcraft_repo / ".venv"
-    )
-    assert campaign.config.backends.boltzgen_binary == (
-        campaign.config.backends.boltzgen_repo / ".venv" / "bin" / "boltzgen"
-    )
 
 
 def test_export_infers_target_from_latest_evidence(tmp_path: Path, monkeypatch) -> None:
@@ -217,6 +93,8 @@ def test_export_infers_target_from_latest_evidence(tmp_path: Path, monkeypatch) 
 
     assert public_cli._export(args) == 0
     assert captured[captured.index("--target-id") + 1] == "target_from_evidence"
+    # The default output lies beside the archive, never inside it.
+    assert captured[captured.index("--out-dir") + 1] == str(tmp_path / "archive_best10_export")
 
 
 def test_setup_command_delegates_one_shot_install(tmp_path: Path, monkeypatch) -> None:
@@ -248,3 +126,66 @@ def test_setup_command_delegates_one_shot_install(tmp_path: Path, monkeypatch) -
     assert captured["asset_root"] == tmp_path / "assets"
     assert captured["asset_zip"] == tmp_path / "assets.zip"
     assert captured["jobs"] == 3
+
+
+def test_design_on_an_authoring_template_points_to_prepare(tmp_path: Path, capsys) -> None:
+    source = _custom_campaign(tmp_path)
+    payload = yaml.safe_load(source.read_text())
+    payload.pop("execution")  # an authoring template: no prepared tranche config
+    source.write_text(yaml.safe_dump(payload, sort_keys=False))
+    assert main(["design", str(source), "--dry-run"]) == 2
+    err = capsys.readouterr().err
+    assert "trex prepare" in err and "launch.sbatch" in err
+    assert not (tmp_path / "archive").exists()
+
+
+@pytest.mark.parametrize("relative_path", [
+    "examples/publication_campaign/campaign.yaml",
+])
+def test_design_redirects_shipped_authoring_inputs(relative_path, capsys):
+    source = Path(__file__).resolve().parents[2] / relative_path
+    assert main(["design", str(source), "--dry-run"]) == 2
+    message = capsys.readouterr().err
+    assert "trex prepare" in message and "launch.sbatch" in message
+
+
+@pytest.mark.parametrize(("document", "error"), [
+    ("[]", "campaign config.schema"),
+    ("schema: unknown", "campaign config.schema"),
+    ("schema: trex.campaign\nexecution: {unknown_setting: true}", "execution must contain only supported execution settings"),
+    ("schema: trex.campaign\nexecution: false", "execution must contain only supported execution settings"),
+    ("schema: trex.campaign\nexecution: {tranche_config_path: false}", "tranche_config_path must be a nonempty path"),
+])
+def test_design_reports_invalid_campaign_input(tmp_path, capsys, document, error):
+    source = tmp_path / "campaign.yaml"
+    source.write_text(document)
+    assert main(["design", str(source), "--dry-run"]) != 0
+    assert error in capsys.readouterr().err
+
+
+def test_template_only_commands_are_not_registered(capsys) -> None:
+    for command in ("init", "check", "submit"):
+        with pytest.raises(SystemExit):
+            main([command, "campaign.yaml"])
+    assert "invalid choice" in capsys.readouterr().err
+    for command in ("init", "run"):
+        with pytest.raises(SystemExit):
+            main(["campaign", command, "campaign.yaml"])
+        assert "invalid choice" in capsys.readouterr().err
+
+
+def test_design_profile_is_only_the_explicit_one(tmp_path: Path, monkeypatch) -> None:
+    """`trex design` sources only an explicit --profile (launch.sbatch passes runtime.env);
+    a `.env` in the checkout is not read."""
+    from trex import public_cli
+    from trex.campaign.config import ConfigError
+
+    monkeypatch.setattr(public_cli, "_repository_root", lambda: tmp_path)
+    (tmp_path / ".env").write_text("TREX_FROM_CHECKOUT_ENV=1\n")
+    assert public_cli._profile_environment(None) == {}
+    profile = tmp_path / "runtime.env"
+    profile.write_text("TREX_FROM_PROFILE=1\n")
+    assert public_cli._profile_environment(profile)["TREX_FROM_PROFILE"] == "1"
+    with pytest.raises(ConfigError, match="installation profile not found") as missing:
+        public_cli._profile_environment(tmp_path / "absent.env")
+    assert ".env.example" not in str(missing.value)

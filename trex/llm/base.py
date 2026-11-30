@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 
 @dataclass
@@ -22,10 +22,6 @@ class LLMResponse:
     model: str = ""
     usage: Optional[dict] = None  # {"input_tokens": ..., "output_tokens": ...}
     thinking: str = ""
-
-    @property
-    def has_tool_calls(self) -> bool:
-        return len(self.tool_calls) > 0
 
 
 # Canonical tool schema format (Anthropic-style, converted per provider)
@@ -63,24 +59,6 @@ class LLMClient(ABC):
 
         Returns:
             Normalized LLMResponse with text and/or tool calls.
-        """
-        ...
-
-    @abstractmethod
-    def format_tool_result(self, tool_call: ToolCall, result: str) -> dict:
-        """Format a tool result for inclusion in the next message.
-
-        Each provider expects tool results in a different format.
-        This method returns a message dict ready to append to the conversation.
-        """
-        ...
-
-    @abstractmethod
-    def format_assistant_message(self, response: LLMResponse) -> dict:
-        """Format the assistant's response for conversation history.
-
-        Converts the normalized response back into provider-specific format
-        for inclusion in the messages list.
         """
         ...
 

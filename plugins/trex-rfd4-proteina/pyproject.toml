@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trex-rfd4-proteina"
+version = "0.1.0"
+description = "Pinned RFD4-Proteina sequence-structure co-design generator for T-REX"
+requires-python = ">=3.10"
+dependencies = ["trex-binder-design>=0.1.3"]
+
+[project.entry-points."trex.backends"]
+rfd4_proteina = "trex_rfd4_proteina.adapter:create_adapter"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+trex_rfd4_proteina = ["*.json"]

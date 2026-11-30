@@ -44,13 +44,6 @@ def test_strict_passes_at_exact_thresholds():
     )
 
 
-def test_strict_fails_scrmsd_at_exact_threshold():
-    """Official Complexa scRMSD_ca op is strict '<': scRMSD == 1.5 A FAILS."""
-    assert not is_strict_success(
-        {"pLDDT": 95.0, "iPAE": 0.10, "binder_scRMSD": 1.5}
-    )
-
-
 def test_strict_fails_one_axis_just_below():
     """Any single axis just below the threshold → not strict."""
     for axis, val in [
@@ -95,17 +88,9 @@ def test_near_miss_zero_axes_failing_one_near_pass():
     )
 
 
-def test_near_miss_exactly_one_axis_fail_others_pass():
-    """1 fail, 2 pass → near_miss (single-blocker)."""
-    # iPAE 0.35 way above 0.276 fail line; others pass
-    assert is_near_miss(
-        {"pLDDT": 92.0, "iPAE": 0.35, "binder_scRMSD": 1.0}
-    )
-
-
 def test_catastrophic_single_axis_failure_is_not_near_miss():
     """A detached 45 A binder remains evidence, but is not rescue-proximal."""
-    assert NEAR_MISS_MAX_HARD_FAIL_MARGIN_MULTIPLIER == 10.0
+    assert NEAR_MISS_MAX_HARD_FAIL_MARGIN_MULTIPLIER == 1.0
     assert not is_near_miss(
         {"pLDDT": 92.0, "iPAE": 0.18, "binder_scRMSD": 45.0}
     )
@@ -118,18 +103,23 @@ def test_near_miss_rejects_nonfinite_axes(bad: float):
     )
 
 
-def test_not_near_miss_when_two_axes_fail():
-    """2 fails → not near_miss (joint_fail territory)."""
-    assert not is_near_miss(
-        {"pLDDT": 60.0, "iPAE": 0.40, "binder_scRMSD": 1.0}
-    )
-
-
-def test_strict_success_is_not_near_miss():
-    """If strict_success holds, near_miss must be False."""
-    assert not is_near_miss(
-        {"pLDDT": 92.0, "iPAE": 0.18, "binder_scRMSD": 1.0}
-    )
+@pytest.mark.parametrize("predicate,metrics", [
+    # Official Complexa scRMSD_ca op is strict '<': scRMSD == 1.5 A FAILS.
+    pytest.param(is_strict_success, {"pLDDT": 95.0, "iPAE": 0.10, "binder_scRMSD": 1.5},
+                 id="strict_fails_scrmsd_at_exact_threshold"),
+    # A single hard failure remains nonstrict without near-miss credit
+    # (a large single-axis deficit is not a near miss).
+    pytest.param(is_near_miss, {"pLDDT": 92.0, "iPAE": 0.35, "binder_scRMSD": 1.0},
+                 id="near_miss_exactly_one_axis_fail_others_pass"),
+    # 2 fails → not near_miss (joint_fail territory).
+    pytest.param(is_near_miss, {"pLDDT": 60.0, "iPAE": 0.40, "binder_scRMSD": 1.0},
+                 id="not_near_miss_when_two_axes_fail"),
+    # If strict_success holds, near_miss must be False.
+    pytest.param(is_near_miss, {"pLDDT": 92.0, "iPAE": 0.18, "binder_scRMSD": 1.0},
+                 id="strict_success_is_not_near_miss"),
+])
+def test_boundary_case_is_not_credited(predicate, metrics):
+    assert not predicate(metrics)
 
 
 def test_near_miss_requires_all_three_axes_present():
@@ -139,8 +129,8 @@ def test_near_miss_requires_all_three_axes_present():
 
 
 def test_near_miss_exactly_one_axis_fail_requires_other_axes_present():
-    """1 fail, 2 present pass axes → near_miss."""
-    assert is_near_miss({"pLDDT": 92.0, "iPAE": 0.35, "binder_scRMSD": 1.0})
+    """Complete measurements do not make a hard single-axis failure near-pass."""
+    assert not is_near_miss({"pLDDT": 92.0, "iPAE": 0.35, "binder_scRMSD": 1.0})
 
 
 # ---------------------------------------------------------------------------

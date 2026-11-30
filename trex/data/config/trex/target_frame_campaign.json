@@ -1,0 +1,1066 @@
+{
+  "schema": "trex.target-frame.implementation-contracts.v1",
+  "artifact_role": "specification_fixture_not_executable_current_cli_config",
+  "controller": {
+    "objective_policy": "legacy_su",
+    "evaluation_policy": "sequence_evaluation_batches",
+    "barrier_scope": "launch_evaluation_obligation",
+    "target_scientific_policy": "llm_adaptive",
+    "initial_activation": "fixed qualification actions; adaptive actions after the adaptive campaign-loop qualification",
+    "state_labels": [
+      "productive",
+      "productive_duplicate",
+      "strict_duplicate_collapse",
+      "rescue_rich",
+      "stalled",
+      "deep_stall",
+      "low_evidence"
+    ],
+    "near_miss_scope": "result_or_recipe_not_campaign_state",
+    "state_to_action_hard_mapping": false,
+    "scientific_actions": [
+      "continue",
+      "extend",
+      "stop",
+      "evaluate_more"
+    ],
+    "manual_per_method_no_yield_timeout_required": false,
+    "table_S8_role": "reference_defaults_and_comparison_baseline_not_permanent_scientific_veto",
+    "hard_guards": [
+      "identity_integrity",
+      "native_capability",
+      "frozen_comparison_contract",
+      "approved_resource_lease",
+      "mandatory_evaluation"
+    ],
+    "lease_fields": [
+      "lease_id",
+      "revision",
+      "subject_ref",
+      "resource_reservation",
+      "lease_expires_at",
+      "next_review_after_s"
+    ],
+    "llm_failure": "continue authorized lease and admitted L only; no automatic tail admission or extension",
+    "state_classifier_profile": "tm_score_0_6",
+    "scheduling_policy": "reserved_wave_l_priority_v1",
+    "budget_semantics": "fixed campaign total ceilings; adaptive reservations within remaining resources",
+    "campaign_goal_profile": "target_frame_campaign",
+    "information_profile": "target_frame_task_context",
+    "planner_card_profile": "hypothesis_cards",
+    "objective_policy_role": "legacy_su accounting/compatibility path; not exclusive scientific allocation objective",
+    "exclusive_SU_priority": false,
+    "reasoning_roles": [
+      "planner",
+      "supervisor"
+    ],
+    "campaign_critic_enabled": false,
+    "campaign_deterministic_critic_enabled": false,
+    "history_critic_flag_feedback": false,
+    "native_generator_structural_critics": "preserve_frozen_method_protocol"
+  },
+  "identity": {
+    "archive_uuid": "immutable origin namespace; imported rows retain origin; branch new rows use branch namespace",
+    "result_ref": [
+      "archive_id",
+      "result_id"
+    ],
+    "receipt_ref": [
+      "archive_id",
+      "result_id",
+      "row_revision_or_hash"
+    ],
+    "evaluation_key_includes": [
+      "molecule",
+      "target_sequence_structure_mapping_scope",
+      "prepared_input_pose_features_MSA_template",
+      "metric_reference_pose_atom_map",
+      "evaluator_revision_weights_settings",
+      "evaluator_seed"
+    ],
+    "path_is_identity": false,
+    "approximate_pose_dedup": false
+  },
+  "observation": {
+    "evaluation_status": [
+      "queued",
+      "running",
+      "complete",
+      "incomplete",
+      "not_selected"
+    ],
+    "canonical_evaluation_class": [
+      "strict",
+      "valid_nonstrict",
+      "unavailable"
+    ],
+    "eligibility": [
+      "eligible",
+      "not_eligible",
+      "review_required"
+    ],
+    "attempt_status": [
+      "succeeded",
+      "failed"
+    ],
+    "metric_fields": {
+      "pLDDT": "pLDDT_0_100",
+      "iPAE": "PAE_A_divided_by_31; nonnegative; upper_from_actual_PAE_bin_centers_not_1",
+      "binder_scRMSD": "angstrom_nonnegative",
+      "iptm": "0_1"
+    },
+    "nonfinite": "invalid_not_biological_failure",
+    "canonical_evaluator_seed": 0,
+    "calibration_evaluator_seeds": [
+      0,
+      1,
+      2
+    ],
+    "calibration_summary": "arithmetic_mean_and_sample_SD_ddof_1_plus_all_values",
+    "delta_gate_reference": "matched parent_child evaluator seed 0, means diagnostic only",
+    "secondary_seed_SU_credit": false,
+    "full_ECD_prompt_field": "full_ecd_observation",
+    "full_ECD_legacy_alias": "R_full",
+    "full_ECD_prompt_role": "additional_R; canonical_L_also_uses_full_target"
+  },
+  "ph_pilot": {
+    "initial_target": "human_WT_full_canonical_25_645",
+    "enabled_after": [
+      "fixed_qualification_stages",
+      "parent_eligibility"
+    ],
+    "agentic_enabled_after": [
+      "adaptive_campaign_loop_qualification"
+    ],
+    "profile": {
+      "method": "block_descent",
+      "backend": "potts",
+      "seed_source": "native",
+      "samples_per_site": 1,
+      "dep_map": {
+        "HIS-P": [
+          "HIS-S"
+        ],
+        "ASP-P": [
+          "ASP-D"
+        ],
+        "GLU-P": [
+          "GLU-D"
+        ]
+      },
+      "temperature": 0.1,
+      "block_size": 2,
+      "block_max_rounds": 10,
+      "zscale_mode": "block",
+      "sweep_order": "position",
+      "global_weight": 0.0,
+      "self_weight": 1.0,
+      "adjacent_repeat_weight": 0.0,
+      "repetitive_window_weight": 0.0,
+      "rank_normalize": false,
+      "placement_region": [
+        "interface"
+      ],
+      "placement_by": "scan_potts",
+      "placement_tie_break": "canonical_binder_position_ascending",
+      "explicit_centers": "required after wrapper placement; not resampled per arm",
+      "infill_scope": "neighbourhood",
+      "neighbour_k": 0,
+      "max_mutations": "min(20,binder_length) minus forced_center_canonical_edits; zero is handled by wrapper, never passed as unlimited",
+      "allowed_token_mask": "resolved v6 upstream mask excluding unknown and HIS-A/ASP-A/GLU-A; frozen content hash",
+      "output_endpoint": "one terminal sequence per arm; early convergence or max rounds; never best trajectory selection"
+    },
+    "lambdas": [
+      0,
+      0.3,
+      0.4,
+      0.5
+    ],
+    "solver_seeds": [
+      0,
+      1
+    ],
+    "one_launch": "one center plan, four lambdas times two solver seeds",
+    "max_terminal_outputs_per_launch": 8,
+    "stage_A_parent_goal": 4,
+    "min_root_cluster_goal": 2,
+    "stage_A_center_families": [
+      "H",
+      "D",
+      "E"
+    ],
+    "stage_A_max_outputs": 96,
+    "stage_B_optional_center_families": [
+      "H+D",
+      "H+E",
+      "D+E"
+    ],
+    "stage_B_enabled_after": [
+      "Stage_A_feedback",
+      "frozen_tau",
+      "structural_retention",
+      "budget",
+      "LLM_proposal"
+    ],
+    "stage_A_B_max_outputs": 192,
+    "pinned_starting_state_L": "not included; separate explicit reservation if requested",
+    "tau": null,
+    "tau_selection": "original/lambda0 calibration panel before lambda_positive outcomes, otherwise future-cohort validation",
+    "pareto_minimize": [
+      "H_stab",
+      "S_sel",
+      "canonical_edit_count"
+    ],
+    "pareto_epsilon": 0,
+    "PH_P2_enabled": false,
+    "broad_expansion_enabled": false,
+    "interface_linkage_diagnostic": "optional diagnostic; per-enabled-feature qualification, never binding free energy",
+    "structural_floor": {
+      "pLDDT_min": 80,
+      "ipTM_min": 0.7,
+      "scRMSD_A_upper_exclusive": 3.5
+    },
+    "budget_acceptance": "pilot_budget_receipt.json: real counts/caps/retries + design/calibration/R/overhead + existing reservations <= total and reserved pH ceilings",
+    "seed_variability_zero": "noninformative about prediction error; operational tau justified by lambda0/floors, no automatic sensitivity-variance inflation",
+    "sensitivity_panel": "optional separately budgeted advisory protocol; never replaces canonical L/SU",
+    "initial_reserved_worker_GPU_fraction_max": 0.1,
+    "SU_credit": "ordinary canonical primary strict/TM0.6 credit if a new cluster; no token/energy/pH bonus",
+    "encoded_target_scope": "full621; freeze new context and center plans; never reuse crop tables"
+  },
+  "R": {
+    "default_predictor": "qualified_ESMFold2_full",
+    "template_IG": "off",
+    "numeric_pose_classifier": "requires separate qualified policy; otherwise inconclusive raw observation",
+    "positive_support_requires": "qualified classifier or explicit review receipt under frozen contact/atom/sample definitions",
+    "unqualified_support": "inconclusive_or_unavailable",
+    "statistically_independent_evidence_claim": false
+  },
+  "selector": {
+    "schema": "trex.target-frame.selector-review.v2-ph-reservation",
+    "status": "prospective_manifest_binding_required; already viewed results retrospective",
+    "existing_R_results_preceded_this_policy": true,
+    "experimental_phenotype": "unmeasured",
+    "eligibility": [
+      "canonical_unique",
+      "submission_format_valid",
+      "campaign_de_novo_lineage",
+      "not_known_control",
+      "valid_frozen_L_full",
+      "no_confirmed_severe_geometry_or_mapping_error"
+    ],
+    "lexicographic_order": [
+      {
+        "field": "canonical_evaluation_class",
+        "order": [
+          "strict",
+          "valid_nonstrict"
+        ]
+      },
+      {
+        "field": "pose_support",
+        "order": [
+          "design_consistent",
+          "inconclusive_or_unavailable",
+          "pose_disagreement"
+        ]
+      },
+      {
+        "field": "geometry",
+        "order": [
+          "reviewed_clear",
+          "review_required"
+        ]
+      },
+      {
+        "field": "paired_pH_evidence",
+        "order": [
+          "matched_comparison_supports_structural_retention",
+          "campaign_reference_control",
+          "hypothesis_only",
+          "unmeasured_or_unfavorable"
+        ]
+      }
+    ],
+    "tie_break": [
+      {
+        "field": "L_full.ipTM",
+        "direction": "descending",
+        "missing": "last"
+      },
+      {
+        "field": "L_full.pLDDT",
+        "direction": "descending"
+      },
+      {
+        "field": "L_full.scRMSD_A",
+        "direction": "ascending"
+      },
+      {
+        "field": "canonical_sequence_sha256",
+        "direction": "ascending"
+      }
+    ],
+    "diversity": {
+      "prefixes": [
+        15,
+        20,
+        40
+      ],
+      "min_distinct_structural_root_clusters": 2,
+      "root_cluster_basis": "frozen_original_parent_backbones_Foldseek_TM0.6",
+      "same_redesign_origin_parent_cap": "ceil(prefix_length/4)",
+      "parent_key_inherited_across_descendants": true,
+      "controls_count_towards_parent_cap": true,
+      "infeasible_behavior": "report target_N unmet constraints and an explicitly shorter draft; never claim target_N/count guidance met",
+      "actual_cutoffs": "sorted(unique([k for k in [15,20,40] if k <= N] + [N])) for N > 0; [] for N == 0",
+      "selection_algorithm": "among base-diversity-feasible master orders: minimize ascending-cutoff pH-shortfall vector lexicographically, then base-rank-index vector"
+    },
+    "prefix_invariance": "one_master_order; prefix15 and prefix20 are slices; constraints enforced at all declared cutoffs",
+    "missing_evidence": "Explicit category or incomplete, never numeric zero; unknown structural roots do not count as independent clusters.",
+    "posthoc_change": "new_policy_hash_and_override_reason; do_not_call_it_preregistered",
+    "scope_limit": "research slot allocation, not official eligibility or predicted experimental phenotype; PH target shortfalls allowed and reported",
+    "policy_id": "selector_v2_ph_reservation_fulltarget_v1",
+    "ph_reservation": {
+      "target": "ceil(cutoff/4)",
+      "examples": {
+        "15": 4,
+        "20": 5,
+        "40": 10
+      },
+      "official_rule": false,
+      "qualification": [
+        "campaign_de_novo",
+        "canonical_unique",
+        "matched_lambda0_evidence",
+        "frozen_tau_structural_retention",
+        "within_group_Pareto",
+        "base_eligibility"
+      ],
+      "pose_disagreement": "exclude_from_reserved_pH_slots",
+      "missing_or_inconclusive_R": "explicit review receipt required; never positive support",
+      "infeasible": "record ph_slot_target_unmet; fill with other valid candidates; no structural-floor relaxation",
+      "comparators": "preserve matched original/lambda0 where feasible; report absent experimental comparators"
+    }
+  },
+  "required_runtime_inputs": {
+    "total_GPU_h": null,
+    "total_CPU_h": null,
+    "API_budget": null,
+    "workers": null,
+    "source_manifest_hash": null,
+    "qualified_Claude_profile": null,
+    "qualified_Proton_environment_hash": null,
+    "R_pose_policy_id": null,
+    "mouse_profile_id": null,
+    "official_novelty_pipeline_id": null,
+    "information_profile_hash": null
+  },
+  "readiness": {
+    "coding_may_start": true,
+    "production_campaign_ready": false,
+    "null_semantics": "dependent execution disabled/incomplete, never an invented default",
+    "dependency_scope": {
+      "core": [
+        "source_manifest_hash",
+        "target_and_L_profile",
+        "resource_ceilings",
+        "workers"
+      ],
+      "agentic": [
+        "qualified_Claude_profile",
+        "information_profile_hash",
+        "qualified_intent_and_action_dispatch"
+      ],
+      "Proton": [
+        "qualified_Proton_environment_hash",
+        "parent_eligibility",
+        "paired_block_reservation"
+      ],
+      "R_positive_labels": [
+        "R_pose_policy_id"
+      ],
+      "mouse": [
+        "mouse_profile_id"
+      ],
+      "official_novelty_claim": [
+        "official_novelty_pipeline_id"
+      ],
+      "missing_optional": "disable dependent feature only; qualified core may proceed"
+    }
+  },
+  "validation_limit": "source probes and specification checks do not qualify real model inference or new controller dispatch",
+  "structural_diversity": {
+    "profile": "tm_score_0_6",
+    "min_tm_score": 0.6,
+    "collapse_tm_score": 0.6,
+    "strict_tm08_diagnostic_enabled": false,
+    "automatic_auxiliary_TM_passes": [],
+    "pools": {
+      "canonical_SU": "all canonical strict evaluated binder structures within target/profile",
+      "collapse": "existing recent scored window, size recorded in manifest",
+      "near_miss": "explicit near-miss pool, separate from strict SU",
+      "structural_roots": "frozen original-parent design binder backbones"
+    },
+    "required_provenance": [
+      "threshold",
+      "input_pool_manifest",
+      "namespaced_refs",
+      "structure_hashes",
+      "target_profile",
+      "binary_revision",
+      "resolved_CLI_options",
+      "binder_extraction",
+      "sorted_input_order",
+      "status",
+      "coverage"
+    ],
+    "recent_count_implementation": "calculate from valid strict map independently of disabled fine branch",
+    "recent_count_missingness": "valid empty pool is 0; incomplete/failed clustering is not a fully observed zero",
+    "legacy_tm05": "read-only alias migration requires actual stored threshold; unknown is not relabeled 0.6",
+    "classifier_change": "remove TM0.8 split condition, retain other seven-state conditions; advisory only",
+    "excluded_auxiliary_consumers": [
+      "new_evidence",
+      "Planner_prompt",
+      "Supervisor_prompt",
+      "summary",
+      "planning_skip_fingerprint",
+      "state_classifier",
+      "selector"
+    ],
+    "migration": "preserve historical raw artifacts; rebuild derived evidence under versioned profile and compatible cache keys",
+    "exact_sequence_dedup_and_official_novelty": "separate and retained",
+    "strict_thresholds_changed": false,
+    "canonical_TM_threshold_changed": false,
+    "observation_selection_changed": true,
+    "original_benchmark_comparability": "metric formulas retained; observation pool, context, protocol and cost scope must be matched before performance claims"
+  },
+  "method_context": {
+    "profile": "compact_method_cards_v2",
+    "status": "reviewed_specification_fixture_not_runtime_integration",
+    "knowledge_kind": "method_metadata",
+    "same_builder_and_card_hash_for_roles": [
+      "Planner",
+      "Supervisor"
+    ],
+    "brevity": "about 2-4 sentences; guidance, not a scientific action gate",
+    "runtime_fields_separate_from_semantics": [
+      "capability_snapshot_id",
+      "qualification_status",
+      "available",
+      "scope",
+      "allowed_parameters",
+      "output_bound_semantics",
+      "stop_checkpoint_resume_support",
+      "measured_cost",
+      "progress"
+    ],
+    "display_scope": "current executable families and relevant considered candidates; unavailable candidates explicitly nonexecutable with reason",
+    "source_policy": "curated metadata with frozen sources; no raw notes duplication or import-time availability inference",
+    "remove_legacy_policy_directives": [
+      "no_yield_timeout",
+      "family_kill",
+      "Table_S8_clipping",
+      "mandatory_mode_mixture"
+    ],
+    "evidence_precedence": [
+      "compatible_raw_receipts",
+      "computed_summary",
+      "method_prior_or_LLM_narrative"
+    ],
+    "runtime_receipt": [
+      "model_id",
+      "resolved_prompt_hash",
+      "method_cards_hash",
+      "capability_snapshot_hash",
+      "evidence_snapshot_hash"
+    ],
+    "prompt_snapshots": "source and packaged snapshots updated and tested against resolved runtime catalog",
+    "card_hash_serialization": "UTF-8 JSON; sort_keys=True; separators=(comma,colon); ensure_ascii=False; omit card_sha256",
+    "sources": [
+      {
+        "source_id": "registry",
+        "source_path": "trex/capability_registry.py",
+        "sha256": "9566923309a2d80b9777a9ca523d72767b3ee6b8d0b63ef5edc95e31add0bcb6",
+        "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+      },
+      {
+        "source_id": "bindcraft2",
+        "source_path": "plugins/trex-bindcraft2/README.md",
+        "sha256": "15ab654319c9c1082e3bb919a666de67858d4344c0d57d4134de534469945777",
+        "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+      },
+      {
+        "source_id": "rfdiffusion3",
+        "source_path": "plugins/trex-rfdiffusion3/src/trex_rfdiffusion3/method.json",
+        "sha256": "3d5a30c60c852fba3426498ec811dbe0276ddb42c88409a6f4c81d6699c03857",
+        "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+      },
+      {
+        "source_id": "pxdesign",
+        "source_path": "plugins/trex-pxdesign/src/trex_pxdesign/pxdesign.json",
+        "sha256": "5fc9b1b8bfca70bbf7a4f1bd07571cbeccb2464cce09db7b6dd029d90b4c018c",
+        "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+      },
+      {
+        "source_id": "esmfold2_full",
+        "source_path": "plugins/trex-esmfold2/src/trex_esmfold2/esmfold2_full.json",
+        "sha256": "56f80bea76da00cc02018be5839775df90dc09a9f01c8ba7a03f1ef9e54fa768",
+        "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+      },
+      {
+        "source_id": "proton_pottsmpnn",
+        "source_path": "upstream Proton potts_mpnn_ph.py (trex/proton/contracts.py ENGINE_SHA256)",
+        "sha256": "97a84c8486cfedf77f238fff6d20494571bc425f946c105b542fc6318ca10cdf",
+        "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+      }
+    ],
+    "cards": [
+      {
+        "method_family": "complexa_beam",
+        "role": "generator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "target structure and design conditions",
+        "outputs": "selected complex structures and sequences",
+        "mechanism": "Flow-based generation keeps top-k reward-ranked branches at checkpoints.",
+        "interpretation_limit": "Native reward needs protocol-compatible canonical L evidence before SU credit.",
+        "source_refs": [
+          "registry"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "af577aa9ad9615ec36d8cf27d65a134b567f489c60443e7839e175fba06cf651"
+      },
+      {
+        "method_family": "complexa_best_of_n",
+        "role": "generator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "target structure and design conditions",
+        "outputs": "native-selected complexes plus attempt counts",
+        "mechanism": "Generate independent sampling replicas and select by the native criterion.",
+        "interpretation_limit": "Replicas are attempts, not independent structural roots or confirmed hits.",
+        "source_refs": [
+          "registry"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "eb2d87b9b3640a9707606394f75c0eb8cdccc265db37710ecaea6b82da29a2aa"
+      },
+      {
+        "method_family": "complexa_fk_steering",
+        "role": "generator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "target structure and design conditions",
+        "outputs": "selected trajectories and final complexes",
+        "mechanism": "Resample branches with replacement using softmax(reward / temperature) during flow generation.",
+        "interpretation_limit": "This is not reward-gradient steering; resampled copies are not unique proteins.",
+        "source_refs": [
+          "registry"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "6167ef7153ad0f2adea6ff8106ecef302a68236547207fbb39e9795141e32337"
+      },
+      {
+        "method_family": "complexa_mcts",
+        "role": "generator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "target structure and design conditions",
+        "outputs": "tree-selected final complexes and search work",
+        "mechanism": "Search branches of flow-generation trajectories with a tree-search procedure.",
+        "interpretation_limit": "Simulation counts are work units; use measured cost and final L, not search reward as experimental binding.",
+        "source_refs": [
+          "registry"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "8f402c98fe127da8f0df44f281160ddfe3ac942526b99928dd632df0f09e255b"
+      },
+      {
+        "method_family": "bindcraft2",
+        "role": "generator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "target structure, design site and supported settings",
+        "outputs": "retained final structures, sequences, stages and failed filters",
+        "mechanism": "Produce candidates through native trajectory, refolding and ranking stages.",
+        "interpretation_limit": "Accepted-count goals are not output bounds; intermediate trajectories are not final candidates.",
+        "source_refs": [
+          "bindcraft2"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "34b2a0797e186323edb73379f31850e6c7daa061bafed1861b84ed20bde65d27"
+      },
+      {
+        "method_family": "rfdiffusion3",
+        "role": "generator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "mapped target structure and hotspot conditions",
+        "outputs": "generated all-atom complexes with binder-designed sequences",
+        "mechanism": "Generate all-atom structures, followed by binder-only ProteinMPNN sequence design.",
+        "interpretation_limit": "Preserve target identity; native geometry is not confidence or affinity and requires canonical L.",
+        "source_refs": [
+          "rfdiffusion3"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "32ed937dc5b39a946be6d49f33a2d0a091bfab73ed6dc60af8ca03d3635c8ce8"
+      },
+      {
+        "method_family": "pxdesign",
+        "role": "generator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "qualified full-target design input and mapped conditions",
+        "outputs": "native-selected complexes, sequences and raw-sample counts",
+        "mechanism": "Run diffusion generation followed by native AF2-IG and Protenix evaluation and selection.",
+        "interpretation_limit": "Raw samples differ from returned binders; verify full-target WT/chain/reference identity and canonical L_full; native scores are separate.",
+        "source_refs": [
+          "pxdesign"
+        ],
+        "card_revision": "compact_method_cards_v2.full_target_1",
+        "card_sha256": "500f6fed5ec826cc94e63a7966fefdd7a2337fb98e76015fa7fc8ef8044935cb"
+      },
+      {
+        "method_family": "proteinmpnn_redesign",
+        "role": "seq_redesign",
+        "knowledge_kind": "method_metadata",
+        "inputs": "identified parent complex, fixed target and binder mask",
+        "outputs": "binder sequence variants with inherited lineage",
+        "mechanism": "Condition binder sequence redesign on the fixed parent backbone and target.",
+        "interpretation_limit": "Likelihood is not affinity or pH selectivity; descendants require L against the fixed reference.",
+        "source_refs": [
+          "registry"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "885ed7eb0b7d88cbbf84887dcdfed14c452b3e00e37ef5fdb143fd1fd1eccc35"
+      },
+      {
+        "method_family": "proton_pottsmpnn_redesign",
+        "role": "seq_redesign",
+        "knowledge_kind": "method_metadata",
+        "inputs": "eligible campaign parent and frozen token context, centers and mask",
+        "outputs": "canonical sequences, protonation-token hypotheses and native Potts diagnostics",
+        "mechanism": "Protonation-conditioned sequence redesign with a selected lambda and solver seed; matched controls are optional.",
+        "interpretation_limit": "Potts preferences are not pH, pKa or KD predictions; compare within parent and retain L evidence.",
+        "source_refs": [
+          "proton_pottsmpnn"
+        ],
+        "card_revision": "independent_proton_v1",
+        "card_sha256": "9ffe5c5bf876cba27a3860b216634099d92889c78e214afce5736ad5a5a1b875"
+      },
+      {
+        "method_family": "structure_refilter",
+        "role": "evaluator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "exact sequence, pose and qualified AF2 protocol/reference",
+        "outputs": "raw structure/confidence observations with protocol identity",
+        "mechanism": "Evaluate a candidate through canonical score conversion or an explicitly advisory refold role.",
+        "interpretation_limit": "Only the qualified canonical role contributes L/SU; evaluation does not create an independent design root.",
+        "source_refs": [
+          "registry"
+        ],
+        "card_revision": "compact_method_cards_v2",
+        "card_sha256": "4a70d23516b9fb5c924ccba39d59101b6b4ba30d0806603661c4f811020c6659"
+      },
+      {
+        "method_family": "esmfold2_full",
+        "role": "advisory_evaluator",
+        "knowledge_kind": "method_metadata",
+        "inputs": "full-ECD complex under a frozen R profile",
+        "outputs": "full-scope structure and pose/accessibility observations",
+        "mechanism": "Observe full-target poses with the separate ESMFold2 evaluation profile.",
+        "interpretation_limit": "Both L and R use full target. R adds a separate predictor/template profile, not merely more residues; qualified pose rules or review are required for support.",
+        "source_refs": [
+          "esmfold2_full"
+        ],
+        "card_revision": "compact_method_cards_v2.full_target_1",
+        "card_sha256": "1832dbdb81a440790569ef6ca28421c4c7610608a918f2207c53ab098adc4d6a"
+      }
+    ]
+  },
+  "baseline": {
+    "evaluation_policy": "exhaustive_final_v1",
+    "scope": "current authorized runs and explicitly frozen comparison cohorts",
+    "retroactive_obligation_cancellation": false,
+    "C1_selector": "selector_v1_retrospectively_specified"
+  },
+  "evaluation_tranches": {
+    "profile": "sequence_evaluation_batches",
+    "initial_unique_sequences": 16,
+    "default_additional_unique_sequences": 16,
+    "unit": "molecule_key_canonical_sequence",
+    "scope": "campaign_target_L_profile",
+    "primary_claim": "atomic first selection; frozen pose/reference; shared obligation for exact key",
+    "selection_order": "native_final_emission_order_v1; tie structure_content_hash, namespaced_ref",
+    "import_order": "sorted artifact content hashes, frozen once",
+    "native_accepted_and_rejected": "same capped pool; no implicit accepted-all exception",
+    "alternate_pose": "distinct evaluation key, retained unselected; explicit observation/paired request only; no new molecule/primary SU",
+    "historical_primary_or_pending": "reuse exact receipt/obligation; no new unique slot, copy or credit",
+    "seal_events": [
+      "quota_reached",
+      "launch_final_enumeration_closed"
+    ],
+    "failed_attempts_do_not_trigger_automatic_replacement": true,
+    "max_attempts_per_key": 2,
+    "after_valid_tranche": [
+      "evaluate_more",
+      "new_generation",
+      "stop"
+    ],
+    "unselected_tail_blocks_planning": false,
+    "open_committed_round_or_admitted_L_blocks_planning": true,
+    "incomplete_continuation": "explicit quarantine_and_continue with evaluator health and reservation checks",
+    "request_semantics": "idempotent request_id; additive canonical sequence count OR explicit observation requests; controller derives keys and returns actual admitted count",
+    "growing_example": [
+      16,
+      32,
+      48,
+      51
+    ],
+    "paired_exception": "Proton matched block exhaustive over distinct required evaluation keys; never split by cap",
+    "pool_denominators": [
+      "final_rows",
+      "unique_sequences",
+      "primary_selected",
+      "valid_canonical_evaluation_complete",
+      "incomplete",
+      "unselected_tail",
+      "alternate_poses"
+    ],
+    "population_estimation": "emission-order selection is not random; audit propensities needed for sampling claims"
+  },
+  "scheduling": {
+    "profile": "reserved_wave_l_priority_v1",
+    "new_adaptive_planning": "after committed rounds drain",
+    "existing_wave_dispatch": "same authorized reserved bounded wave only; current lease/cancel and resource checks",
+    "priority": "ready L first on eligible free workers, then generation with remaining capacity",
+    "running_L_blocks_all_dispatch": false,
+    "single_worker": "ready L before next generation",
+    "qualification": [
+      "no_L_starvation",
+      "streaming_and_late_stop",
+      "no_double_charge_or_dispatch",
+      "reservation_integrity"
+    ],
+    "metrics": [
+      "worker_GPU_h",
+      "allocated_GPU_h",
+      "barrier_idle_GPU_h",
+      "barrier_idle_GPU_h/allocated_GPU_h",
+      "oldest_L_ready_age"
+    ],
+    "idle_limit": null,
+    "idle_limit_semantics": "no invented percentage gate; identify causal idle intervals"
+  },
+  "canonical_L_strict": {
+    "pLDDT_min": 90,
+    "iPAE_norm_max": "7/31",
+    "scRMSD_A_upper_exclusive": 1.5,
+    "scope": "L_full"
+  },
+  "advisory_objectives": {
+    "profile": "always_on_parent_supply_v1",
+    "SU_regime_threshold": null,
+    "fields": [
+      "PH_admissible_parent_count",
+      "PH_admissible_distinct_roots",
+      "pilot_coverage_shortfall",
+      "cost_denominator",
+      "near_miss_axis_deficits"
+    ],
+    "pseudo_SU": false,
+    "PH_P1_numeric_pass_is_full_admission": false
+  },
+  "provider_preflight": {
+    "default_auth_billing_profile": "subscription_oauth",
+    "API_credit_supported_by_current_CLI_adapter": false,
+    "optional_API_profile": "anthropic_api_after_separate_qualification",
+    "required": [
+      "auth_billing_profile",
+      "CLI_revision",
+      "resolved_tool_MCP_hook_config",
+      "rate_limit_status",
+      "requested_model",
+      "resolved_model"
+    ],
+    "missing_resolved_model": "unknown; provider call not qualified for action dispatch",
+    "missing_cost": "null/status, never zero",
+    "accounting_fields": [
+      "token_usage",
+      "API_equivalent_estimate",
+      "actual_billed_charge",
+      "subscription_allowance"
+    ],
+    "credential_values_in_receipts": false,
+    "resolved_model_status": [
+      "verified",
+      "unknown",
+      "mismatch"
+    ]
+  },
+  "selector_baseline": {
+    "schema": "trex.target-frame.selector-review.readiness-v1",
+    "status": "prospective_manifest_binding_required; existing_results_are_retrospective",
+    "existing_R_results_preceded_this_policy": true,
+    "experimental_phenotype": "unmeasured",
+    "eligibility": [
+      "canonical_unique",
+      "submission_format_valid",
+      "campaign_de_novo_lineage",
+      "not_known_control",
+      "valid_frozen_L_crop",
+      "no_confirmed_severe_geometry_or_mapping_error"
+    ],
+    "lexicographic_order": [
+      {
+        "field": "canonical_evaluation_class",
+        "order": [
+          "strict",
+          "valid_nonstrict"
+        ]
+      },
+      {
+        "field": "pose_support",
+        "order": [
+          "design_consistent",
+          "inconclusive_or_unavailable",
+          "pose_disagreement"
+        ]
+      },
+      {
+        "field": "geometry",
+        "order": [
+          "reviewed_clear",
+          "review_required"
+        ]
+      },
+      {
+        "field": "paired_pH_evidence",
+        "order": [
+          "matched_comparison_supports_structural_retention",
+          "campaign_reference_control",
+          "hypothesis_only",
+          "unmeasured_or_unfavorable"
+        ]
+      }
+    ],
+    "tie_break": [
+      {
+        "field": "L_crop.ipTM",
+        "direction": "descending",
+        "missing": "last"
+      },
+      {
+        "field": "L_crop.pLDDT",
+        "direction": "descending"
+      },
+      {
+        "field": "L_crop.scRMSD_A",
+        "direction": "ascending"
+      },
+      {
+        "field": "canonical_sequence_sha256",
+        "direction": "ascending"
+      }
+    ],
+    "diversity": {
+      "prefixes": [
+        15,
+        20,
+        40
+      ],
+      "min_distinct_structural_root_clusters": 2,
+      "root_cluster_basis": "frozen_original_parent_backbones_Foldseek_TM0.6",
+      "same_redesign_origin_parent_cap": "ceil(prefix_length/4)",
+      "parent_key_inherited_across_descendants": true,
+      "controls_count_towards_parent_cap": true,
+      "infeasible_behavior": "report target_N unmet constraints and an explicitly shorter draft; never claim target_N/count guidance met",
+      "actual_cutoffs": "sorted(unique([k for k in [15,20,40] if k <= N] + [N])) for N > 0; [] for N == 0",
+      "selection_algorithm": "lexicographically_smallest_base_rank_index_vector_among_feasible_length_N_master_orders; use feasibility look-ahead"
+    },
+    "prefix_invariance": "one_master_order; prefix15 and prefix20 are slices; constraints enforced at all declared cutoffs",
+    "missing_evidence": "Explicit category or incomplete, never numeric zero; unknown structural roots do not count as independent clusters.",
+    "posthoc_change": "new_policy_hash_and_override_reason; do_not_call_it_preregistered",
+    "scope_limit": "Operational ordering, not a calibrated probability of the assay phenotype. Global L-first order may favor strict non-pH designs; any mechanism quota requires its own prospective policy."
+  },
+  "export": {
+    "C1": "optional read-only archive export; retrospective selector_v1, existing R advisory, novelty proxy if unqualified; independent of new controller",
+    "future_challenges": "freeze latest qualified revision and all target/model/policy IDs per cohort",
+    "changes_existing_C1_profiles": false
+  },
+  "comparisons": {
+    "status": "optional post-campaign analysis, not campaign/portfolio activation gate",
+    "required_cohort_pairs": null,
+    "dedicated_budget_reserved_by_this_plan": false,
+    "retain_now": [
+      "immutable evidence",
+      "source/model/context/policy hashes",
+      "selection and missingness",
+      "actions and costs",
+      "lineage"
+    ],
+    "future_a": "controller comparison only with declared information/action/evaluation/resource conditions; no Claude-only attribution from combined changes",
+    "future_b": "fixed-pool replay for retention/omission/cost only, no final-L leakage or fictitious future generation",
+    "current_c": "matched parent/center lambda0 control remains operational pH qualification; no claim of experimental causality",
+    "retrospective_label_required_for_existing_outcomes": true
+  },
+  "task_context": {
+    "profile": "target_frame_task_context",
+    "existing_donor_module": "trex/target_context.py",
+    "payload_field": "task_context",
+    "same_context_hash_for_roles": [
+      "Planner",
+      "Supervisor"
+    ],
+    "contents": [
+      "assay endpoints",
+      "target/site/scope identity",
+      "source-labeled priors",
+      "unresolved assay conditions",
+      "method cards",
+      "current evidence",
+      "portfolio gaps"
+    ],
+    "remove_SU_primary_directive": true,
+    "source_semantics": "published, official, user-supplied notice and hypothesis are distinct; no fabricated source permalink",
+    "prior_is_measured_baseline": false,
+    "optional_detail_lookup": "needs_context_refs from snapshot allowlist; existing evidence only; bounded call budget; no arbitrary file/network access"
+  },
+  "planner_intents": {
+    "profile": "hypothesis_cards",
+    "intent_enum": [
+      "structural_improvement",
+      "evidence_acquisition",
+      "mechanism_test"
+    ],
+    "legacy_structural_axes": [
+      "pLDDT",
+      "iPAE",
+      "binder_scRMSD"
+    ],
+    "empty_predicted_changes_allowed_for": [
+      "evidence_acquisition",
+      "mechanism_test"
+    ],
+    "nonstructural_required_fields": [
+      "decision_question",
+      "expected_information",
+      "comparison_refs",
+      "requested_observations",
+      "outcomes"
+    ],
+    "outcome_branches": [
+      "supportive",
+      "unfavorable",
+      "inconclusive"
+    ],
+    "question_status_enum": [
+      "unobserved",
+      "observed",
+      "incomplete"
+    ],
+    "observed_means": "requested receipt set complete; not hypothesis support or biological success",
+    "repair_invents_structural_improvement": false,
+    "build_and_lifecycle_must_preserve_intent": true,
+    "legacy_cards": "interpret with their recorded profile; do not silently reinterpret"
+  },
+  "observation_requests": {
+    "action": "evaluate_more",
+    "kind_enum": [
+      "af2_refold",
+      "complex_prediction",
+      "mouse",
+      "energy_decomposition"
+    ],
+    "count_form": "additional_unique_sequences for canonical tail only",
+    "explicit_form": "observation_requests with namespaced input ref and qualified protocol ID; controller derives exact key",
+    "forms_mutually_exclusive": true,
+    "advisory_default": [
+      "complex_prediction",
+      "mouse",
+      "energy_decomposition"
+    ],
+    "barrier": "advisory requests do not automatically extend canonical L barrier; explicit paired/blocking contract recorded",
+    "unqualified_feature": "not executable; does not block qualified core"
+  },
+  "evaluation_scope": {
+    "canonical_role": "L_full",
+    "target": "human_WT_canonical_25_645_621aa",
+    "generation_scope": "same_full_target",
+    "separate_crop_prediction_enabled": false,
+    "mandatory_full_to_crop_bridge": false,
+    "R_role": "additional_full_target_predictor_or_refold; default ESMFold2 IG/template off",
+    "native_metric_identity": "scope, phase, mask, direction, normalization and predictor are mandatory provenance",
+    "derived_DIII_or_contact_PAE": "advisory subset of full prediction, never renamed as crop refold or canonical iPAE",
+    "strict_semantics": "retain existing full-target operational accounting; not crop-to-full calibration",
+    "historical_crop": "preserve typed receipts/readers; excluded from this campaign executable allowlist",
+    "qualification_transfer_from_crop": false
+  },
+  "success_hierarchy": {
+    "profile": "candidate_success_hierarchy_v1",
+    "structural_target_profile": "structural_progress",
+    "default_structural_success": "canonical_primary_L_strict",
+    "strict_threshold_source": "canonical_L_strict",
+    "PH_P1_separate_entry": false,
+    "PH_P1_grants_strict_or_SU": false,
+    "strict_required_before_any_other_campaign_work": false,
+    "beyond_threshold_structural_bonus": false,
+    "require_all_axes_improve_each_mutation": false,
+    "deficit_aggregation": "none; retain per-axis units, raw values and exclusive boundary flag",
+    "after_structural_sufficiency": "Use declared secondary_goals and observed route returns; no structural margin bonus.",
+    "evidence_statuses": [
+      "canonical_structural_success",
+      "requested_observations",
+      "measured_experimental_endpoints"
+    ],
+    "later_evidence_implies_earlier_success": false,
+    "missing_stage": "pending_or_unmeasured_not_passed",
+    "experimental_success": "requires actual assay observations",
+    "selector_order": "unchanged; deterministic within-category tie-break is not an online compute reward"
+  },
+  "evidence_memory": {
+    "profile": "evidence_memory_contract_v1",
+    "implementation_status": "partial; long-campaign acceptance pending",
+    "source_of_truth": "namespaced archive and immutable evidence snapshots; not recursive LLM prose",
+    "per_decision": "recompute compatible lifetime and recent aggregates; persist delta, coverage and exact refs before provider call",
+    "protected": [
+      "selected execution parents and comparison refs",
+      "all active leases, committed L and open rounds",
+      "strict/PH parent examples and unresolved questions",
+      "paired original/pinned/lambda0/lambda-positive structural and Pareto evidence",
+      "measured facts separated from hypotheses and unavailable phenotype"
+    ],
+    "current_presentation": {
+      "input_rows": 16,
+      "detail_ref_tail": 128,
+      "collection_rows": 16,
+      "max_lookup_rounds": 2,
+      "max_refs_per_lookup": 4,
+      "max_expanded_bytes": 65536,
+      "whole_request_bytes": 200000,
+      "active_items_may_exceed_history_cap": true
+    },
+    "token_contract": "resolved provider context capacity minus reserved output minus explicit safety margin; bytes are not tokens",
+    "qwen_qualified_transport": {
+      "context_tokens": 65536,
+      "smoke_reserved_output_tokens": 16384,
+      "safety_margin_tokens": 256,
+      "source": "serving_tokenizer"
+    },
+    "claude_token_calibration": "pending; fresh role calls and audited byte packing; do not rely on automatic CLI compact",
+    "persistent_decision_memory": "required: source-bound unresolved questions, failed-route lessons, past decisions and execution outcomes; proposed and measured kept separate",
+    "retrieval": "bounded snapshot lookup; oversized-row field/page retrieval remains to implement and qualify",
+    "acceptance": [
+      "synthetic 100/1000/10000-row growth labeled as fixtures",
+      "old important parent survives; active work never silently ages out",
+      "paired Proton evidence reaches actual prompt",
+      "overflow prevents provider action; omissions retain denominators and refs",
+      "exact original/sent prompt hashes and real token usage",
+      "longer real feedback trajectory and restart preserve evidence meaning"
+    ]
+  },
+  "scope_audit_remedies": {
+    "working_examples_profile": "working_examples_v2",
+    "historical_prior_profile": "advisory_prior",
+    "structural_primary_comparison": "one exact result; explicit when multiple supporting comparisons",
+    "runtime_source_profile": "runtime_closure_v2",
+    "legacy_activation_profile": "all_sources_v1",
+    "complexa_automatic_clipping": false,
+    "complexa_default_ceiling": null,
+    "complexa_search_batch": "inherit pinned native interpolation",
+    "qualification": "new receipts required; historical running snapshots unchanged"
+  }
+}

@@ -25,7 +25,7 @@ synthetic `started` record demonstrates the archive format only.
 
 ```text
 demo-output/
-  archive/          JSONL records, DEMO_ONLY.json and toy worker output
+  archive/          JSONL records, tranche_controller_config.json, DEMO_ONLY.json and toy worker output
   analysis/         validate.json, summary.json, trace.json, schema.json, export.json
   export/           manifest.csv, manifest.json and pdbs/
   checks.json       observed values compared with the expected contract
@@ -46,6 +46,13 @@ Foldseek status is `not_run`; throughput is null. The raw archive's integer
 The export uses `--no-dedup` to demonstrate qualification/ranking/file copying
 without clustering binaries. Its bin annotations do not establish structural
 uniqueness. For real data, follow the [analysis guide](../../docs/outputs-and-analysis.md).
+
+The archive records its observation profile, `native_af2`, as `observation_profile`
+in `archive/tranche_controller_config.json`, where a campaign records its own. The
+export reads the profile from the archive, never from the shell
+`TREX_CANONICAL_OBSERVATION_PROFILE`, and filters the synthetic measurement records
+as native AF2 scores. A campaign records one of its canonical profiles together with
+its evaluation policy; this file holds only the profile.
 
 For a separate export of the same fixture:
 

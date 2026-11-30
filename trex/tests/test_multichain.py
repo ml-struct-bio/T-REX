@@ -41,27 +41,6 @@ def test_first_free_chain_avoids_multichain_target_chains():
     assert controller._first_free_chain_id(("A", "B", "C"), default="B") == "D"
 
 
-def test_boltzgen_yaml_includes_all_multichain_target_chains(tmp_path: Path):
-    target_pdb = tmp_path / "multichain_target.pdb"
-    _write_ca_pdb(target_pdb, {"A": 2, "B": 2, "C": 2})
-
-    spec = controller._write_boltzgen_yaml(
-        tmp_path,
-        "TEST_MULTICHAIN",
-        str(target_pdb),
-        hotspots=["A1", "C2"],
-        chain_ids=["A", "B", "C"],
-        binder_chain="D",
-        length_range=(50, 120),
-    )
-
-    text = spec.read_text()
-    assert "id: D" in text
-    assert "id: A" in text
-    assert "id: B" in text
-    assert "id: C" in text
-    assert 'binding: "1"' in text
-    assert 'binding: "2"' in text
 
 
 def test_proteinmpnn_extracts_d_chain_binder_sequence(tmp_path: Path):
@@ -77,15 +56,15 @@ def _result_with_pdb(path: Path, binder_chain: str) -> ResultRecord:
         result_id="r1",
         parent_ids=[],
         target_id="TEST_MULTICHAIN",
-        backend_family="structure_refilter",
-        runtime_bucket_id="rb",
+        method_family="structure_refilter",
+        
         metrics={"pLDDT": 91.0, "iPAE": 0.2, "binder_scRMSD": 1.0},
-        metrics_calibrated={},
-        route_lineage=["structure_refilter"],
+        
+        
         gpu_h=0.1,
         exit_status="ok",
         bins={"binder_chain": binder_chain, "target_chains": "A,B,C"},
-        artifacts={"pdb_path": str(path), "binder_chain": binder_chain, "target_chains": "A,B,C"},
+        artifacts={"pdb_path": str(path)},
     )
 
 

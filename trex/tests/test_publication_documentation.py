@@ -2,6 +2,7 @@
 import io
 import json
 from pathlib import Path
+import re
 import tokenize
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +26,13 @@ def test_public_guides_exclude_internal_review_records():
             assert private_root not in text, (path, private_root)
     assert not (ROOT / "docs/implementation-and-reproducibility.md").exists()
     assert (ROOT / "docs/reproducibility.md").is_file()
+
+
+def test_package_scaffold_names_an_existing_guide(tmp_path):
+    from trex.backend_scaffold import scaffold_package
+    root = scaffold_package(tmp_path / "plugin", family="doc_check", executable="tool")
+    named = re.findall(r"docs/[\w.-]+\.md", (root / "README.txt").read_text())
+    assert named and all((ROOT / path).is_file() for path in named), named
 
 
 def test_runtime_comments_exclude_internal_review_markers():

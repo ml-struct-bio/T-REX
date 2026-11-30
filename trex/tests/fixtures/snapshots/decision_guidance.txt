@@ -1,0 +1,53 @@
+T-REX decision guidance: model-visible instruction texts outside the system prompts
+Regenerate: python scripts/decision_guidance_snapshot.py
+Source: trex/execution/campaign_runtime.py (decision_instruction, planner_decision_instruction, generation_budget_guidance); budget inputs from examples/publication_campaign (canonical_evaluation_attempt_cap_s=180, max attempts 2, evaluation_tranche_size=1).
+
+========================================================================================
+SUPERVISOR task_context.decision_instruction (standby_slots=0)
+========================================================================================
+Launch at most dispatch_slots new candidates immediately. Give each immediate launch its own ranked candidate decision and explicit continue with resource_increment. For a lower-priority GPU candidate you would allow on a vacant worker, place its own startup_grant on that candidate_decision using the same three resource_increment fields. Ranking alone grants no resources. Deferred continues precede independently funded rankings. Funded work stays available across decisions until started, stopped, or ineligible. The controller rechecks the budget and deadline at admission. To withdraw pending work, stop its listed candidate. Review a started batch with the ordinary batch controls. You may leave candidates unfunded. If a higher-ranked continue is refused for budget, the next continued candidate in global_rank order takes its slot; you may continue lower-ranked candidates beyond dispatch_slots as budget backups.
+
+========================================================================================
+PLANNER task_context.decision_instruction (standby_slots=0)
+========================================================================================
+(absent: without standby the Planner view has no decision_instruction)
+
+========================================================================================
+SUPERVISOR task_context.decision_instruction (standby_slots=1)
+========================================================================================
+Launch at most dispatch_slots new candidates immediately. Give each immediate launch its own ranked candidate decision and explicit continue with resource_increment. For a lower-priority GPU candidate you would allow on a vacant worker, place its own startup_grant on that candidate_decision using the same three resource_increment fields. Ranking alone grants no resources. Deferred continues precede independently funded rankings. Funded work stays available across decisions until started, stopped, or ineligible. The controller rechecks the budget and deadline at admission. To withdraw pending work, stop its listed candidate. Review a started batch with the ordinary batch controls. You may leave candidates unfunded. Standby capacity estimates up to 1 additional GPU workers. task_context.standby_requested is the expected number free when this decision arrives. You may approve none.
+
+========================================================================================
+PLANNER task_context.decision_instruction (standby_slots=1)
+========================================================================================
+Besides the immediate dispatch_slots wave, propose independent options worth running on a vacant worker using current evidence. At most four cards still applies. Funded options remain available across decisions. task_context.standby_requested estimates near-term spare capacity among up to 1 additional GPU workers. Leave standby empty if the next experiment needs pending results.
+
+========================================================================================
+SUPERVISOR task_context.decision_instruction (standby_slots=3)
+========================================================================================
+Launch at most dispatch_slots new candidates immediately. Give each immediate launch its own ranked candidate decision and explicit continue with resource_increment. For a lower-priority GPU candidate you would allow on a vacant worker, place its own startup_grant on that candidate_decision using the same three resource_increment fields. Ranking alone grants no resources. Deferred continues precede independently funded rankings. Funded work stays available across decisions until started, stopped, or ineligible. The controller rechecks the budget and deadline at admission. To withdraw pending work, stop its listed candidate. Review a started batch with the ordinary batch controls. You may leave candidates unfunded. Standby capacity estimates up to 3 additional GPU workers. task_context.standby_requested is the expected number free when this decision arrives. You may approve none.
+
+========================================================================================
+PLANNER task_context.decision_instruction (standby_slots=3)
+========================================================================================
+Besides the immediate dispatch_slots wave, propose independent options worth running on a vacant worker using current evidence. At most four cards still applies. Funded options remain available across decisions. task_context.standby_requested estimates near-term spare capacity among up to 3 additional GPU workers. Leave standby empty if the next experiment needs pending results.
+
+========================================================================================
+decision_focus.affordable_options.resource_increment_gpu_h_scope (remaining=20 GPU-h, initial AF2 unit=0.1 GPU-h, evaluation_tranche_size=1, two launch slots)
+========================================================================================
+native_generation_only; Size generation to the shared balance after initial AF2/retries. Compare with the GPU-h of comparable past launches, including launches that produced zero outputs. max_generation_gpu_h_now is a per-candidate generation ceiling. For two ordinary GPU launches reserving 1 initial AF2 per launch, about 19.8 GPU-h is left for generation across both.
+
+========================================================================================
+decision_focus.affordable_options.resource_increment_gpu_h_scope (remaining=0.8 GPU-h, initial AF2 unit=0.1 GPU-h, evaluation_tranche_size=1, two launch slots)
+========================================================================================
+native_generation_only; Size generation to the shared balance after initial AF2/retries. Compare with the GPU-h of comparable past launches, including launches that produced zero outputs. max_generation_gpu_h_now is a per-candidate generation ceiling. For two ordinary GPU launches reserving 1 initial AF2 per launch, about 0.6 GPU-h is left for generation across both.
+
+========================================================================================
+decision_focus.affordable_options.resource_increment_gpu_h_scope (remaining=0.35 GPU-h, initial AF2 unit=0.1 GPU-h, evaluation_tranche_size=1, two launch slots)
+========================================================================================
+native_generation_only; Size generation to the shared balance after initial AF2/retries. Compare with the GPU-h of comparable past launches, including launches that produced zero outputs. max_generation_gpu_h_now is a per-candidate generation ceiling. For two ordinary GPU launches reserving 1 initial AF2 per launch, about 0.15 GPU-h is left for generation across both.
+
+========================================================================================
+decision_focus.affordable_options.resource_increment_gpu_h_scope (remaining=0 GPU-h, initial AF2 unit=0.1 GPU-h, evaluation_tranche_size=1, two launch slots)
+========================================================================================
+native_generation_only; Exact-count GPU methods: at most 0 outputs leave room for generation now (0 GPU-h free, 0.1 per initial AF2 incl. retries). Fixed-tranche GPU jobs cannot fit. Compare with the GPU-h of comparable past launches, including launches that produced zero outputs; cap zero means wait or choose a smaller feasible job. For two ordinary GPU launches reserving 1 initial AF2 per launch, about 0 GPU-h is left for generation across both.

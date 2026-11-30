@@ -13,7 +13,7 @@ from .capability_registry import default_registry
 
 
 _FAMILY_RE = re.compile(r"[a-z][a-z0-9_]{1,63}")
-BACKEND_LIST_SCHEMA_VERSION = "trex.backend-list.v1"
+BACKEND_LIST_SCHEMA = "trex.backend-list"
 
 
 _ADAPTER_TEMPLATE = '''"""T-REX adapter for __FAMILY__.
@@ -96,16 +96,12 @@ def parse_output(output_dir: Path, ctx: ParserContext) -> list[ResultRecord]:
             result_id=str(row.get("result_id") or f"{ctx.candidate_id}_{index:04d}"),
             parent_ids=list(ctx.parent_ids),
             target_id=ctx.target_id,
-            backend_family=FAMILY,
-            runtime_bucket_id=ctx.runtime_bucket_id,
+            method_family=FAMILY,
             metrics=native,
-            metrics_calibrated={},
-            route_lineage=[FAMILY],
             gpu_h=0.0,
             exit_status="ok",
             bins=bins,
             artifacts={"pdb_path": str(pdb.resolve())},
-            panel_ready=False,
             tick_id=ctx.tick_id,
         ))
     return records
@@ -171,6 +167,15 @@ def _scaffold(args: argparse.Namespace) -> Path:
     if root.exists() and any(root.iterdir()) and not args.force:
         raise ValueError(f"refusing to write into non-empty {root} (use --force)")
     root.mkdir(parents=True, exist_ok=True)
+    if args.package:
+        from .backend_scaffold import scaffold_package
+        return scaffold_package(root, family=family, executable=args.executable,
+                                qualified=args.qualified)
+    if args.qualified:
+        raise ValueError("--qualified applies only with --package")
+    if args.declarative:
+        from .backend_scaffold import scaffold
+        return scaffold(root, family=family, module=module, executable=args.executable)
     module_path = root / f"{module}.py"
     readme_path = root / "README.md"
     if not args.force and (module_path.exists() or readme_path.exists()):
@@ -198,6 +203,14 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--out-dir", required=True, type=Path)
     init.add_argument("--module")
     init.add_argument("--force", action="store_true")
+    init.add_argument("--package", action="store_true",
+                      help="Create a plugins/trex-<method> installable package "
+                           "(trex.backend-manifest.v1, no qualification receipt) with a LICENSE copy")
+    init.add_argument("--qualified", action="store_true",
+                      help="With --package: write the strict trex.backend-manifest.v2 manifest, "
+                           "which requires a GPU qualification receipt and a runtime_identity hook")
+    init.add_argument("--declarative", action="store_true",
+                      help="Separate setup/parameter metadata from required native I/O hooks")
     return parser
 
 
@@ -206,7 +219,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "list":
             registry = default_registry()
-            extensions = set(load_backend_adapters())
+            loaded = load_backend_adapters()
+            extensions = set(loaded)
             rows = [
                 {
                     "family": family,
@@ -216,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
                     "requires_parent_pdb": cap.requires_parent_pdb,
                     "outputs_diagnostic_only": cap.outputs_diagnostic_only,
                     "allowed_params": cap.allowed_params,
+                    "target_support": dict(loaded[family].target_support) if family in loaded else {},
+                    "evidence_kind": loaded[family].evidence_kind if family in loaded else None,
                 }
                 for family, cap in sorted(registry.capabilities.items())
             ]
@@ -223,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     json.dumps(
                         {
-                            "schema_version": BACKEND_LIST_SCHEMA_VERSION,
+                            "schema": BACKEND_LIST_SCHEMA,
                             "backends": rows,
                         },
                         indent=2,

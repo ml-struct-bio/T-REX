@@ -5,48 +5,29 @@ from __future__ import annotations
 import argparse
 import json
 import shlex
+from contextlib import contextmanager
 from pathlib import Path
 
 from .artifacts import write_campaign_artifacts
-from .config import load_campaign
+from .config import CampaignPreflightError, load_campaign
 from .environment import applied_environment
+from .execution_policy import require_simple_controller
 from .preflight import preflight_campaign
-from .provenance import write_campaign_provenance
+from .provenance import check_resume_provenance, write_campaign_provenance
 from .run_lock import campaign_run_lock
-from .presentation import render_campaign, render_preflight, render_status
+from .presentation import campaign_json_view, public_controller_argv, render_campaign, render_preflight, render_status
 from .status import collect_campaign_status
-from .template import write_campaign_template
 
 
-PREFLIGHT_OUTPUT_SCHEMA_VERSION = "trex.campaign-preflight.v1"
+PREFLIGHT_OUTPUT_SCHEMA = "trex.campaign-preflight"
 
 
 def add_campaign_parser(subparsers: argparse._SubParsersAction) -> None:
     campaign = subparsers.add_parser(
         "campaign",
-        help="create, inspect, validate, run, and monitor a binder-design campaign",
+        help="inspect, validate and monitor a binder-design campaign",
     )
     commands = campaign.add_subparsers(dest="campaign_command", required=True)
-
-    init = commands.add_parser("init", help="write an explicit campaign YAML template")
-    init.add_argument("config", type=Path)
-    init.add_argument("--target", required=True)
-    init.add_argument("--archive-root", "--output", dest="archive_root", required=True)
-    init.add_argument("--name")
-    init.add_argument(
-        "--asset-root",
-        help="T-REX-assets bundle root or its targets/ directory",
-    )
-    init.add_argument(
-        "--gpus", type=int, default=4, help="total GPUs, including one for the LLM"
-    )
-    init.add_argument(
-        "--hours", type=float, default=48.0, help="campaign duration in hours"
-    )
-    init.add_argument("--target-constraint")
-    init.add_argument("--target-pdb")
-    init.add_argument("--force", action="store_true")
-    init.set_defaults(command_handler=_init)
 
     show = commands.add_parser(
         "show", help="show absolute paths and the effective controller input"
@@ -56,7 +37,7 @@ def add_campaign_parser(subparsers: argparse._SubParsersAction) -> None:
     show.add_argument(
         "--controller-command",
         action="store_true",
-        help="also print the equivalent legacy trex-controller command",
+        help="also print the equivalent trex-controller command",
     )
     show.set_defaults(command_handler=_show)
 
@@ -74,24 +55,6 @@ def add_campaign_parser(subparsers: argparse._SubParsersAction) -> None:
     preflight.add_argument("--json", action="store_true", dest="as_json")
     preflight.set_defaults(command_handler=_preflight)
 
-    run = commands.add_parser(
-        "run", help="preflight and start the asynchronous controller"
-    )
-    run.add_argument("config", type=Path)
-    run.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="resolve and preflight without writing an archive or starting workers",
-    )
-    run.add_argument(
-        "--require-model",
-        action="store_true",
-        help="require the local model during dry-run (always required for a real run)",
-    )
-    run.add_argument("--verify-backend-revisions", action="store_true")
-    run.add_argument("--verify-checkpoint-content", action="store_true")
-    run.set_defaults(command_handler=_run)
-
     status = commands.add_parser(
         "status", help="summarize records, execution, evidence, and archive integrity"
     )
@@ -99,34 +62,25 @@ def add_campaign_parser(subparsers: argparse._SubParsersAction) -> None:
     status.add_argument("--json", action="store_true", dest="as_json")
     status.set_defaults(command_handler=_status)
 
-
-def _init(args: argparse.Namespace) -> int:
-    path = write_campaign_template(
-        args.config,
-        name=args.name or args.target,
-        target=args.target,
-        archive_root=args.archive_root,
-        asset_root=args.asset_root,
-        target_constraint=args.target_constraint,
-        target_pdb=args.target_pdb,
-        max_wall_hours=args.hours,
-        total_gpus=args.gpus,
-        force=args.force,
-    )
-    print(path)
-    print(f"Next: trex campaign show {shlex.quote(str(path))}")
-    return 0
+    # Prospective tau, the PH-P1 scope/control qualification receipt,
+    # method receipts and profile.
+    from ..campaign_entry import add_receipt_parsers
+    from ..proton.ph_p1_qualification import add_parser as add_ph_p1_parser
+    from ..proton.tau_operator import add_parsers as add_tau_parsers
+    add_tau_parsers(commands)
+    add_ph_p1_parser(commands)
+    add_receipt_parsers(commands)
 
 
 def _show(args: argparse.Namespace) -> int:
     campaign = load_campaign(args.config)
     if args.as_json:
-        print(json.dumps(campaign.as_dict(), indent=2, sort_keys=True))
+        print(json.dumps(campaign_json_view(campaign), indent=2, sort_keys=True))
     else:
         print(render_campaign(campaign))
         if args.controller_command:
             print("\nEquivalent controller command")
-            print("  " + shlex.join(["trex-controller", *campaign.controller_argv()]))
+            print("  " + shlex.join(["trex-controller", *public_controller_argv(campaign.controller_argv())]))
     return 0
 
 
@@ -144,7 +98,7 @@ def _preflight(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
-                    "schema_version": PREFLIGHT_OUTPUT_SCHEMA_VERSION,
+                    "schema": PREFLIGHT_OUTPUT_SCHEMA,
                     "resolved_campaign": campaign.as_dict(),
                     "preflight": report.as_dict(),
                 },
@@ -159,20 +113,55 @@ def _preflight(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+@contextmanager
+def _local_server(archive_root: Path):
+    """A local server configuration error (invalid llm.server, model not served,
+    missing serving Python or model path) is a failed startup preflight (exit 4); an exit
+    during startup, the startup deadline and an occupied port keep their crash exits."""
+    from ..llm.local_server import LocalServerConfigurationError, managed_local_server
+    try:
+        with managed_local_server(archive_root):
+            yield
+    except LocalServerConfigurationError as exc:
+        raise CampaignPreflightError(str(exc)) from exc
+
+
 def _run(args: argparse.Namespace) -> int:
-    campaign = load_campaign(args.config)
-    report = preflight_campaign(
-        campaign,
-        require_backends=not args.dry_run,
-        require_model=args.require_model or not args.dry_run,
-        verify_backend_revisions=args.verify_backend_revisions,
-        verify_checkpoint_content=args.verify_checkpoint_content,
-    )
+    """Preflight and run a prepared campaign; ``trex design`` (``public_cli._design``) forwards here."""
+    try:
+        campaign = load_campaign(args.config)
+        require_simple_controller(
+            campaign.config.execution.evaluation_policy,
+            campaign.config.execution.tranche_config_path,
+            task_portfolio=campaign.config.policy.mode == "task_portfolio",
+        )
+        check_resume_provenance(campaign)  # ResumeConfigurationChanged exits 4
+        report = preflight_campaign(
+            campaign,
+            require_backends=not args.dry_run,
+            require_model=args.require_model or not args.dry_run,
+            verify_backend_revisions=args.verify_backend_revisions,
+            verify_checkpoint_content=args.verify_checkpoint_content,
+        )
+    except (ValueError, FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+        # Configuration readers retain their OSError as the explicit cause.
+        # Wrapping a transient shared-filesystem error must not turn it into exit4 either.
+        cause = exc.__cause__
+        if isinstance(cause, OSError) and not isinstance(
+            cause, (FileNotFoundError, NotADirectoryError, PermissionError)
+        ):
+            raise cause from None
+        raise CampaignPreflightError(str(exc)) from exc
+    # Other storage errors (e.g. EIO/ESTALE/ETIMEDOUT) retain CLI exit2 and the
+    # existing bounded restart path rather than becoming permanent input errors.
     print(render_campaign(campaign))
     print("\nPreflight checks")
     print(render_preflight(report))
     if not report.ok:
-        return 1
+        # When every failed required check failed for a transient reason (storage
+        # hiccup, probe timeout), the same input may pass on retry: exit 1, which the launch
+        # restart loop retries, instead of the permanent startup failure 4.
+        return 1 if all(check.transient for check in report.failures) else 4
     if args.dry_run:
         print("\nDry run complete; no archive files or workers were created.")
         return 0
@@ -183,7 +172,10 @@ def _run(args: argparse.Namespace) -> int:
         print(f"  input     {artifacts.input_path}")
         print(f"  resolved  {artifacts.resolved_path}")
 
-        with applied_environment(campaign.environment()):
+        from ..execution.deadline import allocation_deadline
+        env = campaign.environment()
+        env["TREX_ALLOCATION_DEADLINE_EPOCH"] = str(allocation_deadline(campaign.config.run.max_wall_hours))
+        with applied_environment(env), _local_server(campaign.config.run.archive_root):
             provenance = write_campaign_provenance(campaign, artifacts)
             print("\nRecorded run provenance")
             print(f"  provenance  {provenance.path}")
@@ -192,16 +184,23 @@ def _run(args: argparse.Namespace) -> int:
 
             # Expose paths to extensions through the environment; the built-in
             # controller receives the resolved typed path snapshot.
-            # The critic records the verified model digest on every LLM call.
+            # Every local-Qwen LLM call records the verified weights digest;
+            # None for remote providers.
             with applied_environment(
-                {"TREX_MODEL_DIGEST": provenance.model_content_sha256}
+                {"TREX_MODEL_DIGEST": provenance.model_content_sha256 or ""}
             ):
                 from .. import controller
+                from ..identity import ResumeConfigurationChanged
 
-                result = controller.main(
-                    campaign.controller_argv(),
-                    runtime_paths=campaign.runtime_paths(),
-                )
+                try:
+                    result = controller.main(
+                        campaign.controller_argv(),
+                        runtime_paths=campaign.runtime_paths(),
+                    )
+                except (controller.ControllerStartupError, ResumeConfigurationChanged) as exc:
+                    # A deterministic start failure is a failed startup preflight
+                    # (exit 4); the launch restart loop restarts only crash exits 1/2.
+                    raise CampaignPreflightError(str(exc)) from exc
     return int(result or 0)
 
 

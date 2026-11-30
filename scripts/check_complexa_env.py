@@ -14,6 +14,48 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / "config/reproducibility/complexa_environment.json"
+OVERLAYS = ROOT / "config/reproducibility/runtime_overlays.json"
+
+
+def overlay_files(repository, head):
+    """The reviewed Complexa runtime overlay's files, if the checkout carries all of it.
+
+    ``python -m trex.runtime_overlays proteina_complexa`` applies the overlay; it is complete when
+    every file it lists matches its ``after_sha256`` in runtime_overlays.json (read directly: this
+    script runs in the backend environment, which does not import T-REX). Otherwise no file is
+    accepted, so a partial or edited overlay stays a tracked change.
+    """
+    overlay = json.loads(OVERLAYS.read_text())["overlays"]["proteina_complexa"]
+    if overlay["base_commit"] != head:
+        return set()
+    for relative, hashes in overlay["files"].items():
+        path = repository / relative
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != hashes["after_sha256"]:
+            return set()
+    return set(overlay["files"])
+
+
+def unexpected_source_changes(repository, head):
+    """Tracked changes other than the dependency patch and the complete runtime overlay."""
+    # LFS datasets/images are outside the dependency check; code and config
+    # remain checked. Compute nodes need no git-lfs for this source check.
+    changed = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository),
+            "diff",
+            "HEAD",
+            "--name-only",
+            "--",
+            ".",
+            ":(exclude,attr:filter=lfs)",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    return sorted(set(changed) - {"pyproject.toml"} - overlay_files(repository, head))
 
 
 def dependency_errors(distributions, environment):
@@ -78,27 +120,11 @@ def verify_install(repository, profile):
         raise ValueError(
             "Backend dependency metadata differs from the verified profile"
         )
-    # LFS datasets/images are outside the dependency check; code and config
-    # remain checked. Compute nodes need no git-lfs for this source check.
-    changed = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repository),
-            "diff",
-            "HEAD",
-            "--name-only",
-            "--",
-            ".",
-            ":(exclude,attr:filter=lfs)",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.splitlines()
-    if set(changed) - {"pyproject.toml"}:
+    unexpected = unexpected_source_changes(repository, head)
+    if unexpected:
         raise ValueError(
-            "Backend source has tracked changes beyond dependency metadata"
+            "Backend source has tracked changes beyond dependency metadata and the "
+            "reviewed runtime overlay: " + ", ".join(unexpected)
         )
     lock = (ROOT / profile["lock"]).read_bytes()
     if hashlib.sha256(lock).hexdigest() != profile["lock_sha256"]:

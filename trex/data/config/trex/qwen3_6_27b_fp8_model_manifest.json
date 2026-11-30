@@ -404,7 +404,7 @@
   ],
   "model_name": "Qwen3.6-27B-FP8",
   "n_files": 80,
-  "schema_version": "v7.3.3_model_manifest_v1",
+  "schema": "trex.model-manifest",
   "total_bytes": 30890040890,
   "upstream_repo": "Qwen/Qwen3.6-27B-FP8",
   "upstream_revision": "ec4160bf26124fa57e6451d070ee0c459a36d5b7",

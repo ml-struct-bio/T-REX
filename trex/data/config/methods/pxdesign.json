@@ -1,0 +1,34 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "pxdesign",
+  "variants": {
+    "target_frame": {
+      "method_family": "pxdesign",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "qualified full-target design input and mapped conditions",
+      "outputs": "native-selected complexes, sequences and raw-sample counts",
+      "mechanism": "Run diffusion generation followed by native AF2-IG and Protenix evaluation and selection.",
+      "interpretation_limit": "Raw samples differ from returned binders; verify full-target WT/chain/reference identity and canonical L_full; native scores are separate.",
+      "source_refs": [
+        "pxdesign"
+      ],
+      "card_revision": "compact_method_cards_v2.full_target_1",
+      "card_sha256": "500f6fed5ec826cc94e63a7966fefdd7a2337fb98e76015fa7fc8ef8044935cb"
+    },
+    "structural": {
+      "method_family": "pxdesign",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "structured target with per-sequence MSA bindings (searched or explicitly query-only), binder length and mapped sites",
+      "outputs": "native-selected complexes, sequences and raw-sample counts",
+      "mechanism": "Run diffusion generation followed by native AF2-IG and Protenix evaluation and selection.",
+      "interpretation_limit": "Raw diffusion samples differ from returned binders. Whole-complex ptx_iptm includes target-target interfaces; ptx_iptm_binder is the pinned Protenix mean of binder-chain pair ipTMs. Consult pairs for multichain targets; these values are not interchangeable or experimental affinity. Native selection and canonical AF2 credit remain separate.",
+      "source_refs": [
+        "pxdesign"
+      ],
+      "card_revision": "method_search_v1",
+      "card_sha256": "3a1e0237d683151e403173787096d540add4b0b8112b3d20ba255ad88c2e6613"
+    }
+  }
+}

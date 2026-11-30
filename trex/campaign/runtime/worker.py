@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from ...schemas import ActionCandidate
+from ...schemas import ActionCandidate, DispatchRecord
 
 
 class PollableProcess(Protocol):
@@ -17,10 +17,13 @@ class PollableProcess(Protocol):
 
 @dataclass
 class WorkerSlot:
-    """One worker GPU and its current asynchronous job state.
+    """One execution slot and its current asynchronous job state.
 
     The lifecycle is ``idle -> busy -> done -> free``. Parsing, archive writes,
     timeout decisions, and dispatch policy intentionally live elsewhere.
+    gpu_id='cpu' is a CPU slot, persisted in dispatch receipts for recovery.
+    The *_elapsed_gpu_h fields are interval watermarks; CPU slots store
+    elapsed wall-hours there, while archive and ledger GPU charges remain zero.
     """
 
     slot_id: int
@@ -37,8 +40,16 @@ class WorkerSlot:
     last_yield_at: float = 0.0
     prev_yield_n: int = -1
     last_incremental_parse_at: float = 0.0
+    pending_dispatch_record: DispatchRecord | None = None
+    dispatch_record: DispatchRecord | None = None
+    final_elapsed_gpu_h: float | None = None
     archived_elapsed_gpu_h: float = 0.0
     archived_result_ids: set[str] = field(default_factory=set)
+    adaptive_timeout_audit_key: str = ""
+    interruption_reason: str = ""
+    # The typed reason the tranche ledger refused this worker's settlement
+    # (SettlementIntegrityError); such a worker is held unsettled and never parsed again here.
+    settlement_error: str = ""
 
     @property
     def busy(self) -> bool:
@@ -62,5 +73,11 @@ class WorkerSlot:
         self.last_yield_at = 0.0
         self.prev_yield_n = -1
         self.last_incremental_parse_at = 0.0
+        self.pending_dispatch_record = None
+        self.dispatch_record = None
+        self.final_elapsed_gpu_h = None
         self.archived_elapsed_gpu_h = 0.0
         self.archived_result_ids.clear()
+        self.adaptive_timeout_audit_key = ""
+        self.interruption_reason = ""
+        self.settlement_error = ""

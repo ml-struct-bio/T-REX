@@ -2,67 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from .success_criteria import NEAR_PASS_MARGINS
-
-
-_BOLTZGEN_AGGREGATE_NAMES = {
-    "design.cif",
-    "design.pdb",
-    "design.converted.pdb",
-}
-
-
-def is_boltzgen_aggregate_artifact_path(path: str | Path | None) -> bool:
-    """Return True for BoltzGen's top-level aggregate complex artifact.
-
-    BoltzGen writes a root ``design.cif``/``design.converted.pdb`` next to the
-    run metadata plus per-design ranked/intermediate CIFs such as
-    ``design_08.cif`` or ``rank01_design_08.cif``. The root file is useful
-    provenance, but it is not an individual binder candidate for official AF2
-    score-conversion.
-    """
-    if path is None:
-        return False
-    try:
-        return Path(path).name in _BOLTZGEN_AGGREGATE_NAMES
-    except TypeError:
-        return False
-
-
-def is_boltzgen_aggregate_record(record: Any) -> bool:
-    """Return True when a BoltzGen ResultRecord is aggregate provenance only."""
-    if str(getattr(record, "backend_family", "") or "") != "boltzgen":
-        return False
-    bins = getattr(record, "bins", None) or {}
-    artifacts = getattr(record, "artifacts", None) or {}
-    path = (
-        artifacts.get("pdb_path")
-        or artifacts.get("cif_path")
-        or artifacts.get("pdb_dir")
-        or ""
-    )
-    has_rank = any(
-        str(bins.get(k, "") or "").strip()
-        for k in (
-            "boltzgen_final_rank",
-            "boltzgen_secondary_rank",
-            "boltzgen_max_rank",
-        )
-    )
-    if is_boltzgen_aggregate_artifact_path(path) and not has_rank:
-        return True
-    design_id = str(bins.get("boltzgen_design_id", "") or "").strip()
-    if design_id == "design" and not has_rank:
-        return True
-    return False
-
-
-def is_score_convertible_diagnostic_record(record: Any) -> bool:
-    """Shared precondition for artifacts that may enter canonical AF2 scoring."""
-    return not is_boltzgen_aggregate_record(record)
+from .evaluation_policy import record_policy
+from .success_criteria import passes_strict_thresholds
 
 
 def _metric_float(record: Any, key: str) -> float | None:
@@ -87,108 +30,18 @@ def _bin_float(record: Any, key: str) -> float | None:
         return None
 
 
-def bindcraft_native_strict_like(record: Any) -> bool:
-    """Native BindCraft signal worth official canonical AF2 scoring.
-
-    This is not strict success. It only protects score-conversion priority until
-    the official AF2 gate has produced pLDDT/iPAE/scRMSD and Foldseek SU.
-    """
-    plddt = _metric_float(record, "bindcraft_native_pLDDT")
-    ipae = _metric_float(record, "bindcraft_native_iPAE")
-    rmsd = _metric_float(record, "bindcraft_native_binder_RMSD")
-    return (
-        plddt is not None and plddt >= 90.0
-        and ipae is not None and ipae <= (7.0 / 31.0)
-        and rmsd is not None and rmsd < 1.5
-    )
-
-
-def bindcraft_accepted_artifact(record: Any) -> bool:
-    """BindCraft accepted output that still needs official AF2 scoring."""
-    bins = getattr(record, "bins", None) or {}
-    status = str(bins.get("bindcraft_filter_status", "") or "").strip().lower()
-    if status == "accepted":
-        return True
-    accepted = str(bins.get("bindcraft_accepted_artifact", "") or "").strip().lower()
-    if accepted in {"1", "true", "yes", "accepted"}:
-        return True
-    artifacts = getattr(record, "artifacts", None) or {}
-    path = str(artifacts.get("pdb_path") or artifacts.get("pdb_dir") or "")
-    try:
-        parts = {p.lower() for p in Path(path).parts}
-    except TypeError:
-        parts = set()
-    return "accepted" in parts
-
-
-def bindcraft_native_near_pass(record: Any) -> bool:
-    """Native BindCraft near-pass signal worth prompt score-conversion.
-
-    This deliberately uses only BindCraft-native metrics as an ordering signal.
-    It does not mint strict/SU credit; canonical AF2 scoring remains the only
-    official success gate.
-    """
-    if bindcraft_native_strict_like(record):
-        return True
-    plddt = _metric_float(record, "bindcraft_native_pLDDT")
-    ipae = _metric_float(record, "bindcraft_native_iPAE")
-    rmsd = _metric_float(record, "bindcraft_native_binder_RMSD")
-    if plddt is None or ipae is None or rmsd is None:
-        return False
-    p_def = max(0.0, 90.0 - plddt)
-    i_def = max(0.0, ipae - (7.0 / 31.0))
-    r_def = max(0.0, rmsd - 1.5)
-    hard_fails = sum(
-        1
-        for axis, deficit in (
-            ("pLDDT", p_def),
-            ("iPAE", i_def),
-            ("binder_scRMSD", r_def),
-        )
-        if deficit > NEAR_PASS_MARGINS[axis]
-    )
-    return hard_fails <= 1
+def _native_passes_run_strict(record: Any, plddt_key: str, ipae_key: str, rmsd_key: str) -> bool:
+    """Native values against the run's strict thresholds (the policy the
+    row is bound to; the packaged baseline when it is not), not restated literals."""
+    plddt, ipae, rmsd = (_metric_float(record, key) for key in (plddt_key, ipae_key, rmsd_key))
+    return (plddt is not None and ipae is not None and rmsd is not None
+            and passes_strict_thresholds(pLDDT=plddt, iPAE=ipae, binder_scRMSD=rmsd, policy=record_policy(record)))
 
 
 def complexa_native_strict_like(record: Any) -> bool:
     """Native Complexa signal worth official canonical AF2 scoring."""
-    plddt = _metric_float(record, "complexa_native_pLDDT")
-    ipae = _metric_float(record, "complexa_native_iPAE")
-    rmsd = _metric_float(record, "complexa_native_binder_scRMSD")
-    return (
-        plddt is not None and plddt >= 90.0
-        and ipae is not None and ipae <= (7.0 / 31.0)
-        and rmsd is not None and rmsd < 1.5
-    )
-
-
-def boltzgen_proxy_promising(record: Any) -> bool:
-    """BoltzGen-native proxy signal for prioritizing official AF2 scoring.
-
-    These metrics never mint SU. They only prevent a scientifically promising
-    unscored BoltzGen artifact from being treated like bulk low-value backlog.
-    """
-    design_iptm = _bin_float(record, "boltzgen_design_iptm")
-    target_iptm = _bin_float(record, "boltzgen_design_to_target_iptm")
-    iiptm = _bin_float(record, "boltzgen_design_iiptm")
-    min_pae = _bin_float(record, "boltzgen_min_design_to_target_pae")
-    confidence = _bin_float(record, "boltzgen_structure_confidence")
-    rmsd_refolded = _bin_float(record, "boltzgen_native_rmsd_refolded")
-
-    signals = 0
-    if design_iptm is not None and design_iptm >= 0.80:
-        signals += 1
-    if target_iptm is not None and target_iptm >= 0.65:
-        signals += 1
-    if iiptm is not None and iiptm >= 0.65:
-        signals += 1
-    if min_pae is not None and min_pae <= 7.0:
-        signals += 1
-    if confidence is not None and confidence >= 0.75:
-        signals += 1
-    if rmsd_refolded is not None and rmsd_refolded < 2.0:
-        signals += 1
-    return signals >= 2
+    return _native_passes_run_strict(record, "complexa_native_pLDDT", "complexa_native_iPAE",
+                                     "complexa_native_binder_scRMSD")
 
 
 def proteinmpnn_proxy_promising(record: Any) -> bool:
@@ -206,9 +59,7 @@ def proteinmpnn_proxy_promising(record: Any) -> bool:
 
 def native_strict_like_pending_score_conversion(record: Any) -> bool:
     """Native/reward-gate near-official pass that still needs canonical scoring."""
-    family = str(getattr(record, "backend_family", "") or "")
-    if family == "bindcraft":
-        return bindcraft_native_strict_like(record)
+    family = str(getattr(record, "method_family", "") or "")
     if family.startswith("complexa_"):
         return complexa_native_strict_like(record)
     return False
@@ -216,11 +67,7 @@ def native_strict_like_pending_score_conversion(record: Any) -> bool:
 
 def proxy_promising_pending_score_conversion(record: Any) -> bool:
     """Weaker native-model signal used for queue ordering, not strict credit."""
-    family = str(getattr(record, "backend_family", "") or "")
-    if family == "bindcraft":
-        return bindcraft_accepted_artifact(record) or bindcraft_native_near_pass(record)
-    if family == "boltzgen":
-        return boltzgen_proxy_promising(record)
+    family = str(getattr(record, "method_family", "") or "")
     if family == "proteinmpnn_redesign":
         return proteinmpnn_proxy_promising(record)
     return False
@@ -229,3 +76,45 @@ def proxy_promising_pending_score_conversion(record: Any) -> bool:
 def high_value_pending_score_conversion(record: Any) -> bool:
     """Return True for unscored artifacts that should protect awaiting status."""
     return native_strict_like_pending_score_conversion(record) or proxy_promising_pending_score_conversion(record)
+
+
+def pending_score_conversion_parents(
+    results: list[Any], spawning_actions: dict[str, Any],
+) -> dict[str, bool]:
+    """Transient result-ID -> promising flag for candidates without a returned canonical result.
+
+    A returned attempt, including failure/incomplete metrics, removes its exact
+    immediate parent from this pool. This is not success, registered queue state,
+    a retry request or launch authority. Use the existing role/explicit-parent
+    resolver; never match a family, timestamp or candidate-name prefix.
+    """
+    from .capability_registry import default_registry
+    from .evidence.attribution import _refilter_role_for_record, _score_conversion_parent_record
+    from .output_identity import structure_file
+    from .refilter_roles import CANONICAL_SCORE_CONVERSION
+
+    by_id = {record.result_id: record for record in results}
+    returned: set[str] = set()
+    for record in results:
+        if (record.method_family == "structure_refilter"
+                and _refilter_role_for_record(record, spawning_actions=spawning_actions)
+                == CANONICAL_SCORE_CONVERSION):
+            parent = _score_conversion_parent_record(
+                record, by_result_id=by_id, spawning_actions=spawning_actions)
+            if parent is not None:
+                returned.add(parent.result_id)
+    registry = default_registry()
+    pending: dict[str, bool] = {}
+    for record in results:
+        capability = registry.get(record.method_family)
+        if (record.exit_status != "ok" or record.result_id in returned
+                or (capability is not None and capability.role == "refilter")):
+            continue
+        axes = record.metrics or {}
+        needs_scoring = (capability is not None and capability.outputs_diagnostic_only) or (
+            str(record.method_family).startswith("complexa_")
+            and not all(isinstance(axes.get(key), (int, float))
+                        for key in ("pLDDT", "iPAE", "binder_scRMSD")))
+        if needs_scoring and structure_file(record.artifacts or {}) is not None:
+            pending[record.result_id] = high_value_pending_score_conversion(record)
+    return pending

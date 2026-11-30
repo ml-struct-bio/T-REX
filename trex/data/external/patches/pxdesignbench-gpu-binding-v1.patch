@@ -1,0 +1,67 @@
+diff --git a/pxdbench/tools/base.py b/pxdbench/tools/base.py
+index b327703..33cad48 100644
+--- a/pxdbench/tools/base.py
++++ b/pxdbench/tools/base.py
+@@ -21,6 +21,30 @@ import time
+ from abc import ABC, abstractmethod
+ 
+ 
++def subprocess_environment(device_id, environment=None):
++    """Resolve a local CUDA index through the inherited visible-device list.
++
++    A child starts CUDA numbering again, so local index 0 under a mask of "3"
++    must inherit "3", not replace it with the host ordinal "0". UUID/MIG tokens
++    are opaque. An absent mask retains standalone upstream device selection;
++    an explicitly empty mask does not authorize enabling a GPU.
++    """
++    env = dict(os.environ if environment is None else environment)
++    if not isinstance(device_id, int) or isinstance(device_id, bool) or device_id < -1:
++        raise ValueError(f"Invalid local CUDA device index: {device_id!r}")
++    mask = env.get("CUDA_VISIBLE_DEVICES")
++    if device_id == -1 or mask is None:
++        selected = str(device_id)
++    else:
++        devices = [token.strip() for token in mask.split(",")]
++        if (any(not token or token == "-1" for token in devices)
++                or device_id >= len(devices)):
++            raise ValueError(f"Local CUDA index {device_id} is outside inherited mask {mask!r}")
++        selected = devices[device_id]
++    env["CUDA_VISIBLE_DEVICES"] = selected
++    return env
++
++
+ class BasePredictor(ABC):
+     """
+     Abstract base class for predictors that execute external scripts via subprocess.
+@@ -37,8 +61,7 @@ class BasePredictor(ABC):
+         self.model_loaded = False
+         self.process = None
+ 
+-        self.env = os.environ.copy()
+-        self.env["CUDA_VISIBLE_DEVICES"] = str(device_id)
++        self.env = subprocess_environment(device_id)
+         self.env["XLA_PYTHON_CLIENT_MEM_FRACTION"] = "0.5"
+         self.env["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+ 
+diff --git a/pxdbench/tools/protmpnn/vanilla_mpnn_predictor.py b/pxdbench/tools/protmpnn/vanilla_mpnn_predictor.py
+index 9208e1b..3dbe31a 100644
+--- a/pxdbench/tools/protmpnn/vanilla_mpnn_predictor.py
++++ b/pxdbench/tools/protmpnn/vanilla_mpnn_predictor.py
+@@ -19,6 +19,7 @@ import tempfile
+ from typing import Any, Dict, List
+ 
+ from pxdbench.globals import MPNN_CKPT_PATH, _require
++from pxdbench.tools.base import subprocess_environment
+ 
+ 
+ class VanillaMPNNPredictor:
+@@ -36,8 +37,7 @@ class VanillaMPNNPredictor:
+         dir_name = os.path.dirname(__file__)
+         self.prepare_script_path = os.path.join(dir_name, "parse_multiple_chains.py")
+         self.run_script_path = os.path.join(dir_name, "protein_mpnn_run.py")
+-        self.env = os.environ.copy()
+-        self.env["CUDA_VISIBLE_DEVICES"] = str(device_id)
++        self.env = subprocess_environment(device_id)
+ 
+     def prepare_jsonl(self, input_dir: str, pdb_names: list[str]):
+         """

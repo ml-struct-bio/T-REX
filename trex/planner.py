@@ -1,32 +1,29 @@
 """Planner calls, structured-output validation, and hypothesis materialization."""
 
 from __future__ import annotations
+from .evidence.counts import strict_per_su
+from .evidence.diagnostic_summary import format_diagnostic_summary
+from .schemas import AliasedHypothesisCard, hypothesis_record_type
+from copy import deepcopy
+from .prompt_resources import text as _prompt_text
 
 import json
+import os
 import hashlib
-import math
 import time
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .dedup_trust import near_miss_dedup_trusted
 from .evidence_refs import EVIDENCE_REF_PREFIXES, evidence_ref_allowed
 from .cross_campaign_memory import (
     cross_campaign_memory_evidence_refs,
     cross_campaign_memory_for_prompt,
-    cross_campaign_memory_system_appendix,
 )
 from trex.llm import create_client
+from .target_context import context_for_prompt, context_refs
 
-from .schemas import (
-    HypothesisCard,
-    PlannerOutput,
-    PredictedChange,
-    PreserveConstraint,
-    ReasoningTrace,
-    EvidenceSummary,
-    to_jsonable,
-)
+from .evidence.counts import strict_per_su
+from .schemas import HypothesisCard, PlannerOutput, EvidenceSummary
 from .success_criteria import STRICT_SUCCESS
 
 
@@ -36,744 +33,40 @@ from .success_criteria import STRICT_SUCCESS
 
 
 MAX_PLANNER_CARDS = 4
-PLANNER_MODES = ("exploit", "rescue", "explore")
+# Every Planner reply carries at least one card; an empty or abstaining reply is rejected and asked again.
+MIN_PLANNER_CARDS = 1
 
 
-_PLANNER_CORE_CONTRACT = """You are the Planner for T-REX, a budgeted protein-binder design controller.
-
-Task: from the latest EvidenceSummary, propose 1-4 testable HypothesisCards that
-increase structurally-unique strict successes per live WORKER-WALL GPU-hour. Do not use
-target identity, target class, or unsupported family priors. If a
-cross_campaign_memory block is provided, treat it only as advisory historical
-experience conditioned on current evidence; infer the runnable strategy from
-EvidenceSummary, route value, available candidates, and constraints.
-
-Return JSON only. Exact top-level shape; fail_reason may be null or omitted:
-{
-  "abstain": false,
-  "confidence": 0.6,
-  "fail_reason": null,
-  "rationale": "brief evidence-grounded rationale",
-  "cards": [
-    {
-      "claim": "one-sentence testable claim",
-      "mode_affinity": {"exploit": 0.1, "rescue": 0.7, "explore": 0.2},
-      "evidence_refs": ["EvidenceSummary", "result_or_route_id"],
-      "predicted_metric_changes": [
-        {"axis": "iPAE", "direction": "decrease", "baseline_refs": ["result_id"],
-         "min_relative_deficit_reduction": 0.15, "min_absolute_delta": null}
-      ],
-      "preserve_constraints": [{"axis": "pLDDT", "max_relative_deficit_increase": 0.05}],
-      "recommended_action_families": ["complexa_beam"],
-      "config_delta_suggestions": {"complexa_beam": {"beam_width": 8}},
-      "reasoning_trace": {
-        "observed_signal": "evidence signal",
-        "inference": "scientific interpretation",
-        "action_implication": "why this family/config follows"
-      }
-    }
-  ]
-}
-
-Hard schema rules:
-- Top-level required keys are abstain, confidence, rationale, cards; fail_reason is optional.
-- Each card needs claim, mode_affinity, evidence_refs, predicted_metric_changes,
-  preserve_constraints, recommended_action_families, and reasoning_trace.
-- predicted_metric_changes axes are ONLY pLDDT, iPAE, binder_scRMSD.
-- Axis direction is fixed: pLDDT increases; iPAE and binder_scRMSD decrease.
-- All predicted_metric_changes in one card must use the same baseline_refs in
-  the same order because lifecycle evaluation has one comparison baseline.
-- preserve_constraints axes are ONLY pLDDT, iPAE, binder_scRMSD. Diversity is
-  expressed through claim/action choice and route/panel evidence, not lifecycle
-  preserve constraints. Diagnostic axes are evidence and lever cues, not
-  PredictedChange axes.
-- min_relative_deficit_reduction must be finite and in [0,1]; use 0.0 for
-  absolute-delta-only, with a positive min_absolute_delta.
-- recommended_action_families must come from available_families_this_cluster.
-- config_delta_suggestions may use only allowed_params_per_family and must obey
-  eval_budget_per_family product caps. Unknown keys are dropped/audited.
-- Parent-required families need concrete baseline_refs/result_ids; aggregate
-  labels such as method_health, top_bin_share, strategy_feedback, or family names
-  are evidence_refs only, not parent refs.
-- Cite evidence IDs shown in the prompt; no hallucinated IDs or prose-only refs.
-- reasoning_trace is an audit trace, not hidden chain-of-thought; keep each field
-  one short sentence.
-"""
+def planner_system_prompt(*, compact_output=False, campaign_context=None) -> str:
+    """Use the current shared campaign output contract in every supported mode."""
+    from . import campaign_contract, assessment_memory
+    prompt = campaign_contract.system_prompt("planner", campaign_context=campaign_context)
+    prompt += "\n" + _prompt_text("state.assessment")
+    prompt += "\nReturn one campaign-level state_label in the same JSON response. Explain it briefly in the existing rationale, then propose grounded experiments."
+    if compact_output:
+        from .output_compaction import planner_prompt
+        prompt = planner_prompt(prompt)
+    if assessment_memory.enabled():
+        prompt += assessment_memory.instruction()
+    return prompt
 
 
-_PLANNER_EVIDENCE_CONTRACT = """Evidence reading order:
-1. objective_summary: live run objective is Foldseek SU@TM0.6 per
-   worker-wall GPU-h. Use live_su_tm06_hwm_delta/dry_since_last_su to judge
-   recent progress. Reserved controller/LLM GPU allocation is not a decision
-   objective.
-2. route_values: primary route/config evidence. Prefer exact route rows over
-   family averages. Rank by gpu_recent_new_su_per_route_gpu_h, then
-   medium_recent_* as delayed-feedback guard, then safe direct-scored
-   record_recent_*. Lifetime rate is memory/context, not current exploit rank.
-3. method_health: family fallback only. For outputs_diagnostic_only families,
-   read chained_su_per_gpu_h_recent/chained_strict_yield_su_recent; their own
-   su_per_gpu_h_recent may be None by design.
-4. exemplars + axis_stats: concrete strict/near-miss binders and the three strict
-   axes. Official strict gate is pLDDT >= 90, iPAE <= 7/31, binder_scRMSD < 1.5.
-5. diagnostic_driver_tldr + diagnostic_axis_stats + diagnostic_alt_model_scores:
-   scientific lever evidence. These do not mint SU; use them to choose knobs,
-   rescue parents, or justify continued probing when SU is not yet present.
-6. diversity_summary + dedup_trust + recent_ticks_history + execution_realization:
-   collapse, trust, trajectory, and selected->started feedback.
-
-Interpretation rules:
-- Raw strict_count is not the objective. Many strict hits in one Foldseek bin are
-  one SU. If strict grows but new SU/GPU-h is flat, treat it as duplicate/SU
-  bottleneck rather than progress.
-- route_values.status: promote = competitive new-SU/GPU-h;
-  awaiting_score_conversion = accepted artifacts still need canonical scoring;
-  defer = enough compute but weak/no recent SU; diversify/collapse_risk = old or
-  raw-strict success is re-mining too few official SU bins.
-- Read recent before lifetime. Old SU should not keep exploit weight unless there
-  is current near-miss, unscored diagnostic backlog, diagnostic improvement, or a
-  material config/parent change worth testing.
-- Do not generalize one failed route/config into family failure. Down-rank a
-  family only after multiple distinct configs exceed lane warmup with no SU,
-  no recent near-miss, and no diagnostic/chained progress.
-- Treat a first official SU on a sparse/hard run as a rare positive signal. It
-  justifies a bounded confirmation hypothesis even when its absolute rate is
-  low, but it is not mature evidence for concentrating every worker.
-- Scientific objectives are lexicographic. New-SU/GPU-h is primary. When exact
-  routes have approximately comparable recent value (about 15%, accounting for
-  sparse counts/exposure), prefer higher strict_quality_p25/median and inspect
-  strict_quality_axis_margins for the limiting canonical axis.
-- Backend-specific diagnostics (ipTM, ipsae, pTM, interface_dG, buried_sasa,
-  contacts, clashes, and verifier scores) are source-scoped Pareto evidence, not
-  interchangeable global rewards. Use diagnostic_axis_stats and
-  diagnosis_outcomes to improve one supported blocker while preserving the
-  three canonical strict axes. Never penalize another family for not emitting a
-  metric, and do not average differently calibrated sources.
-- Lane warmups are cost/feedback-delay, not target priors: cheap direct-scored
-  Complexa lanes ~0.5 GPU-h; delayed/high-cost lanes such as bindcraft,
-  boltzgen, proteinmpnn_redesign, complexa_mcts ~1.5-2 GPU-h.
-- diversity_summary fields are live-TM0.6 structural collapse plus optional TM0.8/sequence panel
-  signals. The headline live objective is TM0.6 SU; report TM0.5/0.6/0.8 post-hoc.
-- If dedup_trust is degraded, treat SU/diversity as uncertain and cite it.
-"""
+# Runtime validation recognizes operator-installed registered adapters.
 
 
-_PLANNER_ACTION_GUIDE = """Action policy:
-Action evidence hierarchy is a ranking prior, NOT a feasibility ban. Use the
-lowest sufficient level supported by evidence, but allow another level when route
-value, near-miss, stuck-lineage, or diagnostics justify it:
-  L0 low-evidence root-family coverage.
-  L1 same-family material search perturbation: seed/noise, beam_width/n_branch,
-     FK temperature, sc_scale_noise, MCTS exploration knobs.
-  L2 blocker-matched rescue around a concrete near-miss/stuck lineage:
-    parent-bound proteinmpnn_redesign when a usable parent exists, OR same-family
-    material perturbation when no concrete parent
-     exists or the root route needs re-search.
-  L3 scalar reward reweighting (reward_i_pae/reward_plddt/min_ipae/etc.) after
-     enough axis/diagnostic evidence, or when paired with material search.
-  L4 extended/high-cost expansion when recent route value or repeated near-miss
-     evidence supports the cost.
-
-Mode choice:
-- Exploit a route/config that is still buying new SU/GPU-h, or has active
-  near-miss/chained progress without collapse/defer.
-- Rescue a concrete blocker. binder_scRMSD -> sequence redesign/hallucination;
-  iPAE -> interface/backbone re-dock; pLDDT -> regenerate/backbone search or
-  pLDDT-aware MCTS/hallucination when iPAE is pass/near. Prefer L1/L2 material
-  perturbations before reward-only retries.
-- Explore when routes are dry past warmup, duplicate-collapsed, unsupported by
-  recent evidence, or the dominant root family stopped buying new SU/GPU-h.
-
-Special safeguards:
-- Appendix-I.4-style behavior is target-agnostic: use complexa_mcts plus
-  pLDDT/iPAE reward knobs/sequence_hallucination when evidence shows low pLDDT
-  with plausible interface/iPAE. It is an option, not a forced launch.
-- Greedy knobs matter only with refinement_algorithm="sequence_hallucination".
-- canonical_score_conversion is fixed official AF2 scoring plumbing; do not vary
-  it to chase SU. parent_model_refold is advisory only and writes refold_*.
-- Do not propose bindcraft/boltzgen/proteinmpnn_redesign merely to score, clear,
-  or convert existing diagnostic backlog; scoring backlog is system-managed.
-- proteinmpnn_redesign broadens a concrete parent; structure_refilter alone is not
-  a de-novo SU-diversifying generator.
-- If remaining_wall_h < ~3h, avoid fresh high-cost probes unlikely to finish.
-"""
-
-
-def _render_family_role_appendix() -> str:
-    """Registry-derived compact role appendix for the Planner system prompt.
-
-    The per-tick user payload still carries the authoritative available subset,
-    allowed_params_per_family, and eval_budget_per_family. This appendix explains
-    how to interpret the registry roles without maintaining a long static table.
-    """
+def _valid_action_families() -> set[str]:
     from .capability_registry import default_registry
-
-    def scoring_label(fam: str, role: str, outputs_diag: bool) -> str:
-        if fam.startswith("complexa_"):
-            return "direct official strict/SU when canonical af2folding metrics are present; fallback chain only if missing"
-        if fam == "structure_refilter":
-            return "AF2 refilter; canonical_score_conversion mints SU upstream, parent_model_refold is advisory"
-        if role == "refilter":
-            return "diagnostic/advisory refilter unless separately canonically scored"
-        if outputs_diag:
-            return "diagnostic-only output; chain through canonical structure_refilter for official strict/SU"
-        return "direct-scored"
-
-    reg = default_registry()
-    lines = [
-        "FAMILY ROLE APPENDIX (generated from capability_registry; per-tick family_role_table is authoritative for availability):"
-    ]
-    for fam in sorted(reg.capabilities):
-        cap = reg.capabilities[fam]
-        parent = "parent_required" if cap.requires_parent_pdb else "de_novo_or_target_conditioned"
-        diag = "diagnostic_only" if cap.outputs_diagnostic_only else "strict_capable"
-        note = f"; notes={cap.notes}" if cap.notes else ""
-        lines.append(
-            f"- {fam}: role={cap.role}; cost={cap.default_cost_class}; {parent}; {diag}; "
-            f"scoring={scoring_label(fam, cap.role, cap.outputs_diagnostic_only)}{note}"
-        )
-    lines.extend([
-        "Chain patterns:",
-        "- bindcraft/boltzgen/proteinmpnn_redesign -> canonical structure_refilter for official AF2 strict/SU.",
-        "- proteinmpnn_redesign rescues a concrete parent sequence/backbone; root_family preserves the original generator.",
-        "- For NEW diagnostic generation/redesign, list the first stage in recommended_action_families; the controller schedules canonical scoring of its new artifacts.",
-        "- For EXISTING artifacts already in diagnostic_chain_backlog, do not list the generator to trigger scoring; chain_refilter/canonical_score_conversion is system-managed.",
-    ])
-    return "\n".join(lines)
-
-
-_PLANNER_OUTPUT_CONSTRAINTS = """Additional constraints:
-- diagnostic_axis_stats are two-tier. quality_threshold is the good-interface
-  band; pass_threshold/below_accept_count are tool accept floors. Strict
-  axis_stats use only the three success axes.
-- Use diagnostic_driver_tldr as the compact scientific driver: top 3 levered axes
-  plus top 1 corroboration-only axis, severity margin-normalized. Keep
-  PredictedChange axes strict-only.
-- Diagnostic axes are source-scoped. If an axis appears as axis[src=family],
-  use that source family and the remediation-lever map; do not silently
-  translate a BoltzGen-only axis into a BindCraft/Complexa knob.
-- In productive states, diagnostics are monitoring/tie-break/knob-tweak evidence
-  unless recent new SU/GPU-h decays. In rescue_rich/stalled/deep_stall/
-  duplicate-collapse states, diagnostics are primary evidence for rescue/explore
-  lever selection.
-- If dry >=6 worker GPU-h and diagnostics show low pLDDT/scaffold confidence with
-  plausible iPAE/interface, explicitly consider an I.4-style complexa_mcts card.
-- If deep_stall, or stalled/strict_duplicate_collapse with dry >=6 worker GPU-h
-  and the dominant root family has no recent new SU/GPU-h, include at least two
-  distinct untried/under-tested non-dominant root-family probes when available.
-  Keep productive cheap routes when they still buy recent new SU/GPU-h.
-- If sustained deep_stall recovers with only 1-2 fresh SU on a low-yield run,
-  keep that recovered route in exploit/rescue but leave at least one
-  non-dominant root-family probe open until total/recent SU/GPU-h is healthy.
-- If a stuck_lineage_root or contradicted/retired hypothesis is cited, do not
-  repeat the same parent/config unless evidence materially changed.
-- If no available family fits, pivot to the closest available registry family;
-  do not emit missing_candidate_requests.
-- Set abstain=true only when no grounded hypothesis can be formed. Self-report
-  confidence >0.6 only when direct evidence supports the cards.
-"""
-
-
-def _build_planner_system() -> str:
-    return "\n\n".join([
-        _PLANNER_CORE_CONTRACT,
-        _PLANNER_EVIDENCE_CONTRACT,
-        _PLANNER_ACTION_GUIDE,
-        _render_family_role_appendix(),
-        _PLANNER_OUTPUT_CONSTRAINTS,
-    ])
-
-
-PLANNER_SYSTEM = _build_planner_system()
-
-def _render_diagnostic_lever_map() -> str:
-    """Render diagnostic remediation guidance from
-    evidence_reducer.DIAGNOSTIC_AXIS_REMEDIATION.
-    """
-    from .evidence_reducer import DIAGNOSTIC_AXIS_REMEDIATION
-    levered = [
-        f"    {a} -> {lev}"
-        for a, lev in DIAGNOSTIC_AXIS_REMEDIATION.items() if lev
-    ]
-    corrob = [a for a, lev in DIAGNOSTIC_AXIS_REMEDIATION.items() if lev is None]
-    return (
-        "\nDIAGNOSTIC REMEDIATION LEVERS (how to ACT on a diagnostic axis):\n"
-        "- Use the named (family.param) when either the compact diagnostic_driver_tldr\n"
-        "  flags that axis as a run-level blocker OR an exemplar carries it as\n"
-        "  `diagnostic_blocking_axis`. Strict axes still define success, but diagnostic\n"
-        "  axes decide which scientific lever/family should be tested next. Treat\n"
-        "  axis[src=family] provenance as binding unless explicitly proposing an\n"
-        "  orthogonal cross-family probe; never cite one family's diagnostic axis\n"
-        "  as direct evidence for another family's config_delta.\n"
-        + "\n".join(levered)
-        + "\n- CORROBORATION-ONLY diagnostic axes (NO lever in any family — cite to\n"
-        "  explain WHY a design fails, NEVER as a config_delta target): "
-        + ", ".join(corrob) + "\n"
-        "- `diagnosis_outcomes` (evidence) reports whether remediating each blocked\n"
-        "  axis HAS WORKED so far: {axis: {lever, attempts, improved, improve_rate,\n"
-        "  strict, strict_rate, unique_su, unique_su_rate, provisional}}. PREFER levers with high unique_su_rate/unique_su\n"
-        "  as secondary signal; use improve_rate only when provisional=false, and\n"
-        "  down-weight a lever tried often with low unique_su_rate and low improve_rate.\n"
-    )
-
-
-PLANNER_SYSTEM = PLANNER_SYSTEM + _render_diagnostic_lever_map()
-
-
-def planner_system_prompt() -> str:
-    """Return the system prompt for the current, explicitly applied run env."""
-
-    return PLANNER_SYSTEM + cross_campaign_memory_system_appendix("Planner")
-
-
-PLANNER_JSON_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["abstain", "confidence", "cards", "rationale"],
-    "properties": {
-        "abstain": {"type": "boolean"},
-        "confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
-        "fail_reason": {"type": ["string", "null"]},
-        "rationale": {"type": "string"},
-        "cards": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": [
-                    "claim",
-                    "mode_affinity",
-                    "evidence_refs",
-                    "predicted_metric_changes",
-                    "preserve_constraints",
-                    "recommended_action_families",
-                    "reasoning_trace",
-                ],
-                "properties": {
-                    "claim": {"type": "string", "minLength": 8},
-                    "mode_affinity": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["exploit", "rescue", "explore"],
-                        "properties": {
-                            "exploit": {"type": "number", "minimum": 0},
-                            "rescue": {"type": "number", "minimum": 0},
-                            "explore": {"type": "number", "minimum": 0},
-                        },
-                    },
-                    "evidence_refs": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-                    "predicted_metric_changes": {
-                        "type": "array",
-                        "minItems": 1,
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "required": [
-                                "axis",
-                                "direction",
-                                "min_relative_deficit_reduction",
-                            ],
-                            "properties": {
-                                "axis": {
-                                    "type": "string",
-                                    "enum": ["pLDDT", "iPAE", "binder_scRMSD"],
-                                },
-                                "direction": {"type": "string", "enum": ["increase", "decrease"]},
-                                "baseline_refs": {"type": "array", "items": {"type": "string"}},
-                                "min_relative_deficit_reduction": {
-                                    "type": "number",
-                                    "minimum": 0.0,
-                                    "maximum": 1.0,
-                                },
-                                "min_absolute_delta": {
-                                    "type": ["number", "null"],
-                                    "exclusiveMinimum": 0.0,
-                                },
-                            },
-                        },
-                    },
-                    "preserve_constraints": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "required": ["axis", "max_relative_deficit_increase"],
-                            "properties": {
-                                "axis": {
-                                    "type": "string",
-                                    "enum": ["pLDDT", "iPAE", "binder_scRMSD"],
-                                },
-                                "max_relative_deficit_increase": {
-                                    "type": "number",
-                                    "minimum": 0.0,
-                                },
-                            },
-                        },
-                    },
-                    "recommended_action_families": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "minItems": 1,
-                    },
-                    "config_delta_suggestions": {
-                        "type": "object",
-                        "additionalProperties": {
-                            "type": "object",
-                            "additionalProperties": True,
-                        },
-                    },
-                    "reasoning_trace": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": [
-                            "observed_signal",
-                            "inference",
-                            "action_implication",
-                        ],
-                        "properties": {
-                            "observed_signal": {"type": "string"},
-                            "inference": {"type": "string"},
-                            "action_implication": {"type": "string"},
-                        },
-                    },
-                    "ttl_ticks": {"type": "integer", "minimum": 1, "maximum": 20},
-                },
-            },
-        },
-    },
-}
-
-
-VALID_ACTION_FAMILIES = {
-    "complexa_beam",
-    "complexa_best_of_n",
-    "complexa_fk_steering",
-    "complexa_mcts",
-    "proteinmpnn_redesign",
-    "structure_refilter",
-    "bindcraft",
-    "boltzgen",
-}
-
-
-PARENT_BOUND_ACTION_FAMILIES = {
-    "proteinmpnn_redesign",
-    "structure_refilter",
-}
-
-
-_TARGET_IDENTITY_KEYS = {"target_id", "target_class"}
-
-
-def _strip_target_identity_for_prompt(obj: Any) -> Any:
-    """Remove target identity/class fields from LLM-facing payloads.
-
-    The controller still keeps target_id internally for materialization and
-    archive lookup, but the Planner/Supervisor should allocate from diagnostics
-    and observed outcomes rather than target-name priors.
-    """
-    if isinstance(obj, dict):
-        return {
-            k: _strip_target_identity_for_prompt(v)
-            for k, v in obj.items()
-            if k not in _TARGET_IDENTITY_KEYS
-        }
-    if isinstance(obj, list):
-        return [_strip_target_identity_for_prompt(v) for v in obj]
-    return obj
+    return set(default_registry().capabilities)
 
 
 def build_evidence_for_prompt(evidence: EvidenceSummary) -> dict[str, Any]:
     """Build a compact EvidenceSummary view while retaining empty evidence collections.
     Empty collections distinguish unobserved families from omitted context.
     """
-    d = _strip_target_identity_for_prompt(to_jsonable(evidence))
-    KEEP_ALWAYS = {
-        "method_health", "axis_stats", "joint_patterns", "recipes",
-        "diagnostic_axis_stats", "diagnostic_alt_model_scores",
-        "diagnosis_outcomes",
-        "examples", "exemplars", "strategy_feedback", "route_values",
-        "metric_availability", "recent_ticks_history",
-        "diagnostic_chain_backlog", "refilter_role_health",
-        "production_panel_selected_ids", "production_panel_diversity_bins",
-        "production_panel_gap_reasons", "production_near_miss_ids",
-        "stuck_lineage_roots",
-    }
-    # Keep populated route evidence but omit the all-open placeholder.
-    EXCLUDE_WHILE_STUB = {"llm_health"}
-
-    def _is_route_stub(value: object) -> bool:
-        return (
-            isinstance(value, dict)
-            and value.get("raw_routed") == 0
-            and value.get("score_files_completed") == 0
-            and value.get("backlog_used") == 0
-            and value.get("backlog_cap") == 96
-        )
-
-    view = {
-        k: v for k, v in d.items()
-        if k not in EXCLUDE_WHILE_STUB
-        and not (k == "route_health" and _is_route_stub(v))
-        and (v not in (None, "") or k in KEEP_ALWAYS)
-    }
-    # #10: drop the empty {} refold-probe block (the v-not-in-None rule keeps
-    # empty dicts) so it is surfaced ONLY on ticks where refold probes ran.
-    if not view.get("refold_probe_outcomes"):
-        view.pop("refold_probe_outcomes", None)
-    # Expose the actual compute-window meaning in the prompt while preserving archive
-    # field names. Round displayed floats to four decimal places.
-    if "worker_gpu_h_last_3_ticks" in view:
-        view["worker_gpu_h_window"] = view.pop("worker_gpu_h_last_3_ticks")
-    view["diagnostic_driver_tldr"] = diagnostic_driver_tldr_for_prompt(evidence)
-    return _compact_prompt_view(
-        _round_floats_for_prompt(
-            _annotate_parent_bound_method_health(
-                _trim_axis_noise(
-                    _collapse_dedup_provenance(
-                        _collapse_diversity_summary(
-                            _collapse_objective_summary(view)
-                        )
-                    )
-                )
-            )
-        )
-    )
-
-
-_DEDUP_PROVENANCE_KEYS = (
-    "foldseek_su_status", "foldseek_su_coverage", "foldseek_archive_status",
-    "foldseek_archive_coverage", "foldseek_archive_result_scope",
-    "structure_dedup_scope", "structure_dedup_fallback_count",
-    "whole_archive_structure_dedup_scope", "whole_archive_structure_dedup_fallback_count",
-    "near_miss_dedup_status", "near_miss_dedup_coverage",
-    "sequence_dedup_status", "sequence_dedup_coverage", "charged_gpu_h_scope",
-)
-
-
-_OBJECTIVE_SUMMARY_KEYS = (
-    "run_su_count", "run_su_count_delta", "run_su_hwm", "run_su_hwm_delta",
-    "run_su_per_worker_wall_gpu_h_total",
-    "run_su_hwm_per_worker_wall_gpu_h_total",
-    "worker_wall_gpu_count", "worker_wall_gpu_h_total",
-    "worker_gpu_h_total", "worker_gpu_h_window",
-    "run_su_per_worker_gpu_h_total", "su_per_gpu_h_recent",
-    "gpu_h_since_last_su", "ticks_since_last_su",
-    "strict_count", "global_new_strict",
-    "charged_gpu_count", "charged_gpu_h_total", "charged_gpu_h_recent",
-    "charged_gpu_h_scope", "run_su_per_charged_gpu_h_total",
-    "run_su_per_charged_gpu_h_recent",
-)
-
-
-def _collapse_objective_summary(view: dict[str, Any]) -> dict[str, Any]:
-    """Expose one objective block instead of many denominator-like scalars.
-
-    The raw EvidenceSummary keeps all fields for archive/replay compatibility.
-    The prompt view should not ask the LLM to choose between similarly named
-    totals. Live allocation optimizes SU@TM0.6 per worker-wall GPU-h;
-    completed worker-GPU-h is route-attribution feedback; charged GPU-h is
-    audit-only reservation overhead.
-    """
-    vals = {k: view.pop(k) for k in _OBJECTIVE_SUMMARY_KEYS if k in view}
-    if not vals:
-        return view
-
-    summary: dict[str, Any] = {
-        "headline_objective": "live_SU_TM0.6_per_worker_wall_GPUh",
-        "live_su_tm06": vals.get("run_su_count"),
-        "live_su_tm06_recent_delta": vals.get("run_su_count_delta"),
-        "live_su_tm06_hwm": vals.get("run_su_hwm"),
-        "live_su_tm06_hwm_delta": vals.get("run_su_hwm_delta"),
-        "su_per_worker_wall_gpu_h_total": vals.get("run_su_per_worker_wall_gpu_h_total"),
-        "su_hwm_per_worker_wall_gpu_h_total": vals.get("run_su_hwm_per_worker_wall_gpu_h_total"),
-        "worker_wall_gpu_count": vals.get("worker_wall_gpu_count"),
-        "worker_wall_gpu_h_total": vals.get("worker_wall_gpu_h_total"),
-        "completed_worker_gpu_h_total": vals.get("worker_gpu_h_total"),
-        "completed_worker_gpu_h_window": vals.get("worker_gpu_h_window"),
-        "route_learning_su_per_completed_worker_gpu_h_total": vals.get("run_su_per_worker_gpu_h_total"),
-        "recent_su_per_completed_worker_gpu_h": vals.get("su_per_gpu_h_recent"),
-        "dry_since_last_su_worker_gpu_h": vals.get("gpu_h_since_last_su"),
-        "ticks_since_last_su": vals.get("ticks_since_last_su"),
-        "raw_strict_count": vals.get("strict_count"),
-    }
-    charged = {
-        "charged_gpu_count": vals.get("charged_gpu_count"),
-        "charged_gpu_h_total": vals.get("charged_gpu_h_total"),
-        "charged_gpu_h_recent": vals.get("charged_gpu_h_recent"),
-        "charged_gpu_h_scope": vals.get("charged_gpu_h_scope"),
-        "su_per_charged_gpu_h_total": vals.get("run_su_per_charged_gpu_h_total"),
-        "su_per_charged_gpu_h_recent": vals.get("run_su_per_charged_gpu_h_recent"),
-        "role": "audit_only_not_decision_objective",
-    }
-    charged = {k: v for k, v in charged.items() if v not in (None, "", [], {})}
-    if len(charged) > 1:
-        summary["charged_gpu_audit"] = charged
-    view["objective_summary"] = {
-        k: v for k, v in summary.items() if v not in (None, "", [], {})
-    }
-    return view
-
-
-_DIVERSITY_SUMMARY_KEYS = (
-    "duplicate_fraction", "top_bin_share", "strict_per_su_total",
-    "strict_duplicate_collapse_signal", "strict_su_top_bin_share",
-    "strict_su_tm08_status", "strict_su_tm08_coverage",
-    "strict_su_tm08_recent_count", "strict_su_live_recent_count",
-    "strict_su_tm08_delta_vs_live", "strict_su_tm08_live_split_ratio",
-    "strict_su_tm05_recent_count",
-    "strict_su_tm08_delta_vs_tm05", "strict_su_tm08_split_ratio",
-    "strict_su_tm08_result_scope", "seq_unique_strict_count",
-    "seq_unique_strict_delta", "joint_struct_seq_unique_count",
-    "seq_duplicate_fraction", "top_seq_bin_share",
-)
-
-
-def _collapse_diversity_summary(view: dict[str, Any]) -> dict[str, Any]:
-    """Collect diversity/collapse auxiliaries into one prompt block.
-
-    TM0.6 Foldseek SU is the live objective. TM0.8 and sequence metrics are
-    auxiliary diagnostics for basin collapse and panel diversity; grouping them
-    prevents the prompt from looking like several independent objectives.
-    """
-    vals = {k: view.pop(k) for k in _DIVERSITY_SUMMARY_KEYS if k in view}
-    if not vals:
-        return view
-    summary: dict[str, Any] = {
-        "live_structural_novelty": "Foldseek_SU_TM0.6",
-        "raw_strict_per_live_su": vals.get("strict_per_su_total"),
-        "strict_duplicate_collapse_signal": vals.get("strict_duplicate_collapse_signal"),
-        "recent_all_scored_live_top_bin_share": vals.get("top_bin_share"),
-        "recent_all_scored_duplicate_fraction": vals.get("duplicate_fraction"),
-        "recent_strict_records_live_su_bin_share": vals.get("strict_su_top_bin_share"),
-        "tm08_recent_strict_bins": vals.get("strict_su_tm08_recent_count"),
-        "live_recent_strict_bins": vals.get("strict_su_live_recent_count", vals.get("strict_su_tm05_recent_count")),
-        "tm08_minus_live_recent_bins": vals.get("strict_su_tm08_delta_vs_live", vals.get("strict_su_tm08_delta_vs_tm05")),
-        "tm08_live_recent_split_ratio": vals.get("strict_su_tm08_live_split_ratio", vals.get("strict_su_tm08_split_ratio")),
-        "tm08_status": vals.get("strict_su_tm08_status"),
-        "tm08_coverage": vals.get("strict_su_tm08_coverage"),
-        "tm08_scope": vals.get("strict_su_tm08_result_scope"),
-        "seq_unique_strict_count": vals.get("seq_unique_strict_count"),
-        "seq_unique_strict_delta": vals.get("seq_unique_strict_delta"),
-        "joint_struct_seq_unique_count": vals.get("joint_struct_seq_unique_count"),
-        "seq_duplicate_fraction": vals.get("seq_duplicate_fraction"),
-        "top_seq_bin_share": vals.get("top_seq_bin_share"),
-        "interpretation": "TM0.6 collapse values are live-control signals; optional TM0.8/sequence values are auxiliary panel/ablation signals; live objective is TM0.6 SU; report TM0.5/0.6/0.8 post-hoc",
-    }
-    view["diversity_summary"] = {
-        k: v for k, v in summary.items() if v not in (None, "", [], {})
-    }
-    return view
-
-
-def _annotate_parent_bound_method_health(view: dict[str, Any]) -> dict[str, Any]:
-    """Mark parent-required action-family rollups before prompt compaction.
-
-    `method_health[proteinmpnn_redesign].chained_strict_yield_su=1` is useful
-    action-level credit, but it is not a standalone de-novo generator result:
-    the exact upstream route is `root_family -> proteinmpnn_redesign` in
-    route_values. Without this marker, the LLM can read the rollup as
-    "ProteinMPNN alone produced SU" and lose the parent/backbone provenance.
-    """
-    mh = view.get("method_health")
-    if not isinstance(mh, dict):
-        return view
-    for fam, row in mh.items():
-        if fam not in PARENT_BOUND_ACTION_FAMILIES or not isinstance(row, dict):
-            continue
-        row.setdefault("parent_bound_rollup", True)
-        row.setdefault("standalone_generator", False)
-        row.setdefault("interpretation", "action-family rollup only; use exact route_values root_family->action_family rows for upstream provenance and route SU/GPU-h")
-        if row.get("chained_strict_yield_su"):
-            row.setdefault("provenance_warning", "chained SU is credited through parent-bound route lineage, not this action family alone")
-    return view
-
-
-def _collapse_dedup_provenance(view: dict[str, Any]) -> dict[str, Any]:
-    """Summarize deduplication provenance under a single dedup_trust key.
-
-    Use "ok" when trusted; otherwise include the degraded fields needed to interpret
-    SU evidence.
-    """
-    prov = {k: view.pop(k) for k in _DEDUP_PROVENANCE_KEYS if k in view}
-    if not prov:
-        return view
-    fsu = prov.get("foldseek_su_status")
-    fallbacks = sum(
-        int(prov.get(k, 0) or 0)
-        for k in ("structure_dedup_fallback_count",
-                  "whole_archive_structure_dedup_fallback_count")
-    )
-    cov = prov.get("foldseek_su_coverage")
-    near_status = prov.get("near_miss_dedup_status")
-    near_cov = prov.get("near_miss_dedup_coverage")
-    seq_status = prov.get("sequence_dedup_status")
-    seq_cov = prov.get("sequence_dedup_coverage")
-    strict_like_count = int(view.get("strict_count") or view.get("run_su_count") or 0)
-    near_like_count = int(view.get("near_miss_count") or 0)
-    near_trusted = near_miss_dedup_trusted(
-        near_status,
-        near_cov,
-        near_miss_count=near_like_count,
-    )
-    seq_trusted = (
-        seq_status in (None, "ok", "cached_ok", "no_sequences", "no_strict", "disabled", "legacy_or_unknown")
-        and (seq_cov is None or seq_cov >= 0.999 or seq_status in ("no_sequences", "no_strict", "disabled"))
-    )
-    healthy = (
-        (fsu in ("ok", "no_strict") or (fsu == "disabled" and strict_like_count == 0))
-        and fallbacks == 0
-        # MUST match the controller's su_dedup_trusted gate: status=='ok' with
-        # coverage<0.999 means official SU evidence is incomplete/untrusted, not
-        # a fallback count. Near-miss and sequence coverage are advisory, but if
-        # they degrade, keep their provenance visible so the LLM does not
-        # over-trust raw rescue/diversity counts.
-        and (cov is None or cov >= 0.999)
-        and near_trusted
-        and seq_trusted
-    )
-    if healthy:
-        view["dedup_trust"] = "ok"
-    else:
-        # degraded: surface the full provenance (rare) so coverage (incl. 0.0)
-        # and statuses reach the LLM. Drop only None/"" — never numeric 0.0.
-        view["dedup_trust"] = {
-            k: v for k, v in prov.items() if v not in (None, "")
-        } or "degraded"
-    return view
-
-
-def _trim_axis_noise(view: dict[str, Any]) -> dict[str, Any]:
-    """Remove redundant or unset axis fields from the LLM view.
-
-    Omit median_calibrated when it duplicates median_raw under provisional
-    calibration, and omit unused acceptance/quality fields on strict axes.
-    """
-    for block in ("axis_stats", "diagnostic_axis_stats"):
-        stats = view.get(block)
-        if not isinstance(stats, dict):
-            continue
-        for s in stats.values():
-            if not isinstance(s, dict):
-                continue
-            if s.get("median_calibrated") == s.get("median_raw"):
-                s.pop("median_calibrated", None)
-            if block == "axis_stats":  # strict axes: two-tier fields are inert
-                for k in ("pass_threshold", "quality_threshold", "below_accept_count"):
-                    s.pop(k, None)
-    return view
-
-
-def _round_floats_for_prompt(obj: Any, ndigits: int = 4) -> Any:
-    """Recursively round floats to drop false-precision noise from the prompt."""
-    if isinstance(obj, bool):
-        return obj
-    if isinstance(obj, float):
-        return round(obj, ndigits)
-    if isinstance(obj, dict):
-        return {k: _round_floats_for_prompt(v, ndigits) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_round_floats_for_prompt(v, ndigits) for v in obj]
-    return obj
+    from .campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    from .decision_context import evidence_view
+    return evidence_view(evidence)
 
 
 def _short_route_id(strategy_key: Any) -> str | None:
@@ -811,6 +104,7 @@ def route_evidence_refs_for_validation(evidence: EvidenceSummary) -> set[str]:
         if short:
             refs.add(short)
 
+    refs.update((getattr(evidence, "independent_evaluations", {}) or {}).get("evidence_refs", []))
     for row in getattr(evidence, "route_values", None) or []:
         _add_strategy_key(_get(row, "strategy_key"))
         _add_strategy_key(_get(row, "parent_strategy_key"))
@@ -821,31 +115,13 @@ def route_evidence_refs_for_validation(evidence: EvidenceSummary) -> set[str]:
             if rid:
                 refs.add(str(rid))
 
-    for row in getattr(evidence, "strategy_feedback", None) or []:
-        _add_strategy_key(_get(row, "strategy_key"))
-        strategy_id = _get(row, "strategy_id")
-        if strategy_id:
-            refs.add(str(strategy_id))
+        feedback = _get(row, "feedback") or {}
         for key in ("representative_failure_ids", "representative_near_miss_ids"):
-            for rid in (_get(row, key, []) or []):
+            for rid in (feedback.get(key, []) or []):
                 if rid:
                     refs.add(str(rid))
 
     return refs
-
-
-def _compact_config_delta(config: Any, *, max_items: int = 8) -> dict[str, Any]:
-    if not isinstance(config, dict) or not config:
-        return {}
-    out: dict[str, Any] = {}
-    for k in sorted(config)[:max_items]:
-        v = config[k]
-        if isinstance(v, float):
-            v = round(v, 4)
-        out[str(k)] = v
-    if len(config) > max_items:
-        out["_truncated_keys"] = len(config) - max_items
-    return out
 
 
 def _route_value_safe_record_allowed(row: dict[str, Any]) -> bool:
@@ -857,380 +133,74 @@ def _route_value_safe_record_allowed(row: dict[str, Any]) -> bool:
     return canonical_refilter_gpu_h <= 0.0 and "score_conversion" not in route_role
 
 
-def _route_value_rate_signal(row: dict[str, Any], *, target_dry_gpu_h: float = 0.0) -> tuple[Any, str, Any]:
+def _route_value_rate_signal(row: dict[str, Any], *, target_dry_gpu_h: float=0.0) -> tuple[Any, str, Any]:
     """Prompt ranking rate, its source, and lifetime memory.
 
     Lifetime route SU/GPU-h is useful memory, but it is not current exploit
     evidence. Keep it separate so prompt tables cannot present old value as a
     recent route winner.
     """
-    lifetime = row.get("new_su_per_route_gpu_h")
-    value = row.get("gpu_recent_new_su_per_route_gpu_h")
+    lifetime = row.get('new_su_per_route_gpu_h')
+    value = row.get('gpu_recent_new_su_per_route_gpu_h')
     if value is not None:
-        return value, "gpu_recent", lifetime
-    value = row.get("medium_recent_new_su_per_route_gpu_h")
+        return (value, 'gpu_recent', lifetime)
+    value = row.get('medium_recent_new_su_per_route_gpu_h')
     if value is not None:
-        return value, "medium_recent", lifetime
-    record_recent_rate = row.get(
-        "record_recent_new_su_per_route_gpu_h",
-        row.get("recent_new_su_per_route_gpu_h"),
-    )
-    if (
-        record_recent_rate is not None
-        and _route_value_safe_record_allowed(row)
-        and target_dry_gpu_h < 12.0
-    ):
-        return record_recent_rate, "record_recent", lifetime
-    return None, "lifetime_memory", lifetime
+        return (value, 'medium_recent', lifetime)
+    record_recent_rate = row.get('record_recent_new_su_per_route_gpu_h', None)
+    if record_recent_rate is not None and _route_value_safe_record_allowed(row) and (target_dry_gpu_h < 12.0):
+        return (record_recent_rate, 'record_recent', lifetime)
+    return (None, 'lifetime_memory', lifetime)
 
 
 def _route_value_decision_rate(row: dict[str, Any], *, target_dry_gpu_h: float = 0.0) -> Any:
     return _route_value_rate_signal(row, target_dry_gpu_h=target_dry_gpu_h)[0]
 
 
-def _route_value_recent_su_for_ranking(row: dict[str, Any], *, target_dry_gpu_h: float = 0.0) -> float:
-    values = [
-        float(row.get("new_su_recent_gpu") or 0.0),
-        float(row.get("medium_recent_new_su") or 0.0),
-    ]
+def _route_value_recent_su_for_ranking(row: dict[str, Any], *, target_dry_gpu_h: float=0.0) -> float:
+    values = [float(row.get('new_su_recent_gpu') or 0.0), float(row.get('medium_recent_new_su') or 0.0)]
     if _route_value_safe_record_allowed(row) and target_dry_gpu_h < 12.0:
-        values.append(float(row.get("record_recent_new_su", row.get("new_su_recent")) or 0.0))
+        values.append(float(row.get('record_recent_new_su', None) or 0.0))
     return max(values)
-
-
-def compact_route_value_for_prompt(row: Any, *, target_dry_gpu_h: float = 0.0) -> dict[str, Any]:
-    if not isinstance(row, dict):
-        return row
-    record_recent_new_su = row.get("record_recent_new_su", row.get("new_su_recent"))
-    record_recent_route_gpu_h = row.get("record_recent_route_gpu_h", row.get("recent_route_gpu_h"))
-    record_recent_rate = row.get(
-        "record_recent_new_su_per_route_gpu_h",
-        row.get("recent_new_su_per_route_gpu_h"),
-    )
-    rate, rate_source, lifetime_rate = _route_value_rate_signal(row, target_dry_gpu_h=target_dry_gpu_h)
-    route_id = _short_route_id(row.get("strategy_key"))
-    scope = row.get("scope")
-    action_family = row.get("action_family") or row.get("family")
-    root_family = row.get("root_family")
-    compact = {
-        "route_id": route_id,
-        "scope": scope,
-        "status": row.get("status"),
-        "marginal_status": row.get("marginal_status"),
-        "family": row.get("family"),
-        "action_family": action_family,
-        "root_family": root_family,
-        "operator_id": row.get("operator_id"),
-        "route_role": row.get("route_role"),
-        "refilter_role": row.get("refilter_role"),
-        "config_delta": _compact_config_delta(row.get("config_delta")),
-        "attempts": row.get("attempts"),
-        "completions": row.get("completions"),
-        "new_su": row.get("new_su"),
-        "record_recent_new_su": record_recent_new_su,
-        "new_su_recent_gpu": row.get("new_su_recent_gpu"),
-        "pending_score_conversion_count": row.get("pending_score_conversion_count"),
-        "strict_count": row.get("strict_count"),
-        "near_miss_count": row.get("near_miss_count"),
-        "near_miss_recent": row.get("near_miss_recent"),
-        "route_gpu_h": row.get("route_gpu_h"),
-        "record_recent_route_gpu_h": record_recent_route_gpu_h,
-        "gpu_recent_route_gpu_h": row.get("gpu_recent_route_gpu_h"),
-        "medium_recent_new_su": row.get("medium_recent_new_su"),
-        "medium_recent_route_gpu_h": row.get("medium_recent_route_gpu_h"),
-        "new_su_per_route_gpu_h": row.get("new_su_per_route_gpu_h"),
-        "record_recent_new_su_per_route_gpu_h": record_recent_rate,
-        "gpu_recent_new_su_per_route_gpu_h": row.get("gpu_recent_new_su_per_route_gpu_h"),
-        "medium_recent_new_su_per_route_gpu_h": row.get("medium_recent_new_su_per_route_gpu_h"),
-        "value_rate_for_ranking": rate,
-        "value_rate_source": rate_source,
-        "lifetime_su_per_route_gpu_h": lifetime_rate,
-        "strict_per_su": row.get("strict_per_su"),
-        "duplicate_bin_fraction": row.get("duplicate_bin_fraction"),
-        "strict_quality_n_unique_bins": row.get("strict_quality_n_unique_bins"),
-        "strict_quality_median": row.get("strict_quality_median"),
-        "strict_quality_p25": row.get("strict_quality_p25"),
-        "strict_quality_axis_margins": row.get("strict_quality_axis_margins"),
-        "diagnostic_improvement_score": row.get("diagnostic_improvement_score"),
-        "diagnostic_improvement_axes": list(row.get("diagnostic_improvement_axes") or [])[:3],
-        "diagnostic_improvement_n": row.get("diagnostic_improvement_n"),
-    }
-    if scope == "family" and action_family in PARENT_BOUND_ACTION_FAMILIES:
-        compact["parent_bound_rollup"] = True
-        compact["standalone_generator"] = False
-        compact["interpretation"] = "rollup only; exact route rows carry root_family->action_family provenance"
-    if scope == "route" and root_family and action_family and root_family != action_family:
-        compact["route_lineage"] = f"{root_family}->{action_family}"
-    return {k: v for k, v in compact.items() if v not in (None, [], {}, "")}
-
-
-# Compatibility alias for downstream callers.
-_compact_route_value_row = compact_route_value_for_prompt
-
-
-def _route_value_priority(row: dict[str, Any], *, target_dry_gpu_h: float = 0.0) -> tuple[int, float, float, float]:
-    status_rank = {
-        "promote": 0,
-        "awaiting_score_conversion": 1,
-        "healthy": 2,
-        "diversify": 3,
-        "collapse_risk": 4,
-        "defer": 5,
-        "observed": 6,
-        "untried": 7,
-        "advisory": 8,
-    }
-    status = str(row.get("status", ""))
-    rate, rate_source, lifetime_rate = _route_value_rate_signal(row, target_dry_gpu_h=target_dry_gpu_h)
-    recent_su = _route_value_recent_su_for_ranking(row, target_dry_gpu_h=target_dry_gpu_h)
-    source_rank = {
-        "gpu_recent": 0,
-        "medium_recent": 1,
-        "record_recent": 2,
-        "lifetime_memory": 3,
-    }.get(rate_source, 4)
-    current_value_rank = 0 if recent_su > 0 and float(rate or 0.0) > 0.0 else 1
-    return (
-        current_value_rank,
-        source_rank,
-        status_rank.get(status, 9),
-        -float(rate or 0.0),
-        -recent_su,
-        -float(row.get("near_miss_recent") or 0.0),
-        -float(lifetime_rate or 0.0),
-    )
-
-
-def _compact_strategy_feedback_row(row: Any) -> dict[str, Any]:
-    if not isinstance(row, dict):
-        return row
-    compact = {
-        "strategy_id": _short_route_id(row.get("strategy_key")),
-        "family": row.get("family"),
-        "root_family": row.get("root_family"),
-        "parent_strategy_id": _short_route_id(row.get("parent_strategy_key")),
-        "feedback_scope": row.get("feedback_scope"),
-        "operator_id": row.get("operator_id"),
-        "config_delta": _compact_config_delta(row.get("config_delta")),
-        "attempts": row.get("attempts"),
-        "result_count": row.get("result_count"),
-        "gpu_h": row.get("gpu_h"),
-        "near_miss_count": row.get("near_miss_count"),
-        "strict_success_count": row.get("strict_success_count"),
-        "panel_ready_count": row.get("panel_ready_count"),
-        "dominant_failure_axes": row.get("dominant_failure_axes"),
-        "last_tick": row.get("last_tick"),
-        "repeat_policy": row.get("repeat_policy"),
-        "representative_failure_ids": list(row.get("representative_failure_ids") or [])[:2],
-        "representative_near_miss_ids": list(row.get("representative_near_miss_ids") or [])[:2],
-    }
-    return {k: v for k, v in compact.items() if v not in (None, [], {}, "")}
-
-
-def _compact_recipe_row(row: Any) -> dict[str, Any]:
-    if not isinstance(row, dict):
-        return row
-    compact = dict(row)
-    compact["config_delta"] = _compact_config_delta(row.get("config_delta"))
-    if isinstance(compact.get("representative_result_ids"), list):
-        compact["representative_result_ids"] = compact["representative_result_ids"][:2]
-    return compact
-
-
-def _compact_exemplar_row(row: Any) -> dict[str, Any]:
-    if not isinstance(row, dict):
-        return row
-    compact = dict(row)
-    compact["config_delta"] = _compact_config_delta(row.get("config_delta"))
-    return compact
-
-
-def _compact_prompt_view(view: dict[str, Any]) -> dict[str, Any]:
-    """Bound LLM prompt growth without changing archived EvidenceSummary.
-
-    The archive can accumulate many route outcomes. For planning, keep compact
-    per-route economics and short IDs; drop long per-result evidence-ref lists
-    and full route signatures that caused 65k-context failures on productive
-    targets.
-    """
-    parent_artifact_ids = view.pop("parent_artifact_result_ids", None)
-    if isinstance(parent_artifact_ids, list):
-        # The full concrete-ID list is archived for Builder/dispatch feasibility.
-        # The LLM only needs to know whether parent-bound rescue is possible;
-        # dumping hundreds of IDs into the prompt wastes context and attention.
-        view["parent_artifact_result_count"] = len(parent_artifact_ids)
-        view["parent_artifacts_available"] = bool(parent_artifact_ids)
-    route_values = view.get("route_values")
-    if isinstance(route_values, list):
-        # Exact route rows must lead family rollups. Parent-bound actions such as
-        # BindCraft->ProteinMPNN are scientifically different from a context-free
-        # "ProteinMPNN worked" rollup, and the LLM should see the route lineage
-        # before the action-family aggregate. Family rows remain visible after
-        # exact routes so untried launchable families are still represented.
-        objective_summary = view.get("objective_summary") if isinstance(view.get("objective_summary"), dict) else {}
-        dry_value = view.get("gpu_h_since_last_su")
-        if dry_value is None:
-            dry_value = objective_summary.get("dry_since_last_su_worker_gpu_h")
-        try:
-            target_dry_gpu_h = float(dry_value or 0.0)
-        except (TypeError, ValueError):
-            target_dry_gpu_h = 0.0
-        family_rows = [r for r in route_values if isinstance(r, dict) and r.get("scope") == "family"]
-        route_rows = [r for r in route_values if not (isinstance(r, dict) and r.get("scope") == "family")]
-        route_rows = sorted(
-            route_rows,
-            key=lambda r: _route_value_priority(
-                r if isinstance(r, dict) else {},
-                target_dry_gpu_h=target_dry_gpu_h,
-            ),
-        )[:18]
-        view["route_values"] = [
-            compact_route_value_for_prompt(r, target_dry_gpu_h=target_dry_gpu_h)
-            for r in (route_rows + family_rows)
-        ]
-    if isinstance(view.get("strategy_feedback"), list):
-        view["strategy_feedback"] = [
-            _compact_strategy_feedback_row(r) for r in view["strategy_feedback"][:8]
-        ]
-    if isinstance(view.get("recipes"), list):
-        view["recipes"] = [_compact_recipe_row(r) for r in view["recipes"][:10]]
-    if isinstance(view.get("exemplars"), list):
-        view["exemplars"] = [_compact_exemplar_row(r) for r in view["exemplars"][:8]]
-    if isinstance(view.get("examples"), list):
-        view["examples"] = [_compact_exemplar_row(r) for r in view["examples"][:4]]
-    if isinstance(view.get("recent_ticks_history"), list):
-        view["recent_ticks_history"] = view["recent_ticks_history"][-10:]
-    return view
-
-
-def diagnostic_driver_tldr(ev: EvidenceSummary) -> str:
-    """Structured diagnostic-driver digest used in both JSON evidence and TL;DR."""
-    diag_stats = getattr(ev, "diagnostic_axis_stats", {}) or {}
-    if not diag_stats:
-        return "none"
-    try:
-        from .evidence_reducer import DIAGNOSTIC_AXIS_REMEDIATION, DIAGNOSTIC_AXIS_THRESHOLDS
-
-        def _fmt_diag(v: object) -> str:
-            return f"{float(v):.3g}" if isinstance(v, (int, float)) else "NA"
-
-        def _source_hint(v: object) -> str:
-            fam_counts = getattr(v, "source_families", None)
-            if not isinstance(fam_counts, dict) or not fam_counts:
-                return ""
-
-            def _root(fam: str) -> str:
-                return "complexa" if fam.startswith("complexa_") else fam
-
-            collapsed: dict[str, int] = {}
-            for fam, count in fam_counts.items():
-                try:
-                    n = int(count)
-                except (TypeError, ValueError):
-                    continue
-                if n <= 0:
-                    continue
-                root = _root(str(fam))
-                collapsed[root] = collapsed.get(root, 0) + n
-            if not collapsed:
-                return ""
-            top = sorted(collapsed.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
-            return "[src=" + ",".join(f"{fam}:{n}" for fam, n in top) + "]"
-
-        levered_drivers = []
-        corroborating_drivers = []
-        for dax, dst in diag_stats.items():
-            n_axis = int(getattr(dst, "n", 0) or 0)
-            if n_axis < 3:
-                continue
-            fail = int(getattr(dst, "fail_count", 0) or 0)
-            near = int(getattr(dst, "near_pass_count", 0) or 0)
-            deficit = getattr(dst, "median_deficit", None)
-            if fail <= 0 and not (isinstance(deficit, (int, float)) and deficit > 0):
-                continue
-            _pass_thr, _quality_thr, direction, _margin = DIAGNOSTIC_AXIS_THRESHOLDS.get(
-                dax, (None, None, "unknown", 0.0)
-            )
-            raw_deficit = float(deficit) if isinstance(deficit, (int, float)) else 0.0
-            norm_base = float(_margin or 0.0) or max(abs(float(_quality_thr or 0.0)), 1.0)
-            norm_deficit = raw_deficit / norm_base
-            clipped_norm_deficit = max(0.0, min(norm_deficit, 5.0))
-            driver_rate = (fail + 0.5 * near) / max(1, n_axis)
-            role = "levered" if DIAGNOSTIC_AXIS_REMEDIATION.get(dax) else "corroborates"
-            severity = driver_rate * (1.0 + clipped_norm_deficit)
-            med = getattr(dst, "median_raw", None)
-            text = (
-                f"{dax}{_source_hint(dst)}:{direction},fail={fail}/{n_axis},near={near},"
-                f"median={_fmt_diag(med)},def={_fmt_diag(deficit)},"
-                f"norm_def={_fmt_diag(norm_deficit)},{role}"
-            )
-            (levered_drivers if role == "levered" else corroborating_drivers).append((severity, text))
-        selected = [x for _score, x in sorted(levered_drivers, reverse=True)[:3]]
-        selected += [x for _score, x in sorted(corroborating_drivers, reverse=True)[:1]]
-        if len(selected) < 4:
-            used = set(selected)
-            leftovers = sorted(levered_drivers + corroborating_drivers, reverse=True)
-            selected += [x for _score, x in leftovers if x not in used][: 4 - len(selected)]
-        return ";".join(selected[:4]) if selected else "none"
-    except Exception as exc:  # noqa: BLE001
-        return f"error:{type(exc).__name__}"
-
-
-def diagnostic_driver_tldr_for_prompt(ev: EvidenceSummary) -> str:
-    """Return the archived diagnostic digest when available, else compute it.
-
-    Live ticks persist this field in EvidenceSummary for auditability. Direct
-    reducer/test callers and legacy archives may not have it, so preserve the
-    previous deterministic prompt behavior as a fallback.
-    """
-    stored = getattr(ev, "diagnostic_driver_tldr", None)
-    if isinstance(stored, str) and stored.strip() and stored.strip() != "none":
-        return stored.strip()
-    return diagnostic_driver_tldr(ev)
 
 
 def evidence_tldr(ev: EvidenceSummary) -> str:
     """Summarize decision-relevant evidence with units at the start of the prompt."""
     from collections import Counter
-    p: list[str] = [f"state={ev.state_label}"]
+    p: list[str] = []
     p.append(f"run_SU={ev.run_su_count}(+{ev.run_su_count_delta} recent)")
     p.append(f"raw_strict={ev.strict_count}")
-    strict_per_su = getattr(ev, "strict_per_su_total", None)
-    if strict_per_su is not None:
-        p.append(f"strict_per_SU_total={strict_per_su:.3g}")
-    if getattr(ev, "strict_duplicate_collapse_signal", False):
-        p.append("strict_duplicate_collapse=YES: raw strict is not unique SU; diversify roots/families/configs")
-    # Surface the basin-collapse read the diversify clamp uses.
-    # strict_su_top_bin_share is recent raw strict records concentrated into
-    # live SU bins — stronger for the SU objective than top_bin_share
-    # (live TM0.6 over all scored structures). Trigger = max(...) >= 0.5 (mirrors the
-    # deterministic clamp). Absence => insufficient strict records/bins, not
-    # "diverse".
+    ratio = strict_per_su(ev.strict_count, ev.run_su_count)
+    if ratio is not None:
+        p.append(f"strict_per_SU_total={ratio:.3g}")
+    # Report observed concentration with its actual denominator. A scheduling
+    # threshold is not evidence that a small population has scientifically collapsed.
     _tbs = getattr(ev, "top_bin_share", None)
     _sstbs = getattr(ev, "strict_su_top_bin_share", None)
     if _tbs is not None or _sstbs is not None:
         _bp: list[str] = []
         if _tbs is not None:
-            _bp.append(f"top_bin_share(live,all)={_tbs:.2f}")
+            _n = getattr(ev, "top_bin_sample_count", None)
+            _bp.append(f"top_bin_share(live,all)={_tbs:.2f}(n={_n if _n is not None else 'unknown'} binned records)")
         if _sstbs is not None:
-            _bp.append(f"strict_su_top_bin_share(live,strict_records)={_sstbs:.2f}")
-        _trig = max([x for x in (_tbs, _sstbs) if x is not None], default=0.0)
-        p.append("basin=" + " ".join(_bp) + (" COLLAPSE>=0.5:diversify" if _trig >= 0.5 else ""))
+            _n = getattr(ev, "strict_su_sample_count", None)
+            _bp.append(f"strict_su_top_bin_share(live,strict_records)={_sstbs:.2f}(n={_n if _n is not None else 'unknown'} binned strict records)")
+        p.append("basin=" + " ".join(_bp) + "; observed concentration only; small/unknown n cannot establish collapse; records may share job/lineage")
     # Headline = the LIVE OBJECTIVE: SU per worker-wall GPU-h. Completed
     # worker-GPU windows remain route-attribution feedback; charged is audit-only
     # and intentionally not surfaced in the TL;DR.
-    wall_obj = getattr(ev, "run_su_per_worker_wall_gpu_h_total", None)
+    wall_obj = getattr(ev, "run_su_per_allocated_worker_gpu_h_total", None)
     if wall_obj is not None:
-        p.append(f"SU/worker-wall-GPUh_total={wall_obj:.3g}")
-    hwm_obj = getattr(ev, "run_su_hwm_per_worker_wall_gpu_h_total", None)
+        p.append(f"SU/allocated-worker-GPUh_total={wall_obj:.3g}")
+    hwm_obj = getattr(ev, "run_su_hwm_per_allocated_worker_gpu_h_total", None)
     hwm_delta = getattr(ev, "run_su_hwm_delta", None)
     if hwm_obj is not None:
-        p.append(f"SU_HWM/worker-wall-GPUh_total={hwm_obj:.3g}(+{hwm_delta or 0} HWM recent)")
+        p.append(f"SU_HWM/allocated-worker-GPUh_total={hwm_obj:.3g}(+{hwm_delta or 0} HWM recent)")
     if ev.su_per_gpu_h_recent is not None:
-        p.append(f"route_feedback_SU/completed-worker-GPUh_recent={ev.su_per_gpu_h_recent:.3g}")
-    obj_total = getattr(ev, "run_su_per_worker_gpu_h_total", None)
+        p.append(f"route_feedback_SU/recorded-GPUh_recent={ev.su_per_gpu_h_recent:.3g}")
+    obj_total = getattr(ev, "run_su_per_recorded_gpu_h_total", None)
     if obj_total is not None:
-        p.append(f"route_feedback_SU/completed-worker-GPUh_total={obj_total:.3g}")
+        p.append(f"route_feedback_SU/recorded-GPUh_total={obj_total:.3g}")
     gph_dry = getattr(ev, "gpu_h_since_last_su", None)
     if gph_dry is not None and gph_dry > 0:
         t_dry = getattr(ev, "ticks_since_last_su", None)
@@ -1259,14 +229,15 @@ def evidence_tldr(ev: EvidenceSummary) -> str:
                 )
         if gaps:
             p.append("execution_gap_selected_not_started=" + ";".join(sorted(gaps)[:3]))
+    from .design_examples import LIFETIME_BEST, LIFETIME_NEAR_MISS, selected_designs, lifetime_designs
     blockers = Counter(
-        e.diagnostic_blocking_axis for e in (ev.exemplars or [])
-        if getattr(e, "diagnostic_blocking_axis", None)
+        e.diagnostic_blocking_axis for e in lifetime_designs(ev.design_examples)
+        if e.diagnostic_blocking_axis
     )
     if blockers:
         ax, n = blockers.most_common(1)[0]
-        p.append(f"top_diagnostic_blocker={ax}(x{n} exemplars)")
-    p.append("diagnostic_driver_tldr=" + diagnostic_driver_tldr_for_prompt(ev))
+        p.append(f"top_diagnostic_blocker={ax}(x{n} designs)")
+    p.append("diagnostic_summary=" + format_diagnostic_summary(ev.diagnostic_metric_stats))
     # Appendix-I.4-style trigger, target-agnostic: interface placement is good
     # enough (iPAE passes) but fold confidence fails (pLDDT fails). Surface this
     # early so the Planner can choose pLDDT-aware MCTS/hallucination without
@@ -1277,25 +248,17 @@ def evidence_tldr(ev: EvidenceSummary) -> str:
             hard_i4_n += int(jp.count)
     if hard_i4_n > 0:
         p.append(f"hard_target_signal=pLDDT_fail/iPAE_pass(x{hard_i4_n})")
-    best = next((e for e in (ev.exemplars or []) if e.kind == "best"), None)
-    near = next((e for e in (ev.exemplars or []) if e.kind == "near_miss"), None)
+    best = next(iter(selected_designs(ev.design_examples, LIFETIME_BEST)), None)
+    near = next(iter(selected_designs(ev.design_examples, LIFETIME_NEAR_MISS)), None)
     if best is not None:
-        p.append(f"best_exemplar={best.result_id}")
+        p.append(f"best_design={best.result_id}")
     if near is not None:
         nb = f"/blocked_on:{near.dominant_deficit_axis}" if near.dominant_deficit_axis else ""
         p.append(f"nearest_miss={near.result_id}{nb}")
     if ev.remaining_wall_h is not None:
         p.append(f"remaining_wall_h={ev.remaining_wall_h:.1f}")
-    tm08_ratio = getattr(ev, "strict_su_tm08_live_split_ratio", getattr(ev, "strict_su_tm08_split_ratio", None))
-    tm08 = getattr(ev, "strict_su_tm08_recent_count", None)
-    live_bins = getattr(ev, "strict_su_live_recent_count", getattr(ev, "strict_su_tm05_recent_count", None))
-    if tm08_ratio is not None and tm08 is not None and live_bins is not None:
-        p.append(
-            f"fine_diversity_aux=TM0.8_recent/live_recent {tm08}/{live_bins} "
-            f"ratio={tm08_ratio:.2f}; live objective is TM0.6"
-        )
-    head = "TLDR (units: pLDDT 0-100; iPAE/ipTM/ipsae/min_ipae 0-1; binder_pLDDT_avg 0-1; " \
-           "interface_dG REU; buried_sasa A^2; hotspot_rmsd A; boltzgen pae raw): " \
+    head = "TLDR (units: pLDDT 0-100; iPAE PAE/31 A (can exceed 1); ipTM/ipsae 0-1; binder_pLDDT_avg 0-1; "\
+           "interface_dG REU; buried_sasa A^2; hotspot_rmsd A): "\
            + " | ".join(p)
     # Expose observed outcomes of attempts to improve blocking measurements.
     outcomes = getattr(ev, "diagnosis_outcomes", None)
@@ -1304,7 +267,7 @@ def evidence_tldr(ev: EvidenceSummary) -> str:
         line = format_diagnosis_outcomes_tldr(outcomes)
         if line:
             head += "\n" + line
-    # #10: surface the refold-probe answer so a structure-limited parent gets
+    # Surface the refold-probe answer so a structure-limited parent gets
     # REGENERATED/redesigned (which can mint SU) rather than refolded again.
     rp = getattr(ev, "refold_probe_outcomes", None)
     if rp and rp.get("probed"):
@@ -1320,15 +283,14 @@ def evidence_tldr(ev: EvidenceSummary) -> str:
         if ex:
             seg += " | structure_limited_parents=" + ",".join(ex)
         head += "\n" + seg
-    # Surface nonproductive routes and exhausted lineages alongside the detailed
-    # evidence.
+    # Surface recorded nonproductive routes alongside the detailed evidence.
     def _mh(h, k, d=0):
         v = h.get(k, d) if isinstance(h, dict) else getattr(h, k, d)
         return d if v is None else v
     dead: list[str] = []
     stale: list[str] = []
     active_near: list[str] = []
-    for fam, h in (getattr(ev, "method_health", {}) or {}).items():
+    for fam, h in (getattr(ev, "family_signals", {}) or {}).items():
         gpu_h = float(_mh(h, "cumulative_gpu_h", 0.0) or 0.0)
         strict = int(_mh(h, "strict_yield_su", 0) or 0)
         chained = int(_mh(h, "chained_strict_yield_su", 0) or 0)
@@ -1346,11 +308,6 @@ def evidence_tldr(ev: EvidenceSummary) -> str:
                 active_near.append(msg)
             else:
                 stale.append(msg)
-    stuck = getattr(ev, "stuck_lineage_roots", None) or []
-    for s in stuck[:3]:
-        dead.append(
-            f"parent:{s.get('root_result_id')}({s.get('attempts')}x,{s.get('reason')})"
-        )
     route_rows = [r for r in (getattr(ev, "route_values", None) or [])
                   if getattr(r, "scope", None) == "route"
                   and getattr(r, "status", None) in {"promote", "awaiting_score_conversion", "healthy", "diversify", "defer", "collapse_risk"}]
@@ -1414,128 +371,44 @@ def evidence_tldr(ev: EvidenceSummary) -> str:
     return head
 
 
-def _hypothesis_outcomes_tldr(active_hypotheses: list[dict[str, Any]]) -> str:
-    """Summarize hypothesis status and accumulated feedback for subsequent planning."""
-    rows = []
-    for h in active_hypotheses or []:
-        st = h.get("status")
-        if st in ("contradicted", "retired", "supported"):
-            rows.append(
-                f"{h.get('hypothesis_id', '?')}={st}"
-                f"(sup{h.get('support_points', 0)}/con{h.get('contradiction_points', 0)}"
-                f"/n{h.get('descendants_evaluated', 0)})"
-            )
-    if not rows:
-        return ""
-    return ("HYPOTHESIS OUTCOMES (do NOT re-propose a contradicted/retired "
-            "hypothesis's config unless evidence materially changed; build on "
-            "supported ones): " + " | ".join(rows[:8]))
+# The tick builds the Planner payload for its call record just before the call, which
+# builds the same payload from the same objects. The tick hands its payload to that one
+# call (``hand_off_user_prompt``); any other build computes afresh.
+_HANDED_OFF_USER_PROMPT: list = []
 
 
-def build_user_prompt(
-    evidence: EvidenceSummary,
-    active_hypotheses: list[dict[str, Any]],
-    seed_action_families: list[str],
-    *,
-    available_families: list[str] | None = None,
-    recent_critic_flags: list[str] | None = None,
-) -> str:
-    # Supply allowed settings only for currently available families.
-    from .capability_registry import (
-        default_registry,
-        family_eval_budget_schema_for_prompt,
-        family_params_schema_for_prompt,
-    )
-    if available_families is None:
-        available_families = default_registry().feasible_families()
-    schema = family_params_schema_for_prompt(default_registry(), families=available_families)
-    budget_schema = family_eval_budget_schema_for_prompt(
-        default_registry(), families=available_families
-    )
-    # Render family roles from the registry so prompt metadata matches feasibility
-    # checks.
-    reg_now = default_registry()
-    family_role_table: dict[str, dict[str, object]] = {}
-    for fam in sorted(available_families):
-        cap = reg_now.get(fam)
-        if cap is None:
-            continue
-        family_role_table[fam] = {
-            "role": cap.role,
-            "requires_parent_pdb": cap.requires_parent_pdb,
-            "outputs_diagnostic_only": cap.outputs_diagnostic_only,
-        }
-    payload: dict[str, Any] = {
-        "evidence": build_evidence_for_prompt(evidence),
-        "active_hypotheses": _strip_target_identity_for_prompt(active_hypotheses),
-        "seed_action_families": seed_action_families,
-        "available_families_this_cluster": sorted(available_families),
-        "family_role_table": family_role_table,
-        "allowed_params_per_family": schema,
-        "eval_budget_per_family": budget_schema,
-        "instructions": (
-            "Propose 1-4 HypothesisCards JSON. Each card must cite evidence "
-            "from the EvidenceSummary axes/joint_patterns/method_health, with "
-            "concrete predicted_metric_changes. Each card must include a short "
-            "reasoning_trace: observed_signal (what evidence matters), inference "
-            "(what that implies), and action_implication (why the proposed "
-            "family/config follows). "
-            "When the evidence carries `recent_ticks_history`, examine how the "
-            "state has evolved across recent ticks — did a particular family "
-            "produce strict successes or near-misses, did a rescue attempt "
-            "improve a specific axis, did exploration keep cycling through "
-            "the same configurations? Use that trajectory to choose between "
-            "exploit (refine what's working), rescue (raise the dominant "
-            "blocker axis), or explore (pivot family/paradigm) for the new "
-            "hypotheses. "
-            "`recommended_action_families` MUST be chosen from "
-            "`available_families_this_cluster` only — other capabilities "
-            "are not staged on this cluster and proposing them wastes a "
-            "hypothesis slot. When proposing config_delta_suggestions, "
-            "ONLY use parameter names that appear in "
-            "`allowed_params_per_family` for that family — keys not in "
-            "the schema will be dropped and audited. Values must fall in the "
-            "listed [lo, hi] range (or enum). Also obey "
-            "`eval_budget_per_family`: each config's formula must be <= cap. "
-            "The individual ranges are deliberately broad; use the product cap "
-            "to trade off width/depth/samples instead of assuming all maxima "
-            "can be combined. Return JSON matching the schema."
-        ),
-    }
-    cross_memory = cross_campaign_memory_for_prompt()
-    if cross_memory is not None:
-        payload["cross_campaign_memory"] = cross_memory
-        payload["instructions"] = payload["instructions"] + (
-            " The optional `cross_campaign_memory` block is historical advisory "
-            "experience only. Use it only when its match_features are observable "
-            "in the current EvidenceSummary and current action eligibility. It "
-            "cannot override available_families_this_cluster, parent availability, "
-            "evaluation requirements, deterministic safeguards, or current-target "
-            "evidence. Do not use hidden target identity or target-class priors."
-        )
-    if seed_action_families:
-        payload["instructions"] = payload["instructions"] + (
-            " `seed_action_families` are deterministic bootstrap seeds injected "
-            "by the controller to avoid an empty first tick. Treat them as a "
-            "transparent scheduling prior, not as evidence that any family should "
-            "win this target."
-        )
-    # Expose previous advisory flags for consideration without blocking proposals.
-    if recent_critic_flags:
-        payload["recent_critic_flags_last_tick"] = list(recent_critic_flags)
-        payload["instructions"] = payload["instructions"] + (
-            " The Critic LLM raised the listed flags about your previous "
-            "hypotheses. These are advisory observations, not directives. "
-            "Consider each flag against the current evidence; if a flag is "
-            "well-supported by evidence, reflect it in your reasoning. If "
-            "the evidence has shifted or the flag was speculative, your new "
-            "hypotheses may diverge from it without justification."
-        )
-    head = evidence_tldr(evidence)
-    _hyp_line = _hypothesis_outcomes_tldr(active_hypotheses)
-    if _hyp_line:
-        head += "\n" + _hyp_line
-    return head + "\n" + json.dumps(payload, indent=None, sort_keys=True)
+def _user_prompt_key(active_hypotheses, seed_action_families, available_families):
+    return (list(active_hypotheses or []), list(seed_action_families or []), list(available_families or []))
+
+
+def hand_off_user_prompt(payload: str, evidence: EvidenceSummary, active_hypotheses, seed_action_families,
+                         available_families=None) -> None:
+    _HANDED_OFF_USER_PROMPT[:] = [(evidence, _user_prompt_key(active_hypotheses, seed_action_families,
+                                                              available_families), payload)]
+
+
+def _take_user_prompt(evidence, active_hypotheses, seed_action_families, available_families):
+    if not _HANDED_OFF_USER_PROMPT:
+        return None
+    (handed_evidence, key, payload) = _HANDED_OFF_USER_PROMPT.pop()
+    if handed_evidence is evidence and key == _user_prompt_key(active_hypotheses, seed_action_families,
+                                                                available_families):
+        return payload
+    return None
+
+
+def build_user_prompt(evidence: EvidenceSummary, active_hypotheses: list[dict[str, Any]],
+    seed_action_families: list[str], *, available_families: list[str] | None = None,
+    recent_critic_flags: list[str] | None = None) -> str:
+    from . import campaign_contract
+    from .decision_context import active_hypothesis_view
+    context = campaign_contract.prompt_context(evidence)
+    active = active_hypothesis_view(active_hypotheses, campaign_contract.shared_context(evidence))
+    return json.dumps({**campaign_contract.historical_memory_context(),
+        "evidence": build_evidence_for_prompt(evidence), "active_hypotheses": active,
+        "task_context": context, "available_families_this_cluster": [family for family, cap
+            in context["methods"].items() if isinstance(cap, dict) and cap.get("executable")]},
+        sort_keys=True, separators=(",", ":"))
 
 
 # ---------------------------------------------------------------------------
@@ -1543,82 +416,45 @@ def build_user_prompt(
 # ---------------------------------------------------------------------------
 
 
+def deferred_cards_reason(assessment: dict) -> str:
+    """Why every card was set aside: the cited rows' required components were not in the view."""
+    parts = []
+    for proposal in (assessment.get("proposals") or [])[:4]:
+        name = str(proposal.get("proposal", ""))
+        if proposal.get("eligible") or not name.startswith("cards:"):
+            continue
+        missing = [_missing_row_hint(m) for m in (proposal.get("missing") or [])[:3]]
+        parts.append(f"card[{name.split(':', 1)[1]}] needs " + "; ".join(missing))
+    reason = assessment.get("reason")
+    return ("cards_deferred: every card cites rows whose required components were not in this view"
+            + (f" ({reason})" if reason else "") + ". " + " | ".join(parts)
+            + ". Look them up as stated, or cite rows shown with these components.")
+
+
+def _missing_row_hint(missing: dict) -> str:
+    """The lookup that returns a row's missing components. needs_context_refs returns the
+    original row (its metrics); the parents scope returns the scoped components
+    (scope, advisory, requested_interpretation, execution_history) and history_coverage."""
+    ref = missing.get("ref") or {}
+    components = list(missing.get("components") or [])
+    if set(components) <= {"metrics"}:
+        lookup = "needs_context_refs [this ref]"
+    else:
+        # A complete scope request: context_discovery.validate needs all four fields.
+        request = json.dumps([{"collection": "parents", "where": {"local_id": ref.get("local_id")},
+                               "offset": 0, "limit": 1}])
+        lookup = f"needs_context_scopes {request}"
+    return f"{ref.get('kind')} {ref.get('local_id')}: {', '.join(components)} -> look up with {lookup}"
+
+
 def _extract_json(text: str) -> dict | None:
-    """Find the first JSON object in the text.
-
-    LLMs often wrap JSON in prose or code fences. Use JSONDecoder.raw_decode
-    from each object-like start so braces inside string values do not confuse the
-    fallback extractor.
-    """
-    text = text.strip()
-    if not text:
-        return None
-    decoder = json.JSONDecoder()
-    try:
-        obj, _ = decoder.raw_decode(text)
-        if isinstance(obj, dict):
-            return obj
-    except json.JSONDecodeError:
-        pass
-    for start, ch in enumerate(text):
-        if ch != "{":
-            continue
-        try:
-            obj, _ = decoder.raw_decode(text[start:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            return obj
-    return None
+    """Read a validated outer response; malformed wrappers cannot promote inner JSON."""
+    return _select_response_object(text)[0]
 
 
-def _coerce_legacy_shape(obj: dict) -> dict:
-    """Normalize common LLM drift before strict validation.
-
-    Accepts:
-      - "hypotheses" as alias for "cards"
-      - per-card "title"+"abstract" concatenated into "claim"
-      - predicted_metric_changes as dict {axis: {...}} (converted to list)
-      - missing top-level "abstain"/"confidence"/"rationale" defaults
-    """
-    if "cards" not in obj and "hypotheses" in obj:
-        obj["cards"] = obj.pop("hypotheses")
-    obj.setdefault("abstain", False)
-    obj.setdefault("confidence", 0.5)
-    obj.setdefault("rationale", "")
-    # Discard unsupported fields retained in older LLM responses.
-    obj.pop("missing_candidate_requests", None)
-    if isinstance(obj.get("cards"), list):
-        for card in obj["cards"]:
-            if not isinstance(card, dict):
-                continue
-            if "claim" not in card:
-                parts = []
-                if card.get("title"):
-                    parts.append(str(card["title"]))
-                if card.get("abstract"):
-                    parts.append(str(card["abstract"]))
-                if parts:
-                    card["claim"] = " — ".join(parts)
-            pmc = card.get("predicted_metric_changes")
-            if isinstance(pmc, dict):
-                # convert {axis: {direction, ...}} → [{axis, direction, ...}]
-                lst = []
-                for axis, body in pmc.items():
-                    if not isinstance(body, dict):
-                        continue
-                    entry = dict(body)
-                    entry["axis"] = axis
-                    if entry.get("min_relative_deficit_reduction") is None:
-                        entry["min_relative_deficit_reduction"] = (
-                            0.10 if entry.get("min_absolute_delta") is None else 0.0
-                        )
-                    lst.append(entry)
-                card["predicted_metric_changes"] = lst
-            card.setdefault("preserve_constraints", [])
-            card.setdefault("evidence_refs", [])
-            card.setdefault("recommended_action_families", [])
-    return obj
+def _select_response_object(text: str) -> tuple[dict | None, dict | None]:
+    from .llm.response_objects import select
+    return select(text, role="planner", validate=_validate_schema)
 
 
 def _allowed_evidence_refs(
@@ -1629,10 +465,15 @@ def _allowed_evidence_refs(
     refs.add(f"tick_{evidence.tick_id}")
     refs.update(EVIDENCE_REF_PREFIXES)
     refs.update(cross_campaign_memory_evidence_refs())
+    refs.update(context_refs(evidence.target_id))
+    if evidence.task_context:
+        from .identity import RecordRef
+        refs.update(RecordRef(**r).key for r in evidence.task_context["detail_refs"])
+        refs.add("task_context")
     refs.update(route_evidence_refs_for_validation(evidence))
     # Keep the validator synchronized with the exact top-level evidence payload
     # shown to the LLM. This includes scalar fields such as duplicate_fraction,
-    # top_bin_share, su_per_gpu_h_recent, worker_gpu_h_window, and dedup_trust
+    # top_bin_share, su_per_gpu_h_recent, recent_allocated_worker_gpu_h, and dedup_trust
     # after build_evidence_for_prompt's compaction/renaming.
     refs.update(str(k) for k in build_evidence_for_prompt(evidence).keys())
     for h in active_hypotheses or []:
@@ -1640,24 +481,8 @@ def _allowed_evidence_refs(
         if hid:
             refs.add(str(hid))
         refs.update(str(x) for x in (h.get("evidence_refs") or []) if str(x))
-    for e in evidence.examples or []:
-        refs.add(e.result_id)
-        parent_id = getattr(e, "parent_result_id", None)
-        if parent_id:
-            refs.add(str(parent_id))
-    for e in evidence.exemplars or []:
-        refs.add(e.result_id)
-        if e.parent_result_id:
-            refs.add(e.parent_result_id)
-    for r in evidence.recipes or []:
-        refs.add(r.recipe_hash)
-        refs.add(f"recipe_{r.recipe_hash}")
-        refs.update(str(x) for x in (r.representative_result_ids or []) if str(x))
-    refs.update(str(x) for x in (evidence.production_panel_selected_ids or []) if str(x))
-    refs.update(str(x) for x in (evidence.production_near_miss_ids or []) if str(x))
-    for item in evidence.stuck_lineage_roots or []:
-        if isinstance(item, dict) and item.get("root_result_id"):
-            refs.add(str(item["root_result_id"]))
+    from .design_examples import design_evidence_ids
+    refs.update(design_evidence_ids(evidence.design_examples))
     for item in evidence.recent_ticks_history or []:
         if isinstance(item, dict) and item.get("tick_id"):
             refs.add(str(item["tick_id"]))
@@ -1668,491 +493,213 @@ def _evidence_ref_allowed(ref: Any, allowed_refs: set[str]) -> bool:
     return evidence_ref_allowed(ref, allowed_refs)
 
 
-def _normalize_mode_affinity(
-    raw: Any, *, require_sum_to_one: bool
-) -> tuple[dict[str, float] | None, str]:
-    """Validate and normalize the Planner's E/R/X card affinity.
-
-    This keeps validator, repair, and materialization aligned: malformed mode
-    affinities no longer silently become equal-thirds fallback hints.
-    """
-    if not isinstance(raw, dict):
-        return None, "mode_affinity_not_object"
-    vals: dict[str, float] = {}
-    for mode in PLANNER_MODES:
-        if mode not in raw:
-            return None, "mode_affinity_missing_modes"
-        try:
-            value = float(raw[mode])
-        except (TypeError, ValueError):
-            return None, f"mode_affinity_bad_value:{mode}"
-        if not math.isfinite(value):
-            return None, f"mode_affinity_nonfinite:{mode}"
-        if value < 0.0:
-            return None, f"mode_affinity_negative:{mode}"
-        vals[mode] = value
-    total = sum(vals.values())
-    if total <= 0.0:
-        return None, "mode_affinity_zero_sum"
-    if require_sum_to_one and abs(total - 1.0) > 1e-3:
-        return None, "mode_affinity_sum_not_one"
-    return {mode: vals[mode] / total for mode in PLANNER_MODES}, ""
+def _validate_schema(obj: dict, *, allowed_evidence_refs: set[str] | None = None) -> tuple[bool, str]:
+    """Reject malformed model data without letting it interrupt worker supervision."""
+    try:
+        return _validate_schema_impl(obj, allowed_evidence_refs=allowed_evidence_refs)
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
+        return False, f"malformed_schema:{type(exc).__name__}"
 
 
-def _validate_schema(
-    obj: dict,
-    *,
-    allowed_evidence_refs: set[str] | None = None,
-) -> tuple[bool, str]:
-    """Validate the Planner response without a runtime jsonschema dependency."""
-    obj = _coerce_legacy_shape(obj)
-    for k in ("abstain", "confidence", "cards", "rationale"):
-        if k not in obj:
-            return False, f"missing_top:{k}"
-    if not isinstance(obj["abstain"], bool):
-        return False, "abstain_not_bool"
-    if isinstance(obj["confidence"], bool) or not isinstance(obj["confidence"], (int, float)):
-        return False, "confidence_not_number"
-    if not math.isfinite(float(obj["confidence"])) or not (0.0 <= float(obj["confidence"]) <= 1.0):
-        return False, "confidence_out_of_range"
-    if not isinstance(obj["cards"], list):
-        return False, "cards_not_list"
-    if not isinstance(obj["rationale"], str):
-        return False, "rationale_not_string"
-    if len(obj["cards"]) > MAX_PLANNER_CARDS:
-        return False, f"too_many_cards:{len(obj['cards'])}"
-
-    for i, card in enumerate(obj["cards"]):
-        if not isinstance(card, dict):
-            return False, f"card[{i}]:not_object"
-        for k in (
-            "claim",
-            "mode_affinity",
-            "evidence_refs",
-            "predicted_metric_changes",
-            "preserve_constraints",
-            "recommended_action_families",
-            "reasoning_trace",
-        ):
-            if k not in card:
-                return False, f"card[{i}]:missing:{k}"
-        if not isinstance(card["claim"], str) or len(card["claim"].strip()) < 8:
-            return False, f"card[{i}]:claim_not_string"
-        ma = card["mode_affinity"]
-        _, ma_reason = _normalize_mode_affinity(ma, require_sum_to_one=True)
-        if ma_reason:
-            return False, f"card[{i}]:{ma_reason}"
-        if not isinstance(card["evidence_refs"], list) or not card["evidence_refs"]:
-            return False, f"card[{i}]:evidence_refs_empty"
-        if any(not isinstance(ref, str) or not ref.strip() for ref in card["evidence_refs"]):
-            return False, f"card[{i}]:bad_evidence_ref_type"
-        if allowed_evidence_refs is not None:
-            bad_refs = [
-                str(ref) for ref in card["evidence_refs"]
-                if not _evidence_ref_allowed(ref, allowed_evidence_refs)
-            ]
+def _card_header_errors(card: dict, allowed_evidence_refs: set[str] | None=None):
+    """Existing independent shape checks; acceptance consumes only the first error."""
+    narrative_key = 'description'
+    required = ['evidence_refs', narrative_key, 'proposals']
+    for key in required:
+        if key not in card:
+            yield f'missing:{key}'
+    if not isinstance(card.get('description'), str) or not card['description'].strip():
+        yield 'description_not_string'
+    if 'evidence_refs' in card:
+        refs = card['evidence_refs']
+        if not isinstance(refs, list) or not refs:
+            yield 'evidence_refs_empty'
+        elif any((not isinstance(ref, str) or not ref.strip() for ref in refs)):
+            yield 'bad_evidence_ref_type'
+        elif allowed_evidence_refs is not None:
+            bad_refs = [str(ref) for ref in refs if not _evidence_ref_allowed(ref, allowed_evidence_refs)]
             if bad_refs:
-                return False, f"card[{i}]:unknown_evidence_refs:{bad_refs[:3]}"
-        if not isinstance(card["predicted_metric_changes"], list) or not card["predicted_metric_changes"]:
-            return False, f"card[{i}]:predicted_changes_empty"
-        baseline_contract: tuple[str, ...] | None = None
-        for j, pc in enumerate(card["predicted_metric_changes"]):
-            if not isinstance(pc, dict):
-                return False, f"card[{i}].predicted[{j}]:not_object"
-            for kk in ("axis", "direction", "min_relative_deficit_reduction"):
-                if kk not in pc:
-                    return False, f"card[{i}].predicted[{j}]:missing:{kk}"
-            # Predicted changes must name a qualification measurement.
-            if pc["axis"] not in ("pLDDT", "iPAE", "binder_scRMSD"):
-                return False, f"card[{i}].predicted[{j}]:bad_axis"
-            if pc["direction"] not in ("increase", "decrease"):
-                return False, f"card[{i}].predicted[{j}]:bad_direction"
-            expected_direction = STRICT_SUCCESS[pc["axis"]][1]
-            if pc["direction"] != expected_direction:
-                return False, f"card[{i}].predicted[{j}]:direction_mismatch"
-            baseline_refs = pc.get("baseline_refs", [])
-            if not isinstance(baseline_refs, list) or any(
-                not isinstance(ref, str) or not ref.strip() for ref in baseline_refs
-            ):
-                return False, f"card[{i}].predicted[{j}]:bad_baseline_refs"
-            current_baseline = tuple(baseline_refs)
-            if baseline_contract is None:
-                baseline_contract = current_baseline
-            elif current_baseline != baseline_contract:
-                return False, f"card[{i}]:inconsistent_baseline_refs"
-            if pc["min_relative_deficit_reduction"] is None:
-                if pc.get("min_absolute_delta") is None:
-                    return False, f"card[{i}].predicted[{j}]:missing_threshold"
-                pc["min_relative_deficit_reduction"] = 0.0
-            rdr = pc["min_relative_deficit_reduction"]
-            if isinstance(rdr, bool) or not isinstance(rdr, (int, float)):
-                return False, f"card[{i}].predicted[{j}]:bad_rdr_type"
-            if not math.isfinite(float(rdr)) or not 0.0 <= float(rdr) <= 1.0:
-                return False, f"card[{i}].predicted[{j}]:bad_rdr_range"
-            abs_delta = pc.get("min_absolute_delta")
-            if abs_delta is not None:
-                if isinstance(abs_delta, bool) or not isinstance(abs_delta, (int, float)):
-                    return False, f"card[{i}].predicted[{j}]:bad_abs_delta_type"
-                if not math.isfinite(float(abs_delta)) or float(abs_delta) <= 0.0:
-                    return False, f"card[{i}].predicted[{j}]:bad_abs_delta"
-        rt = card["reasoning_trace"]
-        if not isinstance(rt, dict):
-            return False, f"card[{i}]:reasoning_trace_not_object"
-        for kk in ("observed_signal", "inference", "action_implication"):
-            if kk not in rt:
-                return False, f"card[{i}].reasoning_trace:missing:{kk}"
-            if not isinstance(rt[kk], str) or not rt[kk].strip():
-                return False, f"card[{i}].reasoning_trace:empty:{kk}"
-        if not isinstance(card["preserve_constraints"], list):
-            return False, f"card[{i}]:preserve_constraints_not_list"
-        for j, pc in enumerate(card["preserve_constraints"]):
-            if not isinstance(pc, dict):
-                return False, f"card[{i}].preserve[{j}]:not_object"
-            for kk in ("axis", "max_relative_deficit_increase"):
-                if kk not in pc:
-                    return False, f"card[{i}].preserve[{j}]:missing:{kk}"
-            if pc["axis"] not in ("pLDDT", "iPAE", "binder_scRMSD"):
-                return False, f"card[{i}].preserve[{j}]:bad_axis"
-            if isinstance(pc["max_relative_deficit_increase"], bool) or not isinstance(pc["max_relative_deficit_increase"], (int, float)):
-                return False, f"card[{i}].preserve[{j}]:bad_max_increase_type"
-            if not math.isfinite(float(pc["max_relative_deficit_increase"])) or float(pc["max_relative_deficit_increase"]) < 0.0:
-                return False, f"card[{i}].preserve[{j}]:bad_max_increase"
-        if not isinstance(card["recommended_action_families"], list) or not card[
-            "recommended_action_families"
-        ]:
-            return False, f"card[{i}]:action_families_empty"
-        for af in card["recommended_action_families"]:
-            if not isinstance(af, str):
-                return False, f"card[{i}]:bad_family_type"
-            if af not in VALID_ACTION_FAMILIES:
-                return False, f"card[{i}]:bad_family:{af}"
-        if "ttl_ticks" in card:
-            ttl = card["ttl_ticks"]
-            if isinstance(ttl, bool) or not isinstance(ttl, int):
-                return False, f"card[{i}]:bad_ttl_type"
-            if not 1 <= ttl <= 20:
-                return False, f"card[{i}]:bad_ttl_range"
-    return True, ""
+                yield f'unknown_evidence_refs:{bad_refs[:3]}'
 
 
-_AXIS_ALIASES = {
-    "plddt": "pLDDT",
-    "binder_plddt": "pLDDT",
-    "pae": "iPAE",
-    "ipae": "iPAE",
-    "i_pae": "iPAE",
-    "interface_pae": "iPAE",
-    "binder_scrmsd": "binder_scRMSD",
-    "scrmsd": "binder_scRMSD",
-    "sc_rmsd": "binder_scRMSD",
-    "binder_rmsd": "binder_scRMSD",
-    "rmsd": "binder_scRMSD",
-}
+def _validate_schema_with_feedback(obj: dict, *, allowed_evidence_refs=None) -> tuple[bool, str]:
+    """Keep acceptance exact; enrich a rejected singleton's existing repair message.
 
-
-def _repair_planner_schema_drift(
-    obj: dict,
-    *,
-    allowed_evidence_refs: set[str] | None,
-) -> tuple[dict, list[str]]:
-    """Conservative format repair for otherwise usable Planner JSON.
-
-    This does NOT accept unsupported families or unsupported scientific axes.
-    It only repairs common LLM shape drift that is already unambiguous from the
-    prompt contract: missing E/R/E keys, common metric spelling variants,
-    missing default thresholds, and evidence refs that need to fall back to the
-    current EvidenceSummary when the card is otherwise grounded.
+    No model fields are filled, no additional invocation is authorized, and
+    dependent scientific checks are not guessed after an earlier failure.
     """
-    obj = _coerce_legacy_shape(obj)
-    repairs: list[str] = []
-    cards = obj.get("cards")
-    if not isinstance(cards, list):
-        return obj, repairs
+    ok, reason = _validate_schema(obj, allowed_evidence_refs=allowed_evidence_refs)
+    cards = obj.get("cards") if isinstance(obj, dict) else None
+    if (ok or not reason.startswith("card[0]:") or not isinstance(cards, list)
+            or len(cards) != 1 or not isinstance(cards[0], dict)):
+        return ok, reason
+    try:
+        errors = list(_card_header_errors(cards[0], allowed_evidence_refs))
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+        return ok, reason  # A diagnostic must never change isolation or acceptance.
+    primary = reason.removeprefix("card[0]:")
+    additional = list(dict.fromkeys(error for error in errors if error != primary))
+    return ok, reason + ("; also:" + ";".join(additional) if additional else "")
 
-    default_ref = "evidence"
-    if allowed_evidence_refs:
-        for preferred in ("EvidenceSummary", "evidence", "summary"):
-            if preferred in allowed_evidence_refs:
-                default_ref = preferred
-                break
 
-    if len(cards) > MAX_PLANNER_CARDS:
-        repairs.append(f"cards_truncated_to_{MAX_PLANNER_CARDS}:from_{len(cards)}")
-        cards = cards[:MAX_PLANNER_CARDS]
-
-    repaired_cards: list[dict] = []
-    for i, card in enumerate(cards):
+def _validate_schema_impl(obj: dict, *, allowed_evidence_refs: set[str] | None=None) -> tuple[bool, str]:
+    """Validate the Planner response without a runtime jsonschema dependency."""
+    if 'needs_context_refs' in obj or 'needs_context_pages' in obj:
+        return (False, 'context_request_requires_bounded_lookup_not_card_repair')
+    valid_families = _valid_action_families()
+    for k in ('abstain', 'cards'):
+        if k not in obj:
+            return (False, f'missing_top:{k}')
+    if not isinstance(obj['abstain'], bool):
+        return (False, 'abstain_not_bool')
+    if not isinstance(obj['cards'], list):
+        return (False, 'cards_not_list')
+    if 'rationale' in obj and (not isinstance(obj['rationale'], str)):
+        return (False, 'rationale_not_string')
+    if obj['abstain']:
+        return (False, f'abstain_not_allowed: propose {MIN_PLANNER_CARDS}-{MAX_PLANNER_CARDS} cards')
+    if len(obj['cards']) < MIN_PLANNER_CARDS:
+        return (False, f'no_cards: propose {MIN_PLANNER_CARDS}-{MAX_PLANNER_CARDS} cards')
+    if len(obj['cards']) > MAX_PLANNER_CARDS:
+        return (False, f"too_many_cards:{len(obj['cards'])}")
+    for (i, card) in enumerate(obj['cards']):
         if not isinstance(card, dict):
-            continue
-        drop_card = False
-
-        ma = card.get("mode_affinity")
-        if isinstance(ma, dict):
-            changed = False
-            for m in PLANNER_MODES:
-                if m not in ma:
-                    ma[m] = 0.0
-                    changed = True
-            if changed:
-                repairs.append(f"card[{i}]:filled_mode_affinity")
-            norm_ma, ma_reason = _normalize_mode_affinity(ma, require_sum_to_one=False)
-            if norm_ma is None:
-                repairs.append(f"card[{i}]:dropped_bad_mode_affinity:{ma_reason}")
-                drop_card = True
-            else:
-                if changed or any(abs(float(ma[m]) - norm_ma[m]) > 1e-3 for m in PLANNER_MODES):
-                    repairs.append(f"card[{i}]:normalized_mode_affinity")
-                card["mode_affinity"] = norm_ma
-        else:
-            repairs.append(f"card[{i}]:dropped_bad_mode_affinity:mode_affinity_not_object")
-            drop_card = True
-
-        refs = card.get("evidence_refs")
-        if isinstance(refs, list):
-            if allowed_evidence_refs is not None:
-                good = [str(r) for r in refs if _evidence_ref_allowed(r, allowed_evidence_refs)]
-            else:
-                good = [str(r) for r in refs if isinstance(r, str) and r.strip()]
-            if not good:
-                if any(isinstance(r, str) and r.strip() for r in refs):
-                    # Do not silently launder hallucinated references into a
-                    # generic EvidenceSummary citation. Leave them for the
-                    # validator so LLM reliability issues stay visible.
-                    repairs.append(f"card[{i}]:kept_unknown_evidence_refs")
-                    good = [str(r) for r in refs if isinstance(r, str) and r.strip()]
-                else:
-                    good = [default_ref]
-                    repairs.append(f"card[{i}]:defaulted_evidence_ref")
-            elif len(good) != len(refs):
-                repairs.append(f"card[{i}]:filtered_unknown_evidence_refs")
-            card["evidence_refs"] = good
-
-        pmc = card.get("predicted_metric_changes")
-        if isinstance(pmc, list):
-            repaired_pmc = []
-            for j, pc in enumerate(pmc):
-                if not isinstance(pc, dict):
-                    continue
-                entry = dict(pc)
-                axis = entry.get("axis")
-                if isinstance(axis, str):
-                    key = axis.strip().replace("-", "_").replace(" ", "_").lower()
-                    mapped = _AXIS_ALIASES.get(key)
-                    if mapped is not None and mapped != axis:
-                        entry["axis"] = mapped
-                        repairs.append(f"card[{i}].predicted[{j}]:axis_alias")
-                if "min_relative_deficit_reduction" not in entry or entry.get("min_relative_deficit_reduction") is None:
-                    if entry.get("min_absolute_delta") is None:
-                        entry["min_relative_deficit_reduction"] = 0.10
-                        repairs.append(f"card[{i}].predicted[{j}]:defaulted_threshold")
-                    else:
-                        entry["min_relative_deficit_reduction"] = 0.0
-                        repairs.append(f"card[{i}].predicted[{j}]:absolute_threshold")
-                abs_delta = entry.get("min_absolute_delta")
-                if abs_delta is not None:
-                    fixed_abs_delta: float | None = None
-                    if not isinstance(abs_delta, bool):
-                        try:
-                            fixed_abs_delta = float(abs_delta)
-                        except (TypeError, ValueError):
-                            fixed_abs_delta = None
-                    if fixed_abs_delta is None or not math.isfinite(fixed_abs_delta):
-                        entry["min_absolute_delta"] = None
-                        repairs.append(f"card[{i}].predicted[{j}]:dropped_bad_abs_delta")
-                    elif fixed_abs_delta < 0.0:
-                        entry["min_absolute_delta"] = abs(fixed_abs_delta)
-                        repairs.append(f"card[{i}].predicted[{j}]:abs_delta_magnitude")
-                    elif fixed_abs_delta == 0.0:
-                        entry["min_absolute_delta"] = None
-                        repairs.append(f"card[{i}].predicted[{j}]:dropped_zero_abs_delta")
-                    elif fixed_abs_delta != abs_delta:
-                        entry["min_absolute_delta"] = fixed_abs_delta
-                        repairs.append(f"card[{i}].predicted[{j}]:coerced_abs_delta")
-                    if entry.get("min_absolute_delta") is None:
-                        rdr = entry.get("min_relative_deficit_reduction")
-                        if (
-                            isinstance(rdr, bool)
-                            or not isinstance(rdr, (int, float))
-                            or not math.isfinite(float(rdr))
-                            or float(rdr) <= 0.0
-                        ):
-                            entry["min_relative_deficit_reduction"] = 0.10
-                            repairs.append(f"card[{i}].predicted[{j}]:defaulted_threshold_after_abs_delta_drop")
-                repaired_pmc.append(entry)
-            card["predicted_metric_changes"] = repaired_pmc
-
-        preserve = card.get("preserve_constraints")
-        if isinstance(preserve, list):
-            had_preserve_object = any(isinstance(pc, dict) for pc in preserve)
-            repaired_preserve = []
-            for j, pc in enumerate(preserve):
-                if not isinstance(pc, dict):
-                    repairs.append(f"card[{i}].preserve[{j}]:dropped_non_object")
-                    continue
-                entry = dict(pc)
-                axis = entry.get("axis")
-                if isinstance(axis, str):
-                    key = axis.strip().replace("-", "_").replace(" ", "_").lower()
-                    mapped = _AXIS_ALIASES.get(key)
-                    if mapped is not None and mapped != axis:
-                        entry["axis"] = mapped
-                        repairs.append(f"card[{i}].preserve[{j}]:axis_alias")
-                if entry.get("axis") in ("pLDDT", "iPAE", "binder_scRMSD"):
-                    repaired_preserve.append(entry)
-                else:
-                    repairs.append(f"card[{i}].preserve[{j}]:dropped_bad_axis:{entry.get('axis')}")
-            if had_preserve_object and not repaired_preserve:
-                repairs.append(f"card[{i}]:dropped_all_invalid_preserve_constraints")
-                drop_card = True
-            card["preserve_constraints"] = repaired_preserve
-
-        fams = card.get("recommended_action_families")
-        if isinstance(fams, list):
-            good_fams = [f for f in fams if f in VALID_ACTION_FAMILIES]
-            if not good_fams and isinstance(card.get("config_delta_suggestions"), dict):
-                good_fams = [
-                    f for f in card["config_delta_suggestions"].keys()
-                    if f in VALID_ACTION_FAMILIES
-                ]
-            if good_fams != fams:
-                repairs.append(f"card[{i}]:filtered_bad_families")
-                card["recommended_action_families"] = good_fams
-
-        if drop_card:
-            continue
-        repaired_cards.append(card)
-
-    obj["cards"] = repaired_cards
-    return obj, repairs
-
-
-def _safe_float(v: Any, default: float = 0.0) -> float:
-    """Coerce a value to float; return default when it is None or not numeric."""
-    if v is None:
-        return default
-    if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
+            return (False, f'card[{i}]:not_object')
+        from . import campaign_contract
         try:
-            return float(v)
-        except (TypeError, ValueError):
-            return default
-    return default
+            campaign_contract.validate_intent(card)
+        except (ValueError, TypeError, KeyError) as exc:
+            return (False, f'card[{i}]:intent:{exc}')
+        for reason in _card_header_errors(card, allowed_evidence_refs):
+            return (False, f'card[{i}]:{reason}')
+        families = [p['method_family'] for p in card['proposals']]
+        if not families and not campaign_contract.observation_only(card):
+            observations = card.get("requested_observations") or []
+            if any(o.get("input_role") == "generated_descendants" for o in observations):
+                detail = ("generated_descendants requires a generation proposal on this card. "
+                          "To evaluate existing results, cite each shown input_ref instead.")
+            else:
+                detail = ("Supply a method proposal or request an observation of a shown input_ref "
+                          "with evidence_acquisition or mechanism_test intent.")
+            return False, f"card[{i}]:action_families_empty: {detail}"
+        for af in families:
+            if not isinstance(af, str):
+                return (False, f'card[{i}]:bad_family_type')
+            if af not in valid_families:
+                return (False, f'card[{i}]:bad_family:{af}')
+    return (True, '')
 
 
-def _short_text(v: Any, limit: int = 280) -> str:
-    if not isinstance(v, str):
-        return ""
-    text = " ".join(v.strip().split())
-    return text[:limit]
+def _repair_planner_schema_drift(obj: dict, *, allowed_evidence_refs: set[str] | None) -> tuple[dict, list[str]]:
+    """Preserve model-authored fields; schema validation owns missing or invalid data."""
+    from . import campaign_contract
+    return (obj, [])
 
 
-def _extract_reasoning_trace(card: dict) -> ReasoningTrace:
-    raw = card.get("reasoning_trace")
-    if not isinstance(raw, dict):
-        return ReasoningTrace()
-    return ReasoningTrace(
-        observed_signal=_short_text(raw.get("observed_signal")),
-        inference=_short_text(raw.get("inference")),
-        action_implication=_short_text(raw.get("action_implication")),
-    )
+def _card_description(card: dict) -> str:
+    hypothesis_record_type(card)
+    return card["description"]
 
 
-def _extract_config_delta_suggestions(card: dict) -> dict[str, dict[str, object]]:
-    """Read optional per-card config_delta_suggestions map.
+def _card_comparisons(card: dict) -> list[dict]:
+    from .campaign_contract import primary_comparison_ref
+    primary_comparison_ref({**card, "comparison_refs": card.get("comparison_refs", [])})
+    return deepcopy(card.get("comparison_refs", []))
 
-    Defensively coerces malformed values to an empty dict so the rest of
-    the materializer can proceed.
-    """
-    raw = card.get("config_delta_suggestions")
-    if not isinstance(raw, dict):
-        return {}
-    out: dict[str, dict[str, object]] = {}
-    for family, params in raw.items():
-        if isinstance(family, str) and isinstance(params, dict):
-            out[family] = {k: v for k, v in params.items() if isinstance(k, str)}
+
+def _materialize_cards(obj: dict, *, target_id: str, tick_id: int, attempt: int = 0) -> list[HypothesisCard]:
+    """Materialize the validated current source cards."""
+    prefix = f"hyp_{tick_id:04d}_" + (f"r{attempt}_" if attempt else "")
+    out = []
+    for i, card in enumerate(obj.get("cards", [])):
+        card_type = AliasedHypothesisCard if card.get("reference_origin") else HypothesisCard
+        metadata = {"reference_origin": card["reference_origin"]} if card.get("reference_origin") else {}
+        out.append(card_type(hypothesis_id=f"{prefix}{i:02d}", tick_created=tick_id,
+            description=_card_description(card), evidence_refs=list(card["evidence_refs"]),
+            proposals=deepcopy(card["proposals"]), comparison_refs=_card_comparisons(card),
+            **{key: card[key] for key in ("intent", "requested_observations") if key in card}, **metadata))
     return out
 
 
-def _materialize_cards(
-    obj: dict, *, target_id: str, tick_id: int
-) -> list[HypothesisCard]:
-    out: list[HypothesisCard] = []
-    for i, c in enumerate(obj.get("cards", [])):
-        predicted = []
-        for p in c.get("predicted_metric_changes", []):
-            # Defensive: if BOTH thresholds are None, skip the change rather than crash.
-            rdr = _safe_float(p.get("min_relative_deficit_reduction"), 0.0)
-            abs_delta = p.get("min_absolute_delta")
-            if abs_delta is not None:
-                abs_delta = _safe_float(abs_delta, 0.0)
-            if rdr <= 0.0 and abs_delta is None:
-                # Both missing — assume a conservative 10% RDR rather than skip.
-                rdr = 0.10
-            predicted.append(
-                PredictedChange(
-                    axis=p.get("axis", "iPAE"),
-                    direction=p.get("direction", "decrease"),
-                    baseline_refs=p.get("baseline_refs", []) or [],
-                    min_relative_deficit_reduction=rdr,
-                    min_absolute_delta=abs_delta,
-                )
-            )
-        preserve = [
-            PreserveConstraint(
-                axis=p["axis"],
-                max_relative_deficit_increase=_safe_float(p.get("max_relative_deficit_increase"), 0.05),
-            )
-            for p in c.get("preserve_constraints", [])
-            if isinstance(p, dict) and p.get("axis") in ("pLDDT", "iPAE", "binder_scRMSD")
-        ]
-        # Validator/repair should already provide a normalized vector; keep a
-        # final defensive fallback only for direct test/helper callers.
-        norm, ma_reason = _normalize_mode_affinity(
-            c.get("mode_affinity") or {},
-            require_sum_to_one=False,
-        )
-        if norm is None:
-            norm = {"exploit": 1 / 3, "rescue": 1 / 3, "explore": 1 / 3}
-        cds = _extract_config_delta_suggestions(c)
-        out.append(
-            HypothesisCard(
-                hypothesis_id=f"hyp_{tick_id:04d}_{i:02d}",
-                target_id=target_id,
-                tick_created=tick_id,
-                claim=c["claim"],
-                mode_affinity=norm,
-                evidence_refs=list(c["evidence_refs"]),
-                predicted_metric_changes=predicted,
-                preserve_constraints=preserve,
-                recommended_action_families=list(c["recommended_action_families"]),
-                # Coerce lifetime defensively and clamp to the supported range.
-                ttl_ticks=max(1, min(20, int(_safe_float(c.get("ttl_ticks"), 10)))),
-                config_delta_suggestions=cds,
-                reasoning_trace=_extract_reasoning_trace(c),
-            )
-        )
-    return out
+def _filter_cards_to_available(cards: list[HypothesisCard], available_families: set[str]) -> list[HypothesisCard]:
+    """Return the cards unchanged; unavailable methods are reported by Build, not here."""
+    return cards
 
 
-def _filter_cards_to_available(
-    cards: list[HypothesisCard], available_families: set[str],
-) -> list[HypothesisCard]:
-    """Filter card families when a nonempty availability set is supplied.
+# ---------------------------------------------------------------------------
+# structural_campaign: format normalization and card-local citations
+# ---------------------------------------------------------------------------
 
-    Drop cards with no remaining family; an empty availability set leaves cards unchanged.
+
+def _a5x_rules() -> bool:
+    from .decision_rule_profiles import a5x_decision_rules
+    from .campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    return a5x_decision_rules()
+
+
+def _disallowed_card_refs(obj, allowed_refs) -> bool:
+    """A card citation string the shared validator rejects although no input path was flagged."""
+    cards = obj.get("cards") if isinstance(obj, dict) else None
+    return any(isinstance(card, dict) and isinstance(card.get("evidence_refs"), list)
+               and any(isinstance(ref, str) and ref.strip() and not _evidence_ref_allowed(ref, allowed_refs)
+                       for ref in card["evidence_refs"])
+               for card in (cards if isinstance(cards, list) else []))
+
+
+def _a5x_card_local_refs(obj: dict, user_payload: str, allowed_refs: set[str], *, drop_unresolved=True, source_expansions=()):
+    """An unresolvable evidence_refs string is dropped from its card with a warning.
+
+    A card keeping no valid evidence ref, or with an unresolvable typed ref or baseline ref
+    (a comparison contract), is rejected alone. Returns (obj, invalid_outside_cards, drops,
+    card_rejections, kept_original_indices).
     """
-    if not available_families:
-        return cards
-    kept: list[HypothesisCard] = []
-    for c in cards:
-        fams = [f for f in c.recommended_action_families if f in available_families]
-        if not fams:
-            continue  # no available family → drop card, recover the slot
-        if fams != list(c.recommended_action_families):
-            c = replace(c, recommended_action_families=fams)
-        kept.append(c)
-    return kept
+    from .campaign_contract import _jsonable
+    from .evidence_refs import invalid_citation_code, normalize_input_references
+    from .identity import digest
+    outside = {k: v for k, v in obj.items() if k != "cards"} if isinstance(obj, dict) else {}
+    _, _, invalid_outside = normalize_input_references(
+        outside, user_payload, allowed_refs, source_expansions=source_expansions)
+    cards = obj.get("cards") if isinstance(obj, dict) else None
+    if invalid_outside or not isinstance(cards, list):
+        return obj, list(invalid_outside) or ["cards_not_list"], [], [], None
+    kept, drops, rejections, index_map = [], [], [], []
+    for index, card in enumerate(cards):
+        if not isinstance(card, dict) or not isinstance(card.get("evidence_refs"), list):
+            kept.append(card)
+            index_map.append(index)
+            continue
+        rest, _, invalid_rest = normalize_input_references(
+            {k: v for k, v in card.items() if k != "evidence_refs"}, user_payload, allowed_refs,
+            source_expansions=source_expansions)
+        good, bad, typed_bad = [], [], []
+        for ref in card["evidence_refs"]:
+            fixed, _, invalid = normalize_input_references(
+                {"evidence_refs": [ref]}, user_payload, allowed_refs, source_expansions=source_expansions)
+            value = fixed["evidence_refs"][0] if fixed["evidence_refs"] else ref
+            typed = isinstance(ref, dict) or (isinstance(ref, str) and ref.lstrip().startswith("{"))
+            if invalid or not _evidence_ref_allowed(value, allowed_refs):
+                (typed_bad if typed else bad).append(ref if isinstance(ref, str) else json.dumps(ref, sort_keys=True))
+            else:
+                good.append(value)
+        codes = sorted({invalid_citation_code(ref) for ref in bad})  # diagnostics only, no rewriting
+        reason = (f"unresolved_baseline_or_card_refs:{list(invalid_rest)[:3]}" if invalid_rest
+                  else f"unresolved_typed_evidence_refs:{typed_bad[:3]}" if typed_bad
+                  else f"unresolved_evidence_refs:{bad[:3]}" if bad and not drop_unresolved
+                  else f"no_resolvable_evidence_refs:{bad[:3]}" if not good else None)
+        if reason is not None:
+            if codes and not invalid_rest and not typed_bad:
+                reason += f" ({','.join(codes)})"
+            rejections.append({"index": index, "reason": f"card[{index}]:{reason}",
+                               "card_sha256": digest(card) if _jsonable(card) else None})
+            continue
+        if bad:
+            # Each dropped string is recorded with its diagnostic reason.
+            drops.append({"card_index": index, "dropped": bad[:8], "kept": len(good),
+                          "reasons": [{"ref": ref, "code": invalid_citation_code(ref)} for ref in bad[:8]]})
+        kept.append({**rest, "evidence_refs": good})
+        index_map.append(index)
+    return {**obj, "cards": kept}, [], drops, rejections, index_map
 
 
 # ---------------------------------------------------------------------------
@@ -2162,18 +709,18 @@ def _filter_cards_to_available(
 
 @dataclass(frozen=True)
 class PlannerCallConfig:
-    model: str = "vllm/Qwen/Qwen3.6-27B-FP8"
-    base_url: str = "http://127.0.0.1:8500/v1"
+    model: str = "claude-cli/claude-opus-5"
+    base_url: str = ""  # Compatibility field; no endpoint is used.
     # Bound output length while allowing complete structured responses.
-    max_tokens: int = 3072
-    enable_thinking: bool = False  # Disable model thinking output for the structured-response call.
-    confidence_threshold: float = 0.55
-    timeout_s: float = 90.0
-    prompt_variant: str = "default"  # see trex.prompts.VARIANTS
-    # Pin sampling instead of inheriting Qwen/vLLM generation_config defaults
-    # (temperature=1.0/top-p sampling). Planner keeps a little diversity for
-    # hypothesis generation; Supervisor is pinned lower in supervisor.py.
-    temperature: float | None = 0.2
+    max_tokens: int = 16384
+    enable_thinking: bool = True
+    effort: str | None = "medium"
+    capture_thinking: bool = True
+    timeout_s: float = 300.0
+    max_retries: int = 1
+    prompt_variant: str = "default"  # call_planner rejects any other value
+    # Claude Code does not expose a sampling temperature.
+    temperature: float | None = None
 
 
 def call_planner(
@@ -2185,6 +732,10 @@ def call_planner(
     cfg: PlannerCallConfig | None = None,
     available_families: list[str] | None = None,
     recent_critic_flags: list[str] | None = None,
+    context_resolver=None,
+    shared_context=None,
+    repair_context=None,
+    attempt: int = 0,
 ) -> PlannerOutput:
     cfg = cfg or PlannerCallConfig()
     active_hypotheses = active_hypotheses or []
@@ -2192,56 +743,84 @@ def call_planner(
     allowed_refs = _allowed_evidence_refs(evidence, active_hypotheses)
     # Bound LLM latency so model failures return control to worker supervision and
     # fallback.
-    client = create_client(cfg.model, base_url=cfg.base_url,
-                           enable_thinking=cfg.enable_thinking,
-                           timeout=cfg.timeout_s, max_retries=1)
-    user_payload = build_user_prompt(
-        evidence,
-        active_hypotheses,
-        seed_action_families,
-        available_families=available_families,
-        recent_critic_flags=recent_critic_flags,
-    )
+    # The handed-off payload was built without critic flags.
+    user_payload = _take_user_prompt(evidence, active_hypotheses, seed_action_families, available_families)
+    if recent_critic_flags:
+        user_payload = None
+    if user_payload is None:
+        user_payload = build_user_prompt(
+            evidence,
+            active_hypotheses,
+            seed_action_families,
+            available_families=available_families,
+            recent_critic_flags=recent_critic_flags,
+        )
+
+    from .evidence_refs import lookup_sources
+    lookup_context = shared_context if shared_context is not None else {}
+    citation_input = user_payload
+
+    def citation_sources():
+        return lookup_sources(citation_input, lookup_context)
 
     # Resolve the system prompt for the configured variant.
-    base_system_prompt = planner_system_prompt()
-    if cfg.prompt_variant == "default":
-        system_prompt = base_system_prompt
-    else:
-        from .prompts import get_variant  # lazy import to keep top of file light
-        system_prompt = (
-            base_system_prompt
-            + "\n\nVARIANT APPENDIX (additive; core JSON/evidence contract above remains binding):\n"
-            + get_variant(cfg.prompt_variant)
-        )
+    from .context_profiles import EXPLICIT_EXPLANATION, uses_explicit_explanation
+    compact_output = uses_explicit_explanation((getattr(evidence, "task_context", None) or {}).get("output_profile"))
+    base_system_prompt = planner_system_prompt(compact_output=compact_output,
+        campaign_context=getattr(evidence, "task_context", None))
+    declared_policy = getattr(evidence, 'resolved_evaluation_policy', None)
+    if declared_policy is not None:
+        # The prompt default clause must not contradict the frozen numerical gate.
+        from .evaluation_policy import from_document, prompt_thresholds
+        base_system_prompt = prompt_thresholds(base_system_prompt, from_document(declared_policy))
+    from .campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    if cfg.prompt_variant != "default":
+        raise ValueError("Prompt variants cannot override the campaign profile")
+    system_prompt = base_system_prompt
 
     started = time.time()
+    input_audit = {}
     try:
-        resp = client.chat(
-            [{"role": "user", "content": user_payload}],
-            system=system_prompt,
-            max_tokens=cfg.max_tokens,
-            temperature=cfg.temperature,
-        )
+        from .llm.lookup_dialogue import chat
+        def complete_response(obj, payload):
+            from .evidence_refs import prompt_reference_roots
+            from .llm.response_objects import validate_in_input
+            refs = allowed_refs | prompt_reference_roots(payload)
+            return validate_in_input(obj, payload, refs,
+                lambda candidate: _validate_schema(candidate, allowed_evidence_refs=refs),
+                source_expansions=citation_sources())
+        resp, user_payload = chat(evidence=evidence, user_payload=user_payload,
+            system_prompt=system_prompt, cfg=cfg, create_client=create_client,
+            parse_json=_extract_json, resolver=context_resolver, role="planner",
+            repair_context=repair_context, shared_context=lookup_context, validate_response=complete_response)
+        input_audit = resp.usage["input_artifact"]
     except Exception as exc:  # noqa: BLE001
+        from .llm.call_outcome import call_failure_reason
         return PlannerOutput(
             valid=False,
             abstain=False,
-            confidence=0.0,
-            fail_reason=f"call_error:{type(exc).__name__}:{exc}",
+
+            fail_reason=call_failure_reason(exc),
             cards=[],
             rationale="",
             raw_text="",
-            usage={},
+            usage={"input_artifact": input_audit, **(getattr(exc, "usage", {}) or {})},
         )
 
+    resp.usage = {**(resp.usage or {}), "input_artifact": input_audit}
     raw = resp.text or ""
-    obj = _extract_json(raw)
+    from .llm.response_objects import selected_output
+    obj = selected_output(raw, resp.usage, _extract_json)
+    if obj is not None and "output_object_selection" not in resp.usage:
+        selection = _select_response_object(raw)[1]
+        if selection is not None:  # audit: which top-level object was the response
+            resp.usage["output_object_selection"] = selection
     if obj is None:
         return PlannerOutput(
             valid=False,
             abstain=False,
-            confidence=0.0,
+
             fail_reason="parse_fail",
             cards=[],
             rationale="",
@@ -2249,21 +828,97 @@ def call_planner(
             usage=resp.usage or {},
         )
 
+    if "dependency_deferrals" in resp.usage:
+        from .decision_dependencies import defer
+        proposed = obj.get("cards") if isinstance(obj.get("cards"), list) else []
+        obj = defer(obj, resp.usage["dependency_deferrals"])
+        if proposed and not obj.get("cards"):
+            # Every card was set aside for unseen row components; say so, not "no cards".
+            return PlannerOutput(
+                valid=False, abstain=False,
+                fail_reason="schema_fail:" + deferred_cards_reason(resp.usage["dependency_deferrals"]),
+                cards=[], rationale=str(obj.get("rationale", "")), raw_text=raw, usage=resp.usage or {},
+            )
+    # Advisory interpretations are validated separately before generic citation /
+    # card parsing, so an invalid update cannot discard valid action proposals.
+    from .assessment_memory import prepare as prepare_assessments
+    obj = dict(obj)
+    assessment_updates, assessment_rejections = prepare_assessments(
+        obj.pop("assessment_updates", None), context=getattr(evidence, "task_context", None) or {},
+        user_payload=user_payload, usage=resp.usage)
+    if assessment_rejections:
+        resp.usage["assessment_rejections"] = assessment_rejections
+    if "reference_restored_output" not in resp.usage and isinstance(obj.get("cards"), list):
+        owned = [i for i, c in enumerate(obj["cards"]) if isinstance(c, dict) and "reference_origin" in c]
+        if owned:
+            resp.usage["controller_owned_field_rejections"] = owned
+            obj = {**obj, "cards": [c for i, c in enumerate(obj["cards"]) if i not in owned]}
+    a5x = _a5x_rules()
+    if compact_output:
+        from .output_compaction import normalize_planner
+        obj, normalization = normalize_planner(obj)
+        resp.usage["output_normalization"] = normalization
+        resp.usage["output_contract"] = {"profile": EXPLICIT_EXPLANATION, "model_choice_repairs_allowed": False,
+                                          "scientific_policy_defaults_applied": [], "trace_storage": "exact"}
+    from .evidence_refs import normalize_input_references, prompt_reference_roots
+    allowed_refs.update(prompt_reference_roots(user_payload))
+    original_obj = obj
+    obj, ref_repairs, invalid_refs = normalize_input_references(
+        obj, user_payload, allowed_refs, source_expansions=citation_sources())
+    if ref_repairs:
+        resp.usage = {**(resp.usage or {}), "evidence_reference_repairs": ref_repairs}
+    ref_card_rejections, card_index_map = [], None
+    if (a5x or compact_output) and (invalid_refs or _disallowed_card_refs(obj, allowed_refs)):
+        # An invalid citation string is dropped from its card with its
+        # recorded reason; a card left without a valid citation, or with an unresolved typed
+        # or baseline ref, is rejected alone; never the whole output.
+        obj, invalid_refs, ref_drops, ref_card_rejections, card_index_map = _a5x_card_local_refs(
+            original_obj, user_payload, allowed_refs, source_expansions=citation_sources())
+        if ref_drops:
+            resp.usage = {**(resp.usage or {}), "evidence_reference_drops": ref_drops}
+            print(f"  [planner] dropped unresolvable evidence_refs (card kept): {ref_drops[:2]}", flush=True)
+    if invalid_refs:
+        return PlannerOutput(
+            valid=False, abstain=False,
+            fail_reason=f"schema_fail:unresolved_input_evidence_refs:{invalid_refs[:3]}",
+            cards=[], rationale="", raw_text=raw, usage=resp.usage or {},
+        )
     ok, why = _validate_schema(obj, allowed_evidence_refs=allowed_refs)
     if not ok:
-        repaired_obj, repairs = _repair_planner_schema_drift(
-            obj,
-            allowed_evidence_refs=allowed_refs,
-        )
+        try:
+            repaired_obj, repairs = (obj, []) if compact_output else _repair_planner_schema_drift(
+                obj, allowed_evidence_refs=allowed_refs)
+        except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
+            repaired_obj, repairs = obj, []
         repaired_ok, repaired_why = _validate_schema(
             repaired_obj,
             allowed_evidence_refs=allowed_refs,
         )
+        isolated = None
         if not repaired_ok:
+            # One invalid card never discards the other valid cards.
+            from .campaign_contract import isolate_cards
+            isolated = isolate_cards(obj, lambda value: _validate_schema_with_feedback(
+                value, allowed_evidence_refs=allowed_refs))
+        if isolated is not None:
+            repaired_obj, card_rejections = isolated
+            repaired_ok, repairs = True, []
+            if card_index_map is not None:  # report original card indices
+                card_rejections = [{**r, "index": card_index_map[r["index"]],
+                                    "reason": str(r["reason"]).replace(f"card[{r['index']}]",
+                                                                       f"card[{card_index_map[r['index']]}]", 1)}
+                                   for r in card_rejections]
+            card_rejections = sorted([*ref_card_rejections, *card_rejections], key=lambda r: r["index"])
+            resp.usage = {**(resp.usage or {}), "card_rejections": card_rejections}
+        if not repaired_ok:
+            if ref_card_rejections:
+                # Cards dropped for their citations: the re-ask must name why, not only the card count.
+                resp.usage = {**(resp.usage or {}), "card_rejections": ref_card_rejections}
+                why = f"cards_rejected:{ref_card_rejections[0]['reason']}; {why}"
             return PlannerOutput(
                 valid=False,
                 abstain=False,
-                confidence=float(obj.get("confidence") or 0.0),
+
                 fail_reason=f"schema_fail:{why}; repair_failed:{repaired_why}",
                 cards=[],
                 rationale=str(obj.get("rationale", "")),
@@ -2271,49 +926,59 @@ def call_planner(
                 usage=resp.usage or {},
             )
         obj = repaired_obj
-        repair_reason = "schema_repaired:" + why
+        repair_reason = ("cards_rejected:" if isolated is not None else "schema_repaired:") + why
         if repairs:
             repair_reason += "; " + ",".join(repairs[:8])
+    elif ref_card_rejections:
+        resp.usage = {**(resp.usage or {}), "card_rejections": ref_card_rejections}
+        repair_reason = "cards_rejected:" + ref_card_rejections[0]["reason"]
     else:
         repair_reason = None
+    from .evidence_refs import cited_strings, unverified_citations, wire_path_citations
+    citations = cited_strings(obj.get("cards"))
+    unverified = unverified_citations(citations, user_payload, allowed_refs)
+    unverified.extend(row for row in wire_path_citations(citations, usage=resp.usage)
+                      if row["status"] == "unverified")
+    if unverified:
+        resp.usage = {**(resp.usage or {}), "unverified_citations": unverified}
 
     try:
-        cards = _materialize_cards(obj, target_id=evidence.target_id, tick_id=tick_id_int)
+        cards = _materialize_cards(obj, target_id=evidence.target_id, tick_id=tick_id_int,
+                                   attempt=attempt)
     except Exception as exc:  # noqa: BLE001
     # Malformed card fields must activate fallback rather than abort the planning cycle.
         return PlannerOutput(
             valid=False,
             abstain=False,
-            confidence=float(obj.get("confidence") or 0.0),
+
             fail_reason=f"materialize_fail:{type(exc).__name__}:{exc}",
             cards=[],
             rationale=str(obj.get("rationale", "")),
             raw_text=raw,
             usage=resp.usage or {},
         )
-    confidence = float(obj.get("confidence") or 0.0)
-    abstain = bool(obj.get("abstain"))
-
     # The static schema does not establish current backend availability.
     from .capability_registry import default_registry as _default_registry
     cards = _filter_cards_to_available(
         cards, set(available_families or _default_registry().feasible_families()))
 
     fail_reason = repair_reason
-    if abstain:
-        fail_reason = "abstain"
-    elif confidence < cfg.confidence_threshold:
-        fail_reason = f"low_confidence({confidence:.2f}<{cfg.confidence_threshold})"
-    elif not cards:
+    if not cards:
         fail_reason = "empty_cards"
 
+    from .state_assessment import parse_assessment
+    assessment, assessment_error = parse_assessment(raw)
+    if assessment_error:
+        resp.usage = {**(resp.usage or {}), "state_assessment_error": assessment_error}
     return PlannerOutput(
         valid=True,
-        abstain=abstain,
-        confidence=confidence,
+        abstain=False,
+
         fail_reason=fail_reason,
         cards=cards,
         rationale=str(obj.get("rationale", "")),
         raw_text=raw,
         usage=resp.usage or {"elapsed_s": time.time() - started},
+        assessment_updates=assessment_updates,
+        state_label=assessment['state_label'] if assessment else None,
     )

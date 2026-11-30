@@ -1,246 +1,227 @@
-"""Helpers for local OpenAI-compatible LLM servers.
+"""Optional owned local Qwen server; never stop an externally managed server."""
+from __future__ import annotations
 
-The LLM clients can already talk to ``vllm/<model>`` through the
-OpenAI-compatible API. This module owns the host-side concern of checking
-whether the vLLM server is already available and, when requested, launching
-it pinned to a dedicated GPU.
-"""
-
+import argparse
 import json
+import math
 import os
 import signal
+import socket
 import subprocess
-import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional, Sequence
-from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.parse import urlparse
+from urllib.request import ProxyHandler, build_opener
+
+from ..native.gpu import physical_gpu  # noqa: F401 - re-exported for existing callers
+from .registry import LOCAL_QWEN_MODEL, validate_local_qwen_endpoint
 
 
-def is_vllm_model(model: Optional[str]) -> bool:
-    return bool(model and model.lower().startswith("vllm/"))
+class LocalServerConfigurationError(ValueError):
+    """A local server configuration error established before the start attempt.
+
+    An invalid ``llm.server``, a configured model the endpoint does not serve, or a missing
+    serving Python or model path: restarting the same input cannot fix it, so ``trex
+    design`` reports a failed startup preflight (exit 4, not restarted). An exit during
+    startup, the startup deadline, no allocation time left and an occupied port keep their
+    crash exits, which the launch restart loop restarts."""
 
 
-def vllm_actual_model(model: str) -> str:
-    return model.split("/", 1)[1]
+def validate_server_config(value, *, base_dir: Path, worker_gpus):
+    if not isinstance(value, dict):
+        raise LocalServerConfigurationError("llm.server must be an object")
+    if not value:
+        return {}
+    required = {"python", "model_path", "model_manifest", "gpu"}
+    allowed = required | {"startup_timeout_s", "max_model_len", "gpu_memory_utilization", "mtp"}
+    if set(value) - allowed or required - set(value):
+        raise LocalServerConfigurationError(f"llm.server requires {sorted(required)}; unknown keys are rejected")
+    if "mtp" in value and not isinstance(value["mtp"], bool):
+        raise LocalServerConfigurationError("llm.server.mtp must be true or false")
+    value = dict(value)
+    for key in ("python", "model_path", "model_manifest"):
+        path = Path(value[key]).expanduser()
+        # Keep executable symlinks: resolving them can escape the venv.
+        value[key] = str(path if path.is_absolute() else base_dir / path)
+    gpu = str(value["gpu"])
+    if not gpu.isdecimal() or int(gpu) in {int(worker) for worker in worker_gpus}:
+        raise LocalServerConfigurationError("llm.server.gpu must be a non-worker logical GPU index")
+    value["gpu"] = str(int(gpu))
+    for key, default, lower, upper in [("startup_timeout_s", 1500., 1, 3600),
+                                      ("max_model_len", 65536, 1024, 262144),
+                                      ("gpu_memory_utilization", .90, .1, .95)]:
+        n = value.setdefault(key, default)
+        if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) or not lower <= n <= upper:
+            raise LocalServerConfigurationError(f"llm.server.{key} must be in [{lower}, {upper}]")
+    if not isinstance(value["max_model_len"], int):
+        raise LocalServerConfigurationError("llm.server.max_model_len must be an integer")
+    return value
 
 
-def _models_endpoint(host: str, port: int) -> str:
-    return "http://%s:%d/v1/models" % (host, int(port))
+def check_endpoint(endpoint: str, model: str, *, timeout: float = 3.0):
+    validate_local_qwen_endpoint(endpoint)
+    opener = build_opener(ProxyHandler({}))
+    with opener.open(endpoint.rstrip("/") + "/models", timeout=timeout) as response:
+        payload = json.load(response)
+    if model not in {row.get("id") for row in payload.get("data", [])}:
+        raise LocalServerConfigurationError("Local server does not serve the configured model")
 
 
-def _served_model_ids(payload: object) -> Sequence[str]:
-    if not isinstance(payload, dict):
-        return ()
-    data = payload.get("data", ())
-    if not isinstance(data, list):
-        return ()
-    ids = []
-    for item in data:
-        if isinstance(item, dict) and isinstance(item.get("id"), str):
-            ids.append(item["id"])
-    return tuple(ids)
+def serving_decoding_flags() -> list[str]:
+    """Server-side decoding flags for the selected Qwen profile.
 
-
-def vllm_server_models(host: str = "127.0.0.1", port: int = 8000) -> Sequence[str]:
-    """Return model ids from a local OpenAI-compatible `/v1/models` endpoint."""
-    try:
-        with urlopen(_models_endpoint(host, port), timeout=2) as response:
-            if not 200 <= int(response.status) < 300:
-                return ()
-            return _served_model_ids(json.loads(response.read().decode("utf-8")))
-    except (OSError, URLError, ValueError, json.JSONDecodeError):
-        return ()
-
-
-def _model_matches(requested_model: str, served_model: str) -> bool:
-    requested = requested_model.rstrip("/")
-    served = served_model.rstrip("/")
-    return (
-        served == requested
-        or served.endswith("/" + requested)
-        or requested.endswith("/" + served)
-    )
-
-
-def _has_requested_model(served_models: Sequence[str], requested_model: str) -> bool:
-    return any(_model_matches(requested_model, served) for served in served_models)
-
-
-def vllm_server_ready(
-    host: str = "127.0.0.1",
-    port: int = 8000,
-    expected_model: Optional[str] = None,
-) -> bool:
-    if expected_model is None:
-        try:
-            with urlopen(_models_endpoint(host, port), timeout=2) as response:
-                return 200 <= int(response.status) < 300
-        except (OSError, URLError, ValueError):
-            return False
-    served_models = vllm_server_models(host=host, port=port)
-    if not served_models:
-        return False
-    return _has_requested_model(served_models, expected_model)
-
-
-def _terminate_process_group(process: subprocess.Popen) -> None:
-    if process.poll() is not None:
-        return
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    except OSError:
-        process.terminate()
-    deadline = time.time() + 10.0
-    while time.time() < deadline:
-        if process.poll() is not None:
-            return
-        time.sleep(0.25)
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return
-    except OSError:
-        process.kill()
-
-
-def ensure_vllm_server(
-    model: Optional[str],
-    *,
-    llm_gpu: Optional[int] = None,
-    host: str = "127.0.0.1",
-    port: int = 8000,
-    log_dir: Optional[Path] = None,
-    wait_seconds: float = 120.0,
-) -> bool:
-    """Ensure a local vLLM OpenAI-compatible server exists.
-
-    Returns True when this call started a new server, False when an
-    existing server was already reachable or the model is not a vLLM model.
-    If ``model`` is ``vllm/...`` and no server is reachable, ``llm_gpu`` is
-    required so the launcher can pin vLLM away from program-evaluation GPUs.
+    ``qwen_v1`` (and any campaign profile) runs the thinking-on server with the
+    qwen3 reasoning parser. Without a campaign goal profile in the environment and
+    without a qualified profile, the plain server default applies (thinking disabled
+    in the chat template).
     """
-    if not is_vllm_model(model):
+    from .profiles import qualified_local_profile, campaign_contract_active
+    if qualified_local_profile(os.environ.get("TREX_LLM_PROFILE")) or campaign_contract_active():
+        return ["--reasoning-parser", "qwen3"]
+    return ["--default-chat-template-kwargs", json.dumps({"enable_thinking": False})]
+
+
+class LocalServerExited(RuntimeError):
+    """The local server this controller started has exited mid-campaign.
+
+    Every later LLM call would fail with a connection error until the campaign ends, so
+    the controller stops (a crash exit the launch restart loop restarts, which starts a
+    new server) instead of planning against a dead endpoint."""
+
+
+#: The server process ``managed_local_server`` started in this process, while it runs.
+_OWNED_SERVER: dict = {}
+
+
+def owned_server_stop_requested() -> bool:
+    """Whether this campaign deliberately stopped its own serving process."""
+    return bool(_OWNED_SERVER.get("stopped"))
+
+
+def stop_owned_server() -> bool:
+    """End the owned server before joining in-flight HTTP calls at operator stop.
+
+    A configured external endpoint has no owned process and is never terminated.
+    Use the existing process-group cleanup and allocation deadline.
+    """
+    proc = _OWNED_SERVER.get("proc")
+    if proc is None or owned_server_stop_requested():
         return False
-    actual_model = vllm_actual_model(str(model))
-    served_models = vllm_server_models(host=host, port=port)
-    if served_models:
-        if _has_requested_model(served_models, actual_model):
-            return False
-        raise RuntimeError(
-            "A local vLLM/OpenAI-compatible server is already reachable at %s, "
-            "but it is serving %s instead of requested model %r."
-            % (_models_endpoint(host, port), list(served_models), actual_model)
-        )
-    if vllm_server_ready(host=host, port=port):
-        raise RuntimeError(
-            "A local vLLM/OpenAI-compatible server is reachable at %s but its "
-            "/v1/models response did not include model ids; refusing to attach "
-            "to an unverified server for requested model %r."
-            % (_models_endpoint(host, port), actual_model)
-        )
-    if llm_gpu is None:
-        raise RuntimeError(
-            "vLLM model %r requested but no server is reachable at %s and "
-            "no llm_gpu was provided to launch one." % (model, _models_endpoint(host, port))
-        )
-
-    return launch_vllm_server(
-        actual_model,
-        llm_gpu=llm_gpu,
-        host=host,
-        port=port,
-        log_dir=log_dir,
-        wait_seconds=wait_seconds,
-    )
+    _OWNED_SERVER["stopped"] = True
+    from ..backends.process_management import terminate_process_group
+    terminate_process_group(proc)
+    return True
 
 
-def launch_vllm_server(
-    actual_model: str,
-    *,
-    llm_gpu: int,
-    host: str = "127.0.0.1",
-    port: int = 8000,
-    log_dir: Optional[Path] = None,
-    wait_seconds: float = 120.0,
-) -> bool:
-    """Launch vLLM pinned to one GPU and wait for the requested model."""
-    if vllm_server_ready(host=host, port=port):
-        served_models = vllm_server_models(host=host, port=port)
-        if _has_requested_model(served_models, actual_model):
-            return False
-        raise RuntimeError(
-            "Port %s already has an OpenAI-compatible server, but it is not "
-            "serving requested model %r. Served models: %s"
-            % (port, actual_model, list(served_models))
-        )
-    if llm_gpu is None:
-        raise RuntimeError(
-            "Cannot launch vLLM model %r without a dedicated llm_gpu."
-            % actual_model
-        )
+def owned_server_exit() -> str | None:
+    """Why the owned local server is gone, or None (alive, or no owned server)."""
+    proc = _OWNED_SERVER.get("proc")
+    code = proc.poll() if proc is not None else None
+    if code is None:
+        return None
+    return f"local Qwen server exited with code {code} mid-campaign; see {_OWNED_SERVER.get('log')}"
 
-    log_root = Path(log_dir or Path("trex_outputs") / "llm_servers")
-    log_root.mkdir(parents=True, exist_ok=True)
-    log_path = log_root / ("vllm_%s.log" % str(port))
 
-    env = os.environ.copy()
-    env["CUDA_VISIBLE_DEVICES"] = str(llm_gpu)
-    env.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+@contextmanager
+def managed_local_server(archive: Path):
+    raw = os.environ.get("TREX_LOCAL_SERVER_CONFIG", "{}")
+    config = json.loads(raw)
+    if not config:
+        yield
+        return
+    # A missing serving Python or model path fails before the start attempt (exit 4).
+    missing = [key for key in ("python", "model_path") if not Path(config[key]).exists()]
+    if missing:
+        raise LocalServerConfigurationError(
+            "llm.server " + ", ".join(f"{key} not found: {config[key]}" for key in missing))
+    endpoint = os.environ["TREX_VLLM_BASE_URL"]
+    validate_local_qwen_endpoint(endpoint)
+    port = urlparse(endpoint).port
+    # An occupied port belongs to someone else; do not reuse or kill its process.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", port))
+    from ..execution.deadline import allocation_deadline
+    from ..backends.process_management import terminate_process_group, worker_environment
+    deadline = min(time.time() + config["startup_timeout_s"],
+                   allocation_deadline(float(os.environ.get("TREX_MAX_WALL_H", "48")))
+                   - float(os.environ.get("TREX_CLEANUP_RESERVE_S", "120")))
+    if deadline <= time.time():
+        raise TimeoutError("No allocation time remains for local server startup")
+    # An explicit served_model_name is served as given; otherwise campaign llm.server
+    # configurations serve the local Qwen alias.
+    served_name = config.get("served_model_name") or LOCAL_QWEN_MODEL.split("/", 1)[1]
+    if not isinstance(served_name, str) or not served_name.strip() or any(c.isspace() for c in served_name):
+        raise LocalServerConfigurationError("served_model_name must be a non-empty name without whitespace")
+    command = [config["python"], "-m", "vllm.entrypoints.openai.api_server",
+               "--model", config["model_path"], "--served-model-name", served_name,
+               "--host", "127.0.0.1", "--port", str(port), "--max-model-len", str(config["max_model_len"]),
+               "--gpu-memory-utilization", str(config["gpu_memory_utilization"]),
+               *serving_decoding_flags(), "--trust-remote-code",
+               # Reuses the computed prefix of a request whose start repeats an earlier one
+               # (same-tick re-asks and lookups); greedy outputs were identical with and without it.
+               "--enable-prefix-caching"]
+    if config.get("mtp", False):
+        command.extend(["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": 3})])
+    # The served model process never receives credentials.
+    env = worker_environment({"CUDA_VISIBLE_DEVICES": physical_gpu(config["gpu"])})
+    # Calling a venv Python by absolute path does not activate its command-line
+    # tools. FlashInfer invokes ninja by name; keep the venv symlink location.
+    python_bin = Path(config["python"]).parent
+    if python_bin.is_absolute():
+        env["PATH"] = str(python_bin) + os.pathsep + env.get("PATH", os.defpath)
+    archive.mkdir(parents=True, exist_ok=True)
+    proc = None
+    from ..campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    log_paths = (archive / "local_qwen.log",)
+    try:
+        with log_paths[0].open("ab") as out, log_paths[-1].open("ab") as err:
+            proc = subprocess.Popen(command, env=env, stdout=out,
+                                    stderr=err if len(log_paths) > 1 else subprocess.STDOUT,
+                                    start_new_session=True)
+        while True:
+            if proc.poll() is not None:
+                raise RuntimeError(f"Local Qwen exited during startup; see {log_paths[-1]}")
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise TimeoutError("Local Qwen startup deadline exceeded")
+            try:
+                check_endpoint(endpoint, served_name, timeout=min(3, remaining))
+                break
+            except (OSError, ValueError):
+                time.sleep(min(1, max(0, deadline - time.time())))
+        _OWNED_SERVER.update(proc=proc, log=str(log_paths[-1]))
+        yield
+    finally:
+        _OWNED_SERVER.clear()
+        if proc is not None:
+            terminate_process_group(proc)
 
-    command = [
-        sys.executable,
-        "-m",
-        "vllm.entrypoints.openai.api_server",
-        "--model",
-        actual_model,
-        "--host",
-        host,
-        "--port",
-        str(port),
-    ]
-    with open(str(log_path), "a") as log_handle:
-        process = subprocess.Popen(
-            command,
-            env=env,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    metadata_path = log_root / ("vllm_%s.json" % str(port))
-    metadata_path.write_text(
-        json.dumps(
-            {
-                "model": actual_model,
-                "host": host,
-                "port": port,
-                "llm_gpu": llm_gpu,
-                "pid": process.pid,
-                "command": command,
-                "log_path": str(log_path),
-            },
-            indent=2,
-            sort_keys=True,
-        )
-    )
 
-    deadline = time.time() + float(wait_seconds)
-    while time.time() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(
-                "vLLM process exited before becoming ready at %s. See %s"
-                % (_models_endpoint(host, port), log_path)
-            )
-        if vllm_server_ready(host=host, port=port, expected_model=actual_model):
-            return True
-        time.sleep(2.0)
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        parser.error("a controller command is required")
+    child = None
+    def forward(signum, frame):
+        if child is not None:
+            child.send_signal(signum)
+        else:
+            raise KeyboardInterrupt
+    previous = {s: signal.signal(s, forward) for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        with managed_local_server(args.archive):
+            child = subprocess.Popen(command)
+            return child.wait()
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
-    _terminate_process_group(process)
-    raise RuntimeError(
-        "Timed out waiting for vLLM server at %s to serve model %r. "
-        "Terminated launched process group pid=%s. See %s"
-        % (_models_endpoint(host, port), actual_model, process.pid, log_path)
-    )
+
+if __name__ == "__main__":
+    raise SystemExit(main())

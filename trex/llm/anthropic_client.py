@@ -50,33 +50,18 @@ class AnthropicClient(LLMClient):
                     arguments=block.input,
                 ))
 
+        usage = getattr(resp, "usage", None)
+        stop_reason = getattr(resp, "stop_reason", None)
         return LLMResponse(
             text="\n".join(text_parts),
             tool_calls=tool_calls,
-            stop_reason="tool_use" if tool_calls else "end_turn",
+            stop_reason="tool_use" if tool_calls else (stop_reason or "end_turn"),
             model=resp.model,
             usage={
-                "input_tokens": resp.usage.input_tokens,
-                "output_tokens": resp.usage.output_tokens,
+                # Missing counts stay unknown; refusal/max_tokens stay visible.
+                "input_tokens": getattr(usage, "input_tokens", None),
+                "output_tokens": getattr(usage, "output_tokens", None),
+                "stop_reason": stop_reason,
+                "resolved_models": [resp.model],
             },
         )
-
-    def format_tool_result(self, tool_call: ToolCall, result: str) -> dict:
-        return {
-            "type": "tool_result",
-            "tool_use_id": tool_call.id,
-            "content": result,
-        }
-
-    def format_assistant_message(self, response: LLMResponse) -> dict:
-        content = []
-        if response.text:
-            content.append({"type": "text", "text": response.text})
-        for tc in response.tool_calls:
-            content.append({
-                "type": "tool_use",
-                "id": tc.id,
-                "name": tc.name,
-                "input": tc.arguments,
-            })
-        return {"role": "assistant", "content": content}

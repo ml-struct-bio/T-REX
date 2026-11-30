@@ -1,0 +1,230 @@
+{
+  "schema": "trex.method-card-index.v1",
+  "families": {
+    "complexa_beam": "complexa_beam.json",
+    "complexa_best_of_n": "complexa_best_of_n.json",
+    "complexa_fk_steering": "complexa_fk_steering.json",
+    "complexa_mcts": "complexa_mcts.json",
+    "bindcraft2": "bindcraft2.json",
+    "rfdiffusion3": "rfdiffusion3.json",
+    "pxdesign": "pxdesign.json",
+    "proteinmpnn_redesign": "proteinmpnn_redesign.json",
+    "proton_pottsmpnn_redesign": "proton_pottsmpnn_redesign.json",
+    "structure_refilter": "structure_refilter.json",
+    "esmfold2_full": "esmfold2_full.json",
+    "esmfold2_design": "esmfold2_design.json",
+    "arcrefine": "arcrefine.json",
+    "rfd4_proteina": "rfd4_proteina.json"
+  },
+  "profiles": {
+    "target_frame": {
+      "metadata": {
+        "profile": "compact_method_cards_v2",
+        "status": "reviewed_specification_fixture_not_runtime_integration",
+        "knowledge_kind": "method_metadata",
+        "same_builder_and_card_hash_for_roles": [
+          "Planner",
+          "Supervisor"
+        ],
+        "brevity": "about 2-4 sentences; guidance, not a scientific action gate",
+        "runtime_fields_separate_from_semantics": [
+          "capability_snapshot_id",
+          "qualification_status",
+          "available",
+          "scope",
+          "allowed_parameters",
+          "output_bound_semantics",
+          "stop_checkpoint_resume_support",
+          "measured_cost",
+          "progress"
+        ],
+        "display_scope": "current executable families and relevant considered candidates; unavailable candidates explicitly nonexecutable with reason",
+        "source_policy": "curated metadata with frozen sources; no raw notes duplication or import-time availability inference",
+        "remove_legacy_policy_directives": [
+          "no_yield_timeout",
+          "family_kill",
+          "Table_S8_clipping",
+          "mandatory_mode_mixture"
+        ],
+        "evidence_precedence": [
+          "compatible_raw_receipts",
+          "computed_summary",
+          "method_prior_or_LLM_narrative"
+        ],
+        "runtime_receipt": [
+          "model_id",
+          "resolved_prompt_hash",
+          "method_cards_hash",
+          "capability_snapshot_hash",
+          "evidence_snapshot_hash"
+        ],
+        "prompt_snapshots": "source and packaged snapshots updated and tested against resolved runtime catalog",
+        "card_hash_serialization": "UTF-8 JSON; sort_keys=True; separators=(comma,colon); ensure_ascii=False; omit card_sha256",
+        "sources": [
+          {
+            "source_id": "registry",
+            "source_path": "trex/capability_registry.py",
+            "sha256": "9566923309a2d80b9777a9ca523d72767b3ee6b8d0b63ef5edc95e31add0bcb6",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "bindcraft2",
+            "source_path": "plugins/trex-bindcraft2/README.md",
+            "sha256": "15ab654319c9c1082e3bb919a666de67858d4344c0d57d4134de534469945777",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "rfdiffusion3",
+            "source_path": "plugins/trex-rfdiffusion3/src/trex_rfdiffusion3/method.json",
+            "sha256": "3d5a30c60c852fba3426498ec811dbe0276ddb42c88409a6f4c81d6699c03857",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "pxdesign",
+            "source_path": "plugins/trex-pxdesign/src/trex_pxdesign/pxdesign.json",
+            "sha256": "5fc9b1b8bfca70bbf7a4f1bd07571cbeccb2464cce09db7b6dd029d90b4c018c",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "esmfold2_full",
+            "source_path": "plugins/trex-esmfold2/src/trex_esmfold2/esmfold2_full.json",
+            "sha256": "56f80bea76da00cc02018be5839775df90dc09a9f01c8ba7a03f1ef9e54fa768",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "proton_pottsmpnn",
+            "source_path": "upstream Proton potts_mpnn_ph.py (trex/proton/contracts.py ENGINE_SHA256)",
+            "sha256": "97a84c8486cfedf77f238fff6d20494571bc425f946c105b542fc6318ca10cdf",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          }
+        ]
+      },
+      "families": [
+        "complexa_beam",
+        "complexa_best_of_n",
+        "complexa_fk_steering",
+        "complexa_mcts",
+        "bindcraft2",
+        "rfdiffusion3",
+        "pxdesign",
+        "proteinmpnn_redesign",
+        "proton_pottsmpnn_redesign",
+        "structure_refilter",
+        "esmfold2_full"
+      ]
+    },
+    "structural": {
+      "metadata": {
+        "profile": "compact_method_cards_v2",
+        "status": "shared_method_mechanisms_not_execution_permission",
+        "knowledge_kind": "method_metadata",
+        "same_builder_and_card_hash_for_roles": [
+          "Planner",
+          "Supervisor"
+        ],
+        "brevity": "about 2-4 sentences; guidance, not a scientific action gate",
+        "runtime_fields_separate_from_semantics": [
+          "capability_snapshot_id",
+          "qualification_status",
+          "available",
+          "scope",
+          "allowed_parameters",
+          "output_bound_semantics",
+          "stop_checkpoint_resume_support",
+          "measured_cost",
+          "progress"
+        ],
+        "display_scope": "current executable families and relevant considered candidates; unavailable candidates explicitly nonexecutable with reason",
+        "source_policy": "curated metadata with frozen sources; no raw notes duplication or import-time availability inference",
+        "remove_legacy_policy_directives": [
+          "no_yield_timeout",
+          "family_kill",
+          "Table_S8_clipping",
+          "mandatory_mode_mixture"
+        ],
+        "evidence_precedence": [
+          "compatible_raw_receipts",
+          "computed_summary",
+          "method_prior_or_LLM_narrative"
+        ],
+        "runtime_receipt": [
+          "model_id",
+          "resolved_prompt_hash",
+          "method_cards_hash",
+          "capability_snapshot_hash",
+          "evidence_snapshot_hash"
+        ],
+        "prompt_snapshots": "source and packaged snapshots updated and tested against resolved runtime catalog",
+        "card_hash_serialization": "UTF-8 JSON; sort_keys=True; separators=(comma,colon); ensure_ascii=False; omit card_sha256",
+        "sources": [
+          {
+            "source_id": "registry",
+            "source_path": "trex/capability_registry.py",
+            "sha256": "9566923309a2d80b9777a9ca523d72767b3ee6b8d0b63ef5edc95e31add0bcb6",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "bindcraft2",
+            "source_path": "plugins/trex-bindcraft2/README.md",
+            "sha256": "15ab654319c9c1082e3bb919a666de67858d4344c0d57d4134de534469945777",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "rfdiffusion3",
+            "source_path": "plugins/trex-rfdiffusion3/src/trex_rfdiffusion3/method.json",
+            "sha256": "3d5a30c60c852fba3426498ec811dbe0276ddb42c88409a6f4c81d6699c03857",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "pxdesign",
+            "source_path": "plugins/trex-pxdesign/src/trex_pxdesign/pxdesign.json",
+            "sha256": "5fc9b1b8bfca70bbf7a4f1bd07571cbeccb2464cce09db7b6dd029d90b4c018c",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "esmfold2_full",
+            "source_path": "plugins/trex-esmfold2/src/trex_esmfold2/esmfold2_full.json",
+            "sha256": "56f80bea76da00cc02018be5839775df90dc09a9f01c8ba7a03f1ef9e54fa768",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "proton_pottsmpnn",
+            "source_path": "upstream Proton potts_mpnn_ph.py (trex/proton/contracts.py ENGINE_SHA256)",
+            "sha256": "97a84c8486cfedf77f238fff6d20494571bc425f946c105b542fc6318ca10cdf",
+            "basis": "SHA256 of the reviewed source snapshot the card text was written from"
+          },
+          {
+            "source_id": "esmfold2_design",
+            "source_path": "plugins/trex-esmfold2/src/trex_esmfold2/esmfold2_design.json",
+            "basis": "plugin method definition"
+          },
+          {
+            "source_id": "campaign_scope_amendment",
+            "source_path": "unpublished campaign record",
+            "basis": "campaign scope review of the structural card"
+          },
+          {
+            "source_id": "rfd4_proteina",
+            "source_path": "plugins/trex-rfd4-proteina/src/trex_rfd4_proteina/method.json",
+            "basis": "plugin method definition"
+          }
+        ]
+      },
+      "families": [
+        "complexa_beam",
+        "complexa_best_of_n",
+        "complexa_fk_steering",
+        "complexa_mcts",
+        "bindcraft2",
+        "rfdiffusion3",
+        "pxdesign",
+        "proteinmpnn_redesign",
+        "proton_pottsmpnn_redesign",
+        "structure_refilter",
+        "esmfold2_full",
+        "esmfold2_design",
+        "rfd4_proteina"
+      ]
+    }
+  }
+}

@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trex-bindcraft2-plugin"
+version = "0.3.0"
+description = "Opt-in, diagnostic-only BindCraft2 adapter for T-REX"
+requires-python = ">=3.10"
+dependencies = ["biopython>=1.80"]
+
+[project.entry-points."trex.backends"]
+bindcraft2 = "trex_bindcraft2.adapter:create_adapter"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.setuptools.package-data]
+trex_bindcraft2 = ["*.json"]

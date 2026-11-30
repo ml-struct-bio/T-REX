@@ -1,0 +1,8 @@
+{
+  "schema": "trex.structural-campaign-template",
+  "common": {
+    "canonical_evaluation_attempt_cap_s": 180,
+    "evaluator_outage_consecutive_failures": 2
+  },
+  "optional": {}
+}

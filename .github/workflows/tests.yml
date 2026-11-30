@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -11,11 +15,32 @@ jobs:
       matrix:
         python-version: ['3.10', '3.11', '3.12']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # Actions are pinned by commit SHA; the comment names the tag it was resolved from.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4 (v4.4.0)
+        with:
+          # Full history: the release check diffs the pushed or pull-request range against its base.
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5 (v5.6.0)
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
-      - run: python -m pip install -e '.[dev]'
+      # The documented `uv run --locked ... trex setup` fails when uv.lock is stale.
+      - name: Check that uv.lock matches pyproject.toml
+        run: |
+          python -m pip install 'uv==0.11.1'
+          uv lock --check
+      - run: python -m pip install -e '.[dev,qwen]'
+      # Exercise entry-point registration of an installed backend plugin. The prompt snapshot
+      # check does not depend on it: scripts/all_prompts.py pins plugin discovery to the release
+      # plugin set, loaded from this checkout's plugins/ tree.
+      # One pip call: a plugin may depend on another in-repo plugin (trex-esmfold2-r needs
+      # trex-esmfold2), which pip resolves only when both are installed together.
+      - name: Install every backend plugin so its tests are collected and importable
+        run: python -m pip install $(for plugin in plugins/*/; do printf -- '-e %s ' "$plugin"; done)
       - run: python -m pip check
       - run: bash scripts/release_check.sh python
+        env:
+          # Whitespace check of the committed changes (an all-zero SHA, i.e. a new branch, is ignored).
+          TREX_RELEASE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # Public CI omits external reference data, historical run objects and native runtimes.
+          TREX_MAX_SKIPPED_TESTS: '64'

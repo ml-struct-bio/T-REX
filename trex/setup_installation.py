@@ -13,12 +13,7 @@ from pathlib import Path
 
 
 PYTHON = "3.12.13"
-BINDCRAFT_PYTHON = "3.10.20"
 UV_VERSION = "0.11.1"
-PYROSETTA_INDEX = (
-    "https://west.rosettacommons.org/pyrosetta/quarterly/"
-    "release.cxx11thread.serialization"
-)
 MANAGED_HEADER = "# Managed by `trex setup`; rerun that command to regenerate.\n"
 
 
@@ -128,8 +123,8 @@ def _prepare_sources(root: Path, stack: dict) -> dict[str, Path]:
     components = stack["components"]
     paths = {
         "proteina_complexa": root / "external/Proteina-Complexa",
+        # BindCraft checkout: source of the DSSP and DAlphaBall executables Complexa uses.
         "bindcraft": root / "external/BindCraft",
-        "boltzgen": root / "external/BoltzGen",
         "foldseek": root / "external/Foldseek",
         "mmseqs2": root / "external/MMseqs2",
     }
@@ -210,47 +205,6 @@ def _install_complexa(root: Path, uv: str, repository: Path) -> Path:
     return environment / "bin/python"
 
 
-def _install_bindcraft(root: Path, uv: str, repository: Path, index: str) -> Path:
-    python = _ensure_venv(uv, repository / ".venv", BINDCRAFT_PYTHON)
-    lock = root / "config/trex/bindcraft_requirements.lock.txt"
-    _run(
-        [
-            uv,
-            "pip",
-            "sync",
-            "--python",
-            python,
-            lock,
-            "--find-links",
-            index,
-        ]
-    )
-    _run([uv, "pip", "check", "--python", python])
-    _run(
-        [
-            os.sys.executable,
-            root / "scripts/manage_assets.py",
-            "verify-bindcraft",
-            "--python",
-            python,
-        ],
-        cwd=root,
-    )
-    return python
-
-
-def _install_boltzgen(root: Path, uv: str, repository: Path) -> Path:
-    python = _ensure_venv(uv, repository / ".venv", PYTHON)
-    lock = root / "config/trex/boltzgen_requirements.lock.txt"
-    _run([uv, "pip", "sync", "--python", python, lock])
-    _run([uv, "pip", "install", "--python", python, "--no-deps", "-e", repository])
-    _run([uv, "pip", "check", "--python", python])
-    executable = repository / ".venv/bin/boltzgen"
-    if not executable.is_file() or not os.access(executable, os.X_OK):
-        raise SetupError(f"BoltzGen executable was not installed: {executable}")
-    return python
-
-
 def _tool_version(executable: Path) -> str:
     if not executable.is_file() or not os.access(executable, os.X_OK):
         return ""
@@ -283,6 +237,10 @@ def _install_tool(
             f"-DCMAKE_INSTALL_PREFIX={prefix}",
             "-DHAVE_MPI=0",
             "-DHAVE_TESTS=0",
+            # Portable AVX2 build (upstream's release flags), not -march=native for the
+            # setup node, which is usually a login node with a different CPU.
+            "-DNATIVE_ARCH=0",
+            "-DHAVE_AVX2=1",
         ]
     )
     _run(["cmake", "--build", build, "--parallel", jobs])
@@ -353,8 +311,6 @@ def _prepare_assets(
             source_paths["proteina_complexa"],
             "--community-repo",
             source_paths["proteina_complexa"],
-            "--bindcraft-repo",
-            source_paths["bindcraft"],
             "--env-out",
             root / ".env.assets",
         ],
@@ -406,10 +362,39 @@ def _complexa_environment(
     return "\n".join(lines) + "\n"
 
 
+def _installation_profile(
+    complexa: Path,
+    complexa_python: Path,
+    foldseek: Path,
+    mmseqs: Path,
+) -> str:
+    """The installed backend paths as a ``trex prepare --installation-profile`` file.
+
+    Only installation paths: prepare rejects a profile that sets run-owned keys.
+    """
+    values = {
+        "TREX_COMPLEXA_REPO": complexa,
+        "TREX_COMPLEXA_PYTHON": complexa_python,
+        # The pinned Complexa checkout also provides ColabDesign, ProteinMPNN and the AF2 parameters.
+        "TREX_LEGACY_COMPLEXA_REPO": complexa,
+        "TREX_FOLDSEEK_BIN": foldseek,
+        "TREX_MMSEQS_BIN": mmseqs,
+    }
+    lines = [
+        MANAGED_HEADER.rstrip(),
+        "# Installation profile for `trex prepare --installation-profile`: the backend paths",
+        "# `trex setup` installed. To add keys (TREX_CLAUDE_BINARY, TMPDIR, plugin paths), copy this",
+        "# file and edit the copy (see examples/publication_campaign/installation.env.example).",
+    ]
+    lines.extend(f"{key}={shlex.quote(str(value))}" for key, value in values.items())
+    return "\n".join(lines) + "\n"
+
+
 def _configure_runtime(
     root: Path,
     asset_root: Path,
     paths: dict[str, Path],
+    complexa_python: Path,
     foldseek: Path,
     mmseqs: Path,
 ) -> None:
@@ -422,13 +407,11 @@ def _configure_runtime(
         [complexa / ".venv/bin/complexa", "init", "uv", "--force"],
         cwd=complexa,
     )
-    profile = root / ".env"
-    example = root / ".env.example"
-    if not profile.exists():
-        shutil.copy2(example, profile)
-        print(f"Created {profile}", flush=True)
-    if not profile.is_file():
-        raise SetupError(f"installation profile is not a regular file: {profile}")
+    profile = root / "installation.env"
+    _managed_write(
+        profile, _installation_profile(complexa, complexa_python, foldseek, mmseqs)
+    )
+    print(f"Installation profile: {profile}", flush=True)
 
 
 def setup_installation(
@@ -438,7 +421,6 @@ def setup_installation(
     drive_url: str | None,
     asset_zip: Path | None,
     jobs: int,
-    pyrosetta_index: str,
 ) -> None:
     """Install and configure every component needed by the default campaign."""
     root = root.expanduser().resolve()
@@ -460,9 +442,9 @@ def setup_installation(
     )
     selected_drive_url = drive_url or release["google_drive_url"]
 
-    print("\n[1/7] Preparing pinned backend sources", flush=True)
+    print("\n[1/6] Preparing pinned backend sources", flush=True)
     paths = _prepare_sources(root, stack)
-    print("\n[2/7] Fetching, verifying and linking assets", flush=True)
+    print("\n[2/6] Fetching, verifying and linking assets", flush=True)
     _prepare_assets(
         root,
         asset_root,
@@ -470,11 +452,11 @@ def setup_installation(
         drive_url=selected_drive_url,
         asset_zip=asset_zip,
     )
-    print("\n[3/7] Installing local LLM/controller environment", flush=True)
+    print("\n[3/6] Installing local LLM/controller environment", flush=True)
     _install_serving(root, uv)
-    print("\n[4/7] Installing Complexa/AF2/ProteinMPNN environment", flush=True)
-    _install_complexa(root, uv, paths["proteina_complexa"])
-    print("\n[5/7] Building the recorded Foldseek and MMseqs2 revisions", flush=True)
+    print("\n[4/6] Installing Complexa/AF2/ProteinMPNN environment", flush=True)
+    complexa_python = _install_complexa(root, uv, paths["proteina_complexa"])
+    print("\n[5/6] Building the recorded Foldseek and MMseqs2 revisions", flush=True)
     prefix = paths["proteina_complexa"] / ".venv"
     components = stack["components"]
     foldseek = _install_tool(
@@ -491,13 +473,10 @@ def setup_installation(
         components["mmseqs2"]["version"],
         jobs,
     )
-    print("\n[6/7] Installing BindCraft and BoltzGen environments", flush=True)
-    _install_bindcraft(root, uv, paths["bindcraft"], pyrosetta_index)
-    _install_boltzgen(root, uv, paths["boltzgen"])
-    print("\n[7/7] Writing runtime configuration", flush=True)
-    _configure_runtime(root, asset_root, paths, foldseek, mmseqs)
+    print("\n[6/6] Writing runtime configuration", flush=True)
+    _configure_runtime(root, asset_root, paths, complexa_python, foldseek, mmseqs)
     print(
-        "\nT-REX setup completed. Create a campaign with `trex init`, then run "
-        "`trex check` before submission.",
+        "\nT-REX setup completed. Prepare a run from a checked-in campaign YAML with "
+        "`trex prepare` and submit its launch.sbatch (see README).",
         flush=True,
     )

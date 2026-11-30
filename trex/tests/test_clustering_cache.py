@@ -9,37 +9,7 @@ from trex.sequence_clusterer import SequenceClusteringResult
 from trex.success_criteria import STRICT_SUCCESS
 
 
-_PASS_METRICS = {
-    "pLDDT": STRICT_SUCCESS["pLDDT"][0] + 2.0,
-    "iPAE": STRICT_SUCCESS["iPAE"][0] - 0.05,
-    "binder_scRMSD": STRICT_SUCCESS["binder_scRMSD"][0] - 0.3,
-}
-
-
-def _pdb(path: Path, x: float = 0.0) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        f"ATOM      1  CA  GLY B   1       {x:6.3f}   0.000   0.000"
-        "  1.00  0.00           C\nEND\n"
-    )
-
-
-def _result(rid: str, pdb_path: Path, *, seq: str = "GS") -> ResultRecord:
-    return ResultRecord(
-        result_id=rid,
-        parent_ids=[],
-        target_id="t1",
-        backend_family="complexa_beam",
-        runtime_bucket_id="rb",
-        metrics=dict(_PASS_METRICS),
-        metrics_calibrated={},
-        route_lineage=[],
-        gpu_h=0.1,
-        exit_status="ok",
-        bins={},
-        artifacts={"pdb_path": str(pdb_path), "binder_sequence": seq},
-        panel_ready=False,
-    )
+from trex.tests.fixtures.clustering_cache import _PASS_METRICS, _pdb, _result  # noqa: F401
 
 
 def test_foldseek_cache_reuses_identical_effective_input(monkeypatch, tmp_path: Path):

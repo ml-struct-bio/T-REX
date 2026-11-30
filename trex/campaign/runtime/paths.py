@@ -25,13 +25,9 @@ BACKEND_PATH_ENVIRONMENT_VARIABLES: Mapping[str, str] = MappingProxyType(
         "complexa_repo": "TREX_COMPLEXA_REPO",
         "legacy_complexa_repo": "TREX_LEGACY_COMPLEXA_REPO",
         "complexa_python": "TREX_COMPLEXA_PYTHON",
-        "bindcraft_repo": "TREX_BINDCRAFT_REPO",
-        "bindcraft_env": "TREX_BINDCRAFT_ENV",
-        "boltzgen_repo": "TREX_BOLTZGEN_REPO",
-        "boltzgen_binary": "TREX_BOLTZGEN_BIN",
-        "boltzgen_cache": "TREX_BOLTZGEN_CACHE",
         "foldseek_binary": "TREX_FOLDSEEK_BIN",
         "mmseqs_binary": "TREX_MMSEQS_BIN",
+        # Local-Qwen model paths.
         "qwen_model_path": "TREX_QWEN_MODEL_PATH",
         "qwen_model_manifest": "TREX_MODEL_MANIFEST",
     }
@@ -40,7 +36,6 @@ BACKEND_PATH_ENVIRONMENT_VARIABLES: Mapping[str, str] = MappingProxyType(
 EXECUTABLE_BACKEND_PATH_FIELDS = frozenset(
     {
         "complexa_python",
-        "boltzgen_binary",
         "foldseek_binary",
         "mmseqs_binary",
     }
@@ -87,11 +82,6 @@ class RuntimePaths:
     complexa_repo: Path
     legacy_complexa_repo: Path
     complexa_python: Path
-    bindcraft_repo: Path
-    bindcraft_env: Path
-    boltzgen_repo: Path
-    boltzgen_binary: Path
-    boltzgen_cache: Path
     foldseek_binary: Path | None = None
     mmseqs_binary: Path | None = None
     qwen_model_path: Path | None = None
@@ -189,16 +179,6 @@ class RuntimePaths:
             complexa_repo,
         )
         assert legacy_complexa_repo is not None
-        bindcraft_repo = configured_path(
-            "bindcraft_repo",
-            external_root / "BindCraft",
-        )
-        assert bindcraft_repo is not None
-        boltzgen_repo = configured_path(
-            "boltzgen_repo",
-            external_root / "BoltzGen",
-        )
-        assert boltzgen_repo is not None
 
         search_path = values.get("PATH", "")
         foldseek_on_path = shutil.which("foldseek", path=search_path)
@@ -207,22 +187,7 @@ class RuntimePaths:
             "complexa_python",
             complexa_repo / ".venv" / "bin" / "python",
         )
-        bindcraft_env = configured_path(
-            "bindcraft_env",
-            bindcraft_repo / ".venv",
-        )
-        boltzgen_binary = configured_path(
-            "boltzgen_binary",
-            boltzgen_repo / ".venv" / "bin" / "boltzgen",
-        )
-        boltzgen_cache = configured_path(
-            "boltzgen_cache",
-            external_root / "checkpoints" / "boltzgen",
-        )
         assert complexa_python is not None
-        assert bindcraft_env is not None
-        assert boltzgen_binary is not None
-        assert boltzgen_cache is not None
 
         return cls(
             repo_root=repo_root,
@@ -230,11 +195,6 @@ class RuntimePaths:
             complexa_repo=complexa_repo,
             legacy_complexa_repo=legacy_complexa_repo,
             complexa_python=complexa_python,
-            bindcraft_repo=bindcraft_repo,
-            bindcraft_env=bindcraft_env,
-            boltzgen_repo=boltzgen_repo,
-            boltzgen_binary=boltzgen_binary,
-            boltzgen_cache=boltzgen_cache,
             foldseek_binary=configured_path(
                 "foldseek_binary",
                 Path(foldseek_on_path) if foldseek_on_path else None,

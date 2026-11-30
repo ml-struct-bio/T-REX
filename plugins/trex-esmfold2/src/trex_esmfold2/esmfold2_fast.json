@@ -1,0 +1,46 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "esmfold2_fast",
+  "role": "refilter",
+  "runtime_bucket_id": "rb_esmfold2_fast_v1",
+  "cost_class": "diagnostic",
+  "notes": "Fast ESMFold2 evaluation or optional campaign outer-loop selection critic; separate protocol, no automatic substitute for Full or direct gradient guidance.",
+  "setup": {},
+  "parameters": {
+    "critic_usage": {
+      "type": "enum",
+      "values": ["evaluation_only", "outer_loop_selection"],
+      "default": "evaluation_only"
+    },
+    "num_evaluations": {
+      "type": "integer",
+      "min": 1,
+      "max": 1,
+      "default": 1
+    }
+  },
+  "work_budget": {
+    "parameters": [
+      "num_evaluations"
+    ],
+    "cap": 4
+  },
+  "execution": {
+    "hard_ceiling_seconds": 604800,
+    "incremental_parse_interval_seconds": 60
+  },
+  "advisory_scores": {},
+  "source_revision": "43b4548b86762edfa747b07d5f440aad3c33acee",
+  "target_support": {
+    "min_chains": 1,
+    "max_chains": 1,
+    "conditioning": "sequence",
+    "hotspots": "not_conditioned",
+    "forbidden_surfaces": false
+  },
+  "length_range": [
+    25,
+    250
+  ],
+  "evidence_kind": "independent_evaluation"
+}

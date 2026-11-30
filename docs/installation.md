@@ -1,39 +1,39 @@
-# Installation profiles and internals
+# Installation
 
-The supported installation path is the one-command setup in the main
-[README](../README.md#1-install-t-rex-backends-and-checkpoints):
+The main [README](../README.md#installation) installs everything with one command:
 
 ```bash
 uv run --locked --python 3.12.13 --extra assets trex setup \
-  --asset-root ../T-REX-assets
+  --asset-root /absolute/path/to/T-REX-assets
 ```
 
-That command performs the source checkouts, asset verification, separate
-environment installs, Foldseek/MMseqs2 builds and runtime configuration
-described below. The remainder of this page records the individual profiles for
-audit and troubleshooting; a normal installation should not repeat them
-manually.
+`trex setup` checks out the pinned backend sources, downloads and verifies the
+assets, creates separate environments, builds Foldseek and MMseqs2 and writes
+Complexa's runtime configuration and the [installation profile](#installation-profile)
+`installation.env`. It refuses to overwrite files it did not create,
+and it can be rerun after an interruption. It does not apply the
+[runtime overlays](#runtime-overlays): do that once it has finished. This page lists
+the same steps individually, for an existing installation or for troubleshooting.
+Software versions are recorded in [reproducibility](reproducibility.md).
 
-The automatic setup keeps backend environments separate and places them inside
-the checkout so the login and compute nodes use the same installation.
+Install Git and Git LFS on login and compute nodes; backend revision checks run Git
+and may need its LFS filter. `trex setup` also needs `cmake`, a C++ compiler,
+`rustc` and `uv` 0.11.1 on Linux x86_64 (install uv into its own small venv or with
+pipx, as in the [README](../README.md#1-install-backends-tools-and-weights)). Keep
+the checkout, environments and their base Python interpreters on storage that
+compute nodes can read; the README lists the cache and download locations
+(`UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`, `CARGO_HOME`, `XDG_CACHE_HOME`) you can
+move off your home directory.
 
-Use the compatible installation profiles below. Software identities and the
-distinction between installation checks and benchmark reproduction are described
-in [reproducibility](reproducibility.md).
+## Controller and serving environment
 
-Install Git and Git LFS on both login and compute nodes. Backend revision checks
-invoke Git and may need its LFS filter even when weights were downloaded
-separately. Also make `bash`, `curl`, and the Slurm commands available. Check
-`git lfs version` inside a compute allocation as well as on the login node.
+On Linux x86_64, use an NVIDIA driver compatible with PyTorch 2.10.0's CUDA 12.8
+build and a C++ compiler. To serve a local Qwen model, the serving GPU node also
+needs a CUDA toolkit (`nvcc`): FlashInfer builds kernels on its first run. Load your
+site's CUDA module or set `CUDA_HOME`. Claude campaigns and the other steps on this
+page do not need `nvcc`.
 
-## Controller and LLM environment
-
-On Linux x86_64, use an NVIDIA driver compatible with PyTorch 2.10.0's CUDA
-12.8 build, a CUDA toolkit (`nvcc`) and a C++ compiler. FlashInfer builds kernels
-on its first run. Load your site's CUDA module or set `CUDA_HOME`; keep the
-venv and its base Python on compute-node-accessible storage.
-
-From the T-REX checkout, create a separate serving environment:
+From the T-REX checkout:
 
 ```bash
 uv --version  # must report uv 0.11.1
@@ -44,17 +44,17 @@ uv pip install --python .venv-serving/bin/python --no-deps -e .
 uv pip check --python .venv-serving/bin/python
 ```
 
-This profile pins 179 dependencies, including vLLM 0.19.0, PyTorch 2.10.0,
-Transformers 4.57.6 and NumPy 2.2.6. It is the default in `.env.example`.
-The launcher activates the environment so installed tools such as `ninja` are
-on `PATH`.
+This environment pins 179 dependencies, including vLLM 0.19.0, PyTorch 2.10.0,
+Transformers 4.57.6 and NumPy 2.2.6, and contains T-REX itself. Use it as the
+controller environment and as `llm.server.python` for local Qwen. The
+[profile manifest](../config/reproducibility/serving_environment.json) records the
+Python version, lock hash and validation scope. For Claude-only campaigns any
+Python 3.10–3.12 environment with `python -m pip install -e .` also works as the
+controller.
 
-The [profile manifest](../config/reproducibility/serving_environment.json)
-records the Python version, lock hash and validation scope.
+## Backend sources
 
-## Backend source and environments
-
-From the T-REX repository root, fetch the three pinned backend checkouts:
+From the T-REX root, fetch the pinned backend checkouts:
 
 ```bash
 mkdir -p external
@@ -64,200 +64,113 @@ git -C external/Proteina-Complexa checkout 5ae24b055d828918296f2aad63616b1f4cc0e
 git clone https://github.com/martinpacesa/BindCraft external/BindCraft
 git -C external/BindCraft checkout b971db42ba6e091afab63ccb30ae02215150a990
 git -C external/BindCraft apply "$PWD/external/patches/bindcraft-production.patch"
-git clone https://github.com/HannesStark/boltzgen external/BoltzGen
-git -C external/BoltzGen checkout 31d9d9b9c72245b4ed6fe8742d6fbf4e1a3552a0
 unset GIT_LFS_SKIP_SMUDGE
 ```
 
-The checkpoints are supplied by the asset bundle, so these commands skip
-duplicate Git LFS downloads. The BindCraft patch sets the executable permissions
-used in the study.
+The checkpoints come from the asset bundle, so these commands skip the Git LFS
+downloads. The BindCraft checkout is only the source of its bundled DSSP and
+DAlphaBall binaries: the patch sets their executable permissions, and `trex setup`
+points Complexa's `UV_DSSP_EXEC` and `UV_SC_EXEC` (and `DSSP_EXEC`, `SC_EXEC`) at them.
+No BindCraft environment is installed. BindCraft2, T-REX's supported BindCraft
+integration, is a plugin with its own checkout and environment
+([BindCraft2](../plugins/trex-bindcraft2/README.md)); the original BindCraft (v1)
+can be added as a plugin like any other method ([adding methods](adding_methods.md)).
 
-Then install each backend in its own environment:
-
-| Backend | Setup and path to configure |
-| --- | --- |
-| [Complexa](https://github.com/NVIDIA-BioNeMo/Proteina-Complexa/blob/5ae24b055d828918296f2aad63616b1f4cc0e491/README.md#installation) | Use the compatible installation profile below for generation, AF2 and ProteinMPNN. Set `TREX_COMPLEXA_REPO` and `TREX_COMPLEXA_PYTHON`. |
-| [BindCraft](https://github.com/martinpacesa/BindCraft/blob/b971db42ba6e091afab63ccb30ae02215150a990/README.md#installation) | Use the separate Python 3.10 profile below, or the upstream conda installer. Set `TREX_BINDCRAFT_REPO` and `TREX_BINDCRAFT_ENV` to the resulting environment prefix. |
-| [BoltzGen](https://github.com/HannesStark/boltzgen/blob/31d9d9b9c72245b4ed6fe8742d6fbf4e1a3552a0/README.md#installation) | Use the separate Python 3.12 profile below. Set `TREX_BOLTZGEN_REPO`, `TREX_BOLTZGEN_BIN` and `TREX_BOLTZGEN_CACHE`. Stage weights in that cache before using offline compute nodes. |
-
-Use this same public Complexa checkout for AF2/ProteinMPNN. The asset
-configuration command in the README writes both checkout paths to `.env.assets`;
-the campaign's `.env` loads them when you submit.
-
-Revision preflight verifies the `community_models/colabdesign/` and
-`community_models/ProteinMPNN/` source trees and rejects tracked changes in them.
-The Python selected by `TREX_COMPLEXA_PYTHON` runs generation, AF2 evaluation
-and ProteinMPNN; it must support all three.
-
-Backend setup may require additional upstream assets, such as BindCraft's
-DSSP, DAlphaBall and PyRosetta. Complete those installations; the T-REX path
-validator does not replace a backend's installation checks.
+The same Complexa checkout supplies the AF2 (ColabDesign) and ProteinMPNN source
+used for canonical evaluation and redesign. Revision preflight checks its
+`community_models/colabdesign/` and `community_models/ProteinMPNN/` trees and rejects
+tracked changes in them.
 
 ## Complexa, AF2 and ProteinMPNN environment
 
-From the T-REX root, install the pinned Linux x86_64 profile into a new directory:
+From the T-REX root:
 
 ```bash
 python scripts/setup_complexa_env.py \
   --repo external/Proteina-Complexa --env external/Proteina-Complexa/.venv
 ```
 
-This requires `uv==0.11.1`, installed above. It checks the backend revision,
-applies a dependency-metadata patch, installs the locked dependencies and local
-ColabDesign, and checks dependency compatibility, imports and the Complexa CLI.
-It refuses to replace an existing environment that it did not create. Select a
-new `--env` path if you already have an upstream environment, and use that path
-for `TREX_COMPLEXA_PYTHON` and Complexa's `UV_VENV` setting.
+This requires `uv` 0.11.1. It checks the backend revision, applies
+`external/patches/complexa-dependencies.patch` (dependency metadata), installs the
+locked dependencies and the local ColabDesign, and checks imports and the Complexa
+CLI. It refuses to replace an environment it did not create. The
+[profile](../config/reproducibility/complexa_environment.json) records source
+revisions, lock hashes and validation scope. The interpreter of this environment
+(`TREX_COMPLEXA_PYTHON`) runs generation, AF2 evaluation and ProteinMPNN.
 
-The [profile](../config/reproducibility/complexa_environment.json) records source
-revisions, dependency metadata, lock hashes and validation scope.
-
-Create Complexa's runtime configuration template:
+Create and fill Complexa's runtime configuration:
 
 ```bash
-(
-  cd external/Proteina-Complexa
-  source .venv/bin/activate
-  complexa init
-)
+(cd external/Proteina-Complexa && source .venv/bin/activate && complexa init)
 ```
 
-Edit `external/Proteina-Complexa/.env` before generating `env.sh`.
-Set `LOCAL_CODE_PATH` to its absolute checkout path,
-`LOCAL_DATA_PATH` to the absolute `T-REX-assets/targets` directory and
-`LOCAL_CHECKPOINT_PATH` to its `ckpts` directory. For the uv runtime, configure
-`UV_FOLDSEEK_EXEC`, `UV_MMSEQS_EXEC` and `UV_DSSP_EXEC` with absolute executable
-paths. These generate the corresponding runtime variables. `UV_SC_EXEC` is
-needed if you enable optional shape-complementarity evaluation; the default
-T-REX generation configuration uses the AF2 reward without that optional
-bioinformatics reward. Install the tools described in
-[local LLM and clustering tools](#local-llm-and-clustering-tools) and use their
-actual executable paths here. T-REX's root `.env` holds the campaign settings;
-this backend `.env` holds Complexa's runtime paths.
-
-After saving the backend `.env`, generate `env.sh`:
+Edit `external/Proteina-Complexa/.env`: set `LOCAL_CODE_PATH` to the absolute
+path of the Complexa checkout (`external/Proteina-Complexa`), `LOCAL_DATA_PATH` to
+the absolute `T-REX-assets/targets` directory, `LOCAL_CHECKPOINT_PATH` to the
+`ckpts` directory of the Complexa checkout
+(`/absolute/path/to/T-REX/external/Proteina-Complexa/ckpts`, where
+`manage_assets.py configure` links the checkpoints; not a directory of the asset
+root), and `UV_FOLDSEEK_EXEC`,
+`UV_MMSEQS_EXEC` and `UV_DSSP_EXEC` to absolute executable paths (`UV_SC_EXEC` only
+for the optional shape-complementarity reward). Then generate `env.sh`, which T-REX
+sources before generation:
 
 ```bash
-(
-  cd external/Proteina-Complexa
-  source .venv/bin/activate
-  complexa init uv
-)
+(cd external/Proteina-Complexa && source .venv/bin/activate && complexa init uv)
 ```
 
-T-REX sources this `env.sh` before generation. If you chose a different
-Complexa environment directory, use its activation script in both commands.
-
-After [asset configuration](assets.md#connect-assets-to-backend-checkouts), run
-this inside a GPU allocation with at least 64 GB host RAM:
+After [connecting the assets](assets.md#connect-assets-to-backend-checkouts), check
+the environment inside a GPU allocation with at least 64 GB host memory:
 
 ```bash
 external/Proteina-Complexa/.venv/bin/python scripts/check_complexa_env.py \
   --repo external/Proteina-Complexa --gpu \
-  --checkpoint-root ../T-REX-assets/checkpoints --report complexa-check.json
+  --checkpoint-root /absolute/path/to/T-REX-assets/checkpoints --report complexa-check.json
 ```
 
-This checks PyTorch and JAX GPU execution, companion libraries, AF2 parameter
-loading, and loading the Complexa generator and autoencoder onto the GPU. It
-does not generate a binder or validate an entire campaign. Omit `--gpu` and
-`--checkpoint-root` for dependency/import checks on a login node.
+This checks PyTorch and JAX on the GPU, AF2 parameter loading and loading the
+Complexa generator and autoencoder. It does not generate a binder. Without `--gpu`
+and `--checkpoint-root` it checks dependencies and imports only.
 
-## BindCraft environment
+## Runtime overlays
 
-From the T-REX root, use a new environment path. PyRosetta is separately licensed;
-ensure that your use is covered by its upstream license before downloading it.
-The command below uses the official quarterly release wheel index.
+`trex setup` does not apply the reviewed runtime overlays. Apply them after it has
+finished, from the T-REX root with the controller environment:
 
 ```bash
-uv venv --python 3.10.20 external/BindCraft/.venv
-uv pip sync --python external/BindCraft/.venv/bin/python \
-  config/trex/bindcraft_requirements.lock.txt \
-  --find-links https://west.rosettacommons.org/pyrosetta/quarterly/release.cxx11thread.serialization
-uv pip check --python external/BindCraft/.venv/bin/python
+python -m trex.runtime_overlays proteina_complexa external/Proteina-Complexa
 ```
 
-This profile pins 74 packages, including NumPy 1.26.4, JAX 0.6.0, Flax 0.9.0,
-Optax 0.2.8 and the recorded PyRosetta quarterly build. ColabDesign and PDBFixer
-are pinned to Git commits. The checkout supplies DSSP and DAlphaBall; verify
-that their shared-library dependencies are available on your compute nodes.
-Asset configuration supplies the AF2 parameters separately.
+Each command checks that the checkout is at the overlay's base commit and that every
+file the overlay touches is still in its recorded original state (files it adds are
+absent), applies the packaged patch after checking its hash, and then compares every
+resulting file with
+[runtime_overlays.json](../config/reproducibility/runtime_overlays.json). It prints
+`applied`, or `already_applied` when the checkout already matches. A checkout with
+other changes to those files is refused; start again from a fresh checkout at the
+base commit. The Complexa overlay records AF2 evaluation events and checkpoints in
+`src/proteinfoundation/` (see the patch table in the [README](../README.md)).
 
-T-REX isolates backend CUDA libraries from the serving toolkit. When invoking
-BindCraft directly, use its environment's library path instead of inheriting
-another toolkit's `LD_LIBRARY_PATH`.
+Revision preflight (`--verify-backend-revisions`) compares these files with the
+reviewed hashes in [campaign_stack.json](../config/reproducibility/campaign_stack.json),
+so it fails until the overlays are applied. Apply them last: `trex setup` and
+`scripts/setup_complexa_env.py` refuse a Complexa checkout with tracked changes other
+than the dependency patch, and `trex setup` refuses a BindCraft checkout whose tracked
+diff is not the production patch. The PXDesign plugin's PXDesignBench overlay is
+described in its [README](../plugins/trex-pxdesign/README.md).
 
-Set `TREX_BINDCRAFT_ENV` to the absolute path of `external/BindCraft/.venv`.
-The upstream `install_bindcraft.sh` instead creates a conda environment named
-`BindCraft`; do not run it over an existing environment you need to preserve.
-If you use that installer, pin ColabDesign as described below.
+## Checkpoints and targets
 
-## BoltzGen environment
-
-From the T-REX root:
+The [asset guide](assets.md) downloads, verifies and links every checkpoint:
 
 ```bash
-uv venv --python 3.12.13 external/BoltzGen/.venv
-uv pip sync --python external/BoltzGen/.venv/bin/python \
-  config/trex/boltzgen_requirements.lock.txt
-uv pip install --python external/BoltzGen/.venv/bin/python \
-  --no-deps -e external/BoltzGen
-uv pip check --python external/BoltzGen/.venv/bin/python
+python scripts/manage_assets.py fetch --root /absolute/path/to/T-REX-assets
+python scripts/manage_assets.py verify --root /absolute/path/to/T-REX-assets
 ```
 
-This compatible profile pins 101 dependencies plus the pinned local backend.
-It includes PyTorch 2.14.0 with CUDA 13 runtime libraries and NumPy 2.0.2;
-check driver compatibility on your GPU nodes. Set `TREX_BOLTZGEN_BIN` to the absolute
-`external/BoltzGen/.venv/bin/boltzgen` path. CUDA arithmetic alone does not
-validate BoltzGen model inference.
-
-## Check each backend environment
-
-From the T-REX root, check the environments created above:
-
-```bash
-uv pip check --python external/Proteina-Complexa/.venv/bin/python
-uv pip check --python external/BindCraft/.venv/bin/python
-uv pip check --python external/BoltzGen/.venv/bin/python
-```
-
-If you installed an environment elsewhere, replace its interpreter path with
-the one you selected. These commands can run before the campaign `.env` exists.
-
-BindCraft's upstream installer does not pin ColabDesign. In the activated
-BindCraft environment, install the recorded package source and verify its weights:
-
-```bash
-python -m pip install 'colabdesign @ git+https://github.com/sokrypton/ColabDesign.git@e31a56fe1d9b4de25c8697f3a28b75892941cc72'
-python -m pip check
-python /absolute/path/to/T-REX/scripts/manage_assets.py verify-bindcraft \
-  --python /absolute/path/to/BindCraft/environment/bin/python
-```
-
-The package supplies its own converted ProteinMPNN weights (`.pkl`) and a small
-AF2 template array; the asset bundle retains matching copies. They are distinct
-from the separate PyTorch ProteinMPNN weights (`.pt`). The verifier checks package
-metadata and file hashes without loading models. Backend inference still needs
-its own smoke test after dependency changes. Official repositories and research
-references are in [upstream citations](citations.md).
-
-## Checkpoint locations
-
-The [asset setup guide](assets.md) collects the exact checkpoint files in one
-folder and provides download, SHA256 verification and path-configuration tools:
-
-```bash
-python scripts/manage_assets.py fetch --root ../T-REX-assets
-python scripts/manage_assets.py verify --root ../T-REX-assets
-```
-
-This downloads about 52.0 GB. Use `--component targets` for target structures
-alone. Install the backend software separately as described above.
-
-Run `manage_assets.py configure` as shown in the asset guide, then copy
-[.env.example](../.env.example) to `.env` and set the executable paths. The launcher resolves
-some checkpoints relative to their backend trees; these locations must contain
-the files or symlinks to them:
+The launcher resolves these checkpoints relative to the backend trees; the
+locations must contain the files or links to them (`manage_assets.py configure`
+creates the links):
 
 | Asset | Required location |
 | --- | --- |
@@ -265,77 +178,84 @@ the files or symlinks to them:
 | Complexa autoencoder | `$TREX_COMPLEXA_REPO/ckpts/complexa_ae.ckpt` |
 | AF2 parameters | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ckpts/AF2/` |
 | ProteinMPNN weights | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ProteinMPNN/vanilla_model_weights/` |
-| BindCraft AF2 parameters | Its upstream-configured parameter directory |
-| BoltzGen weights/cache | `$TREX_BOLTZGEN_CACHE` (create and populate this directory) |
-| Qwen model snapshot | `$TREX_QWEN_MODEL_PATH` |
+| Qwen model snapshot | `T-REX-assets/checkpoints/Qwen3.6-27B-FP8` (referenced by `llm.server.model_path`) |
 
-If Complexa downloads weights elsewhere, link the two files into its `ckpts/`
-directory. Configure Complexa's own `.env` for its target-data, AF2 and tool
-paths as well; the launcher sources its `env.sh`. T-REX's `.env` configures
-the controller and does not replace backend configuration.
-
-AF2 and ProteinMPNN file names, sizes and SHA256 hashes are recorded in
+File names, sizes and SHA256 hashes are recorded in
 [af2_parameters_manifest.json](../config/reproducibility/af2_parameters_manifest.json)
 and [proteinmpnn_weights_manifest.json](../config/reproducibility/proteinmpnn_weights_manifest.json).
-The ProteinMPNN tree includes `v_48_002.pt`, `v_48_010.pt`, `v_48_020.pt` and
-`v_48_030.pt`. These assets remain under their upstream licenses.
 
-## CD45 input
-
-The included constraint is [config/targets/cd45.json](../config/targets/cd45.json).
-Its target label is `cd45`, and its recorded target ID is `05_CD45`.
-After asset configuration, set `TARGET=cd45` in the campaign `.env`.
-The generated `.env.assets` supplies `TREX_TARGET_ASSET_ROOT`; the launcher
-selects `bindcraft_targets/CD45.pdb` under that root and the included target
-constraints automatically. Explicit `TREX_TARGET_PDB` or `TREX_TARGET_CONFIG`
-values override this lookup; use them only when intentionally selecting a
-different input, as described in the [custom-target guide](../examples/custom_target/README.md).
-
-Use the CD45 structure from the study's target-data tree, with the original
-chains and residue numbering. Its expected size is 115,829 bytes and SHA256 is:
-
-```text
-ea9e068e7f44d29d51e05e639bb361015350e26b4efdf45a67f8fc62c624efaa
-```
-
-The registry and hashes are in
-[registry.json](../config/targets/registry.json) and
+The CD45 structure used by the [example](../examples/publication_campaign/README.md)
+is `T-REX-assets/targets/bindcraft_targets/CD45.pdb` (115,829 bytes, SHA256
+`ea9e068e7f44d29d51e05e639bb361015350e26b4efdf45a67f8fc62c624efaa`). The target
+registry and hashes are in [registry.json](../config/targets/registry.json) and
 [assets.sha256.json](../config/targets/assets.sha256.json).
-The exact CD45 bytes are available through the [asset collection](assets.md),
-under `targets/bindcraft_targets/CD45.pdb`. The downloader uses a public
-Complexa revision verified to contain the same bytes.
-A different PDB crop is a different input, even if it has the same target name.
 
-## Local LLM and clustering tools
+## Foldseek, MMseqs2 and Qwen
 
-The environment installed above contains vLLM 0.19.0 and PyTorch 2.10.0.
+Install [Foldseek](https://github.com/steineggerlab/foldseek) and
+[MMseqs2](https://github.com/soedinglab/MMseqs2) at the recorded revisions
+`8dc75c74ad0eddab73cfd905963d13bf74dc012b` and
+`76da68ad7577378410c075049e18666fcc94f8d1` (`trex setup` builds them into
+`external/Proteina-Complexa/.venv/bin/`). Foldseek is required for SU; MMseqs2
+provides sequence clustering for export and panels. `trex setup` builds both for
+x86-64 CPUs with AVX2 (`-DNATIVE_ARCH=0 -DHAVE_AVX2=1`, upstream's release flags),
+not for the CPU of the node that runs setup, so they run on any AVX2 compute node.
 
-Download the full
-[Qwen3.6-27B-FP8 snapshot](https://huggingface.co/Qwen/Qwen3.6-27B-FP8/tree/ec4160bf26124fa57e6451d070ee0c459a36d5b7)
-at revision `ec4160bf26124fa57e6451d070ee0c459a36d5b7`, using the Hugging Face
-CLI from the activated serving environment (skip this download if the asset
-manager has already provided the model):
+For local Qwen, the asset bundle contains the
+[Qwen3.6-27B-FP8 snapshot](https://huggingface.co/Qwen/Qwen3.6-27B-FP8/tree/ec4160bf26124fa57e6451d070ee0c459a36d5b7).
+To download it separately, from the serving environment:
 
 ```bash
-source .venv-serving/bin/activate
 hf download Qwen/Qwen3.6-27B-FP8 \
   --revision ec4160bf26124fa57e6451d070ee0c459a36d5b7 \
   --local-dir /absolute/path/to/Qwen3.6-27B-FP8
 ```
 
-Set `TREX_QWEN_MODEL_PATH` to that directory and keep the included
-[model manifest](../config/trex/qwen3_6_27b_fp8_model_manifest.json).
-The Slurm script starts the server automatically with context length 65,536,
-GPU-memory utilization 0.90 and thinking disabled.
-The first startup compiles GPU kernels and can take several minutes; subsequent
-starts reuse the compiled cache. Startup logs are saved in the campaign archive.
+The run starts vLLM on the serving GPU with the campaign's `llm.server` settings
+(the example uses `max_model_len` 131072 and GPU memory utilization 0.9). The first
+start compiles GPU kernels and can take several minutes; the server log is saved in
+the run archive. The local Qwen example enables multi-token prediction with
+`llm.server.mtp: true` for the pinned Qwen3.6-27B-FP8 checkpoint and vLLM 0.19.0.
+The server drafts up to three tokens per step and verifies them with Qwen.
+Set `mtp: false` or omit the key for standard decoding. This setting applies
+only to the server T-REX starts and does not set either role's thinking effort.
 
-Install [Foldseek](https://github.com/steineggerlab/foldseek) and
-[MMseqs2](https://github.com/soedinglab/MMseqs2), then set their absolute
-executable paths in `TREX_FOLDSEEK_BIN` and `TREX_MMSEQS_BIN`.
-Recorded versions are `8dc75c74ad0eddab73cfd905963d13bf74dc012b` and
-`76da68ad7577378410c075049e18666fcc94f8d1`, respectively.
-Foldseek is required for structural uniqueness; MMseqs2 provides sequence
-diversity and is also used by the panel command.
+## Installation profile
 
-Continue with [CD45 configuration, preflight and Slurm submission](slurm.md).
+`trex setup` writes `.env.assets` (asset and checkout paths) and `installation.env`
+in the checkout. `trex prepare --installation-profile` reads an installation
+profile, not `.env.assets`. `installation.env` is one, with the backend paths setup
+installed:
+
+| Key | Path |
+|---|---|
+| `TREX_COMPLEXA_REPO`, `TREX_LEGACY_COMPLEXA_REPO` | `<checkout>/external/Proteina-Complexa` |
+| `TREX_COMPLEXA_PYTHON` | `<checkout>/external/Proteina-Complexa/.venv/bin/python` |
+| `TREX_FOLDSEEK_BIN`, `TREX_MMSEQS_BIN` | `<checkout>/external/Proteina-Complexa/.venv/bin/foldseek`, `.../mmseqs` |
+
+Its first line marks it as managed by `trex setup`: a rerun of setup regenerates it,
+and setup refuses to overwrite an `installation.env` without that line. Git
+ignores it, so it does not make the checkout dirty for `trex prepare`. Copy it to
+add keys, for example `TREX_CLAUDE_BINARY` and `TMPDIR`; without `trex setup`,
+start from
+[installation.env.example](../examples/publication_campaign/installation.env.example).
+
+See [installation profile](running.md#installation-profile) for the other
+keys.
+
+## Check the installation
+
+`trex-validate` checks the target assets, the backend environments and the reviewed
+runtime overlays for one target. It needs no GPU and makes no LLM call. Run it from
+the checkout with the controller environment active:
+
+```bash
+set -a; source installation.env; set +a
+trex-validate --target cd45 --asset-root /absolute/path/to/T-REX-assets/targets \
+  --enabled-families complexa_beam,proteinmpnn_redesign,structure_refilter \
+  --require-backends --verify-backend-revisions
+```
+
+It lists each check and ends with `Preflight passed.`; `--json` prints the same
+report as JSON. `--verify-checkpoint-content` also rehashes the checkpoint files
+(slower).

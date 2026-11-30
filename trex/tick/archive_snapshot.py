@@ -6,19 +6,28 @@ typed snapshot and explicitly decide when any derived records are persisted.
 """
 
 from __future__ import annotations
+from ..schemas import launch_status_is_selected
+from ..dispatch_outcomes import is_dispatch_deferred, dispatch_recorded_reason
+from ..execution.artifact_paths import WORKER_RECEIPT_NAME, artifact_directory
+from ..schemas import hypothesis_matches_target
 
-import statistics
+from copy import deepcopy
+import json
+import time
+from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence, TypedDict
 
 from ..archive import Archive
+# index_actions_by_spawned_result lives in evidence.attribution; re-exported here.
+from ..evidence.attribution import index_actions_by_spawned_result
 from ..schemas import (
     ActionCandidate,
     DispatchRecord,
     EvidenceSummary,
     HypothesisCard,
     LLMCallRecord,
-    LLMHealthSummary,
+
     LaunchDecision,
     ResultRecord,
     SupervisorDecision,
@@ -37,10 +46,10 @@ class TickTrajectoryEntry(TypedDict):
     """Bounded prior-tick context shown to the Planner."""
 
     tick_id: str
-    state_label: str
+    planner_assessment: dict | None
     strict_count: int
     run_su_count: int
-    run_su_count_delta: int
+    run_su_count_delta: int | None
     near_miss_count: int
     n_launches: int
     dominant_family: str | None
@@ -54,7 +63,6 @@ class TickArchiveSnapshot:
     target_results: tuple[ResultRecord, ...]
     actions: tuple[ActionCandidate, ...]
     latest_target_hypotheses: tuple[HypothesisCard, ...]
-    lifecycle_hypotheses: tuple[HypothesisCard, ...]
     active_hypotheses: tuple[HypothesisCard, ...]
     evidence_records: tuple[EvidenceSummary, ...]
     prior_target_evidence: tuple[EvidenceSummary, ...]
@@ -74,35 +82,12 @@ class WarmstartCoverage:
     seen: bool
 
 
-def index_actions_by_spawned_result(
-    actions: Sequence[ActionCandidate],
-    results: Sequence[ResultRecord],
-) -> dict[str, ActionCandidate]:
-    """Map result IDs to their immediate archived candidate parent.
-
-    Archives without ActionCandidate records produce an empty mapping, allowing
-    the reducer to use family-level recipe signatures.
-    """
-
-    action_by_candidate_id = {
-        action.candidate_id: action for action in actions
-    }
-    spawning_action_by_result_id: dict[str, ActionCandidate] = {}
-    for result in results:
-        for parent_id in result.parent_ids:
-            spawning_action = action_by_candidate_id.get(parent_id)
-            if spawning_action is not None:
-                spawning_action_by_result_id[result.result_id] = spawning_action
-                break
-    return spawning_action_by_result_id
-
-
 def _target_hypothesis_views(
     hypotheses: Sequence[HypothesisCard],
     *,
     target_id: str,
+    archive_target_id: str | None = None,
 ) -> tuple[
-    tuple[HypothesisCard, ...],
     tuple[HypothesisCard, ...],
     tuple[HypothesisCard, ...],
 ]:
@@ -110,7 +95,7 @@ def _target_hypothesis_views(
 
     latest_by_id: dict[str, tuple[int, HypothesisCard]] = {}
     for archive_index, hypothesis in enumerate(hypotheses):
-        if hypothesis.target_id == target_id:
+        if hypothesis_matches_target(hypothesis, target_id, archive_target_id=archive_target_id):
             latest_by_id[hypothesis.hypothesis_id] = (
                 archive_index,
                 hypothesis,
@@ -120,63 +105,50 @@ def _target_hypothesis_views(
         hypothesis for _, hypothesis in latest_by_id.values()
     )
 
-    def _ordered(allowed_statuses: set[str]) -> tuple[HypothesisCard, ...]:
-        selected = [
-            hypothesis
-            for _, hypothesis in latest_by_id.values()
-            if hypothesis.status in allowed_statuses
-        ]
-        selected.sort(
-            key=lambda hypothesis: (
-                hypothesis.status == "active",
-                latest_by_id[hypothesis.hypothesis_id][0],
-                hypothesis.tick_created,
-            ),
-            reverse=True,
-        )
-        return tuple(selected)
-
-    lifecycle_hypotheses = _ordered({"active"})
-    active_hypotheses = _ordered(
-        {"active", "supported", "contradicted"}
-    )[:8]
-    return (
-        latest_target_hypotheses,
-        lifecycle_hypotheses,
-        active_hypotheses,
-    )
+    ordered = sorted(latest_by_id.values(),
+                     key=lambda item: (item[0], item[1].tick_created), reverse=True)
+    return latest_target_hypotheses, tuple(card for _, card in ordered[:8])
 
 
 def load_tick_archive_snapshot(
     archive: Archive,
     target_id: str,
+    *,
+    borrow_history: bool = False,
 ) -> TickArchiveSnapshot:
-    """Load every pre-tick archive stream needed by ``run_live_tick`` once."""
+    """Load pre-tick inputs; the live tick only reads prior evidence and call records.
 
+    Other callers get independently mutable records by default. Result records
+    always belong to the caller because clustering annotates their bins.
+    """
+    from ..campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    # Zero-cost restart-recovery marker rows (written by recoveries before the
+    # sidecar index) are not results; under campaign profiles they never enter
+    # evidence windows, strategy feedback or method health.
     target_results = tuple(
         result
         for result in archive.iter_records(ResultRecord)
         if result.target_id == target_id
+        and not (result.bins or {}).get("recovered_dispatch_id")
     )
     actions = tuple(archive.iter_records(ActionCandidate))
     hypotheses = tuple(archive.iter_records(HypothesisCard))
     (
         latest_target_hypotheses,
-        lifecycle_hypotheses,
         active_hypotheses,
-    ) = _target_hypothesis_views(hypotheses, target_id=target_id)
+    ) = _target_hypothesis_views(hypotheses, target_id=target_id, archive_target_id=archive.hypothesis_target_id)
     launched_decisions = tuple(
         decision
         for decision in archive.iter_records(LaunchDecision)
-        if decision.status == "launched"
+        if launch_status_is_selected(decision.status)
     )
-    evidence_records = tuple(archive.iter_records(EvidenceSummary))
+    evidence_records = tuple(archive.iter_records(EvidenceSummary, copy_records=not borrow_history))
 
     return TickArchiveSnapshot(
         target_results=target_results,
         actions=actions,
         latest_target_hypotheses=latest_target_hypotheses,
-        lifecycle_hypotheses=lifecycle_hypotheses,
         active_hypotheses=active_hypotheses,
         evidence_records=evidence_records,
         prior_target_evidence=tuple(
@@ -189,7 +161,7 @@ def load_tick_archive_snapshot(
         supervisor_decisions=tuple(
             archive.iter_records(SupervisorDecision)
         ),
-        llm_call_records=tuple(archive.iter_records(LLMCallRecord)),
+        llm_call_records=tuple(archive.iter_records(LLMCallRecord, copy_records=not borrow_history)),
         spawning_action_by_result_id=index_actions_by_spawned_result(
             actions,
             target_results,
@@ -233,6 +205,8 @@ def build_recent_tick_trajectory(
     actions: Sequence[ActionCandidate],
     dispatch_records: Sequence[DispatchRecord],
     max_ticks: int = 20,
+    llm_call_records: Sequence[LLMCallRecord] = (),
+    archive_id: str | None = None,
 ) -> tuple[TickTrajectoryEntry, ...]:
     """Build bounded state/family/config history from realized dispatches."""
 
@@ -249,12 +223,14 @@ def build_recent_tick_trajectory(
                 action
             )
 
+    from ..state_assessment import for_evidence, index_calls_by_evidence
+    calls_by_ref = index_calls_by_evidence(llm_call_records) if archive_id and prior_evidence else {}
     trajectory: list[TickTrajectoryEntry] = []
     for evidence in prior_evidence[-max_ticks:]:
         launches: list[TrajectoryLaunch] = []
         for action in started_actions_by_tick.get(evidence.tick_id, []):
             config_delta = action.config_delta or {}
-            key_knobs = sorted(config_delta)[:5]
+            key_knobs = sorted(config_delta)
             launches.append({
                 "family": action.method_family,
                 "key_knobs": key_knobs,
@@ -272,9 +248,10 @@ def build_recent_tick_trajectory(
             if family_counts
             else None
         )
+        assessment = for_evidence(evidence, archive_id, calls_by_ref=calls_by_ref) if archive_id else None
         trajectory.append({
             "tick_id": evidence.tick_id,
-            "state_label": evidence.state_label,
+            "planner_assessment": assessment,
             "strict_count": evidence.strict_count,
             "run_su_count": evidence.run_su_count,
             "run_su_count_delta": evidence.run_su_count_delta,
@@ -286,86 +263,106 @@ def build_recent_tick_trajectory(
     return tuple(trajectory)
 
 
-def recent_fallback_rate(
-    llm_call_records: Sequence[LLMCallRecord],
-    *,
-    window: int = 4,
-) -> float:
-    """Return the recent fraction of fallback or non-OK LLM calls."""
+def build_work_records(actions, dispatch_records, launches=(), *, selected_candidate_ids=None, now=None,
+                                    interrupted_candidate_ids=(), current_work=None):
+    """Bounded action/dispatch/receipt join; incomplete work is not an outcome.
 
-    if not llm_call_records:
-        return 0.0
-    recent = llm_call_records[-window:]
-    fallback_count = sum(
-        1
-        for call in recent
-        if call.fallback_triggered or call.parse_status != "ok"
-    )
-    return fallback_count / max(1, len(recent))
+    Keep the proposed config distinct from the adapter's effective launch config.
+    A historical 'started' event alone does not establish current liveness.
+    """
+    now = time.time() if now is None else now
+    from ..execution.worker_accounting import dispatch_launch_key
+    dispatch_records = list(dispatch_records)
+    dispatches = {d.candidate_id: d for d in dispatch_records}
+    dispatch_by_id = {d.dispatch_id: d for d in dispatch_records}
+    selected = {d.candidate_id for d in launches if launch_status_is_selected(d.status)}
+    interrupted_candidate_ids = set(interrupted_candidate_ids)
+    current = (current_work or {}).get("items", {})
+    by_id = {a.candidate_id: a for a in actions}
+    current_ids = [cid for cid, item in current.items()
+                   if item.get("status") in {"running", "queued"}]
+    recent_ids = list(by_id) if selected_candidate_ids is None else list(selected_candidate_ids)
+    ordered = list(dict.fromkeys([*current_ids, *recent_ids]))
+    rows = []
+    for cid in ordered:
+        action = by_id.get(cid)
+        if action is None:
+            item = current.get(cid, {})
+            rows.append({"candidate_id": cid,
+                         **({"current_status": item["status"]} if item.get("status") else {}),
+                         "family": item.get("family"),
+                         **({"dispatch_id": item["dispatch_id"]}
+                            if item.get("dispatch_id") else {}),
+                         **({"execution": {"worker_launch_key": item["worker_launch_key"], "identity_status": "recorded"}}
+                            if item.get("worker_launch_key") else {}),
+                         "state": "source_unavailable", "requested_config": None})
+            continue
+        row = {"candidate_id": action.candidate_id, "family": action.method_family,
+               "requested_config": deepcopy(action.config_delta),
+               "state": "selected_not_started" if action.candidate_id in selected else "proposed"}
+        dispatch = dispatches.get(action.candidate_id)
+        current_dispatch_id = current.get(action.candidate_id, {}).get("dispatch_id")
+        if current_dispatch_id:
+            dispatch = dispatch_by_id.get(current_dispatch_id)
+            if dispatch is not None and dispatch.candidate_id != action.candidate_id:
+                dispatch = None
+            if dispatch is None:
+                row.update(dispatch_id=current_dispatch_id, state="dispatch_record_unavailable")
+        if dispatch is not None:
+            row["dispatch_id"] = dispatch.dispatch_id
+            execution_key = dispatch_launch_key(dispatch)
+            if execution_key:
+                row["execution"] = {"worker_launch_key": execution_key, "identity_status": "recorded"}
+            row["system_reason"] = deepcopy(dispatch_recorded_reason(dispatch))
+            row["state"] = (
+                "dispatch_deferred" if is_dispatch_deferred(dispatch) else
+                "started_completion_unknown" if dispatch.status == "started" else "failed"
+            )
+            progress = getattr(dispatch, "progress_path", None)
+            output = getattr(dispatch, "output_dir", None)
+            directory = artifact_directory(output_dir=output, progress_path=progress)
+            if directory is not None and not is_dispatch_deferred(dispatch):
+                for name in ("launch_configuration.json", WORKER_RECEIPT_NAME):
+                    path = directory / name
+                    try:
+                        if path.stat().st_size > 65536:
+                            continue
+                        data = json.loads(path.read_text())
+                        if not isinstance(data, dict) or data.get("candidate_id") != action.candidate_id:
+                            continue
+                        if name == "launch_configuration.json":
+                            if execution_key is None or data.get("worker_launch_key") != execution_key:
+                                continue
+                            row["effective_config"] = data.get("effective_config", {})
+                            if "phase_workload" in data:
+                                row["phase_workload"] = data["phase_workload"]
+                        elif (isinstance(data.get("dispatch_record"), dict)
+                              and (data["dispatch_record"].get("dispatch_id") == dispatch.dispatch_id
+                                   or (execution_key is not None and data.get("worker_launch_key") == execution_key))
+                              and data.get("started_at") == getattr(dispatch, "worker_started_at", None)
+                              and data.get("started_at") is not None):
+                            code = data.get("return_code")
+                            if type(code) is int and dispatch.status == "started":
+                                row["state"] = "completed" if code == 0 else "failed"
+                            elif dispatch.status == "started" and 0 <= now - float(data.get("observed_at", 0)) <= 120:
+                                row["state"] = "running_at_last_observation"
+                            row["observed_at"] = data.get("observed_at")
+                    except (OSError, ValueError, TypeError):
+                        continue
+            if action.candidate_id in interrupted_candidate_ids:
+                row["state"] = "operator_interrupted"
+        if action.candidate_id in current:
+            item = current[action.candidate_id]
+            row["current_status"] = item["status"]
+            if item.get("worker_launch_key"):
+                row["execution"] = {"worker_launch_key": item["worker_launch_key"], "identity_status": "recorded"}
+        rows.append(row)
+    return {"scope": "current_controller_work_and_recent_archived_actions",
+            "current_observed_at": (current_work or {}).get("observed_at"),
+            "total_actions": len(actions), "omitted_actions": max(0, len(actions) - sum(r["candidate_id"] in by_id for r in rows)),
+            "interpretation": "Current rows come first; historical candidate selection is explicit. current_status is Controller worker occupancy or queue membership at current_observed_at, not GPU utilization. state is separately recorded dispatch/receipt evidence. No Controller snapshot means current status is unknown. Latest recorded dispatch per shown candidate; older events remain in the archive and prior summary snapshots. system_reason belongs to that dispatch_id. Missing configurations are unknown, not untried. Proposed/selected/deferred work is not tested work. A deferral is not a failed experiment. Completion is process completion, not scientific success.",
+            "entries": rows}
 
-
-def summarize_llm_health(
-    llm_call_records: Sequence[LLMCallRecord],
-    model: str,
-    *,
-    window: int = 12,
-) -> LLMHealthSummary:
-    """Summarize recent archived LLM calls for evidence telemetry."""
-
-    if not llm_call_records:
-        return LLMHealthSummary(
-            model=model,
-            last_calls_window=[],
-            parse_fail_rate=0.0,
-            schema_fail_rate=0.0,
-            timeout_count=0,
-            median_latency_s=0.0,
-        )
-
-    recent = llm_call_records[-max(1, int(window)):]
-    status_window: list[str] = []
-    for call in recent:
-        status = str(call.parse_status or "parse_fail")
-        if status == "ok" and call.abstain:
-            status = "abstain"
-        elif (
-            status == "ok"
-            and call.confidence is not None
-            and call.confidence < 0.35
-        ):
-            status = "low_conf"
-        status_window.append(status)
-    latencies = [
-        float(call.latency_s)
-        for call in recent
-        if (
-            isinstance(call.latency_s, (int, float))
-            and call.latency_s >= 0.0
-        )
-    ]
-    sample_count = max(1, len(recent))
-    return LLMHealthSummary(
-        model=model,
-        last_calls_window=status_window,  # type: ignore[arg-type]
-        parse_fail_rate=round(
-            sum(
-                1 for call in recent if call.parse_status == "parse_fail"
-            ) / sample_count,
-            4,
-        ),
-        schema_fail_rate=round(
-            sum(
-                1 for call in recent if call.parse_status == "schema_fail"
-            ) / sample_count,
-            4,
-        ),
-        timeout_count=sum(
-            1 for call in recent if call.parse_status == "timeout"
-        ),
-        median_latency_s=(
-            round(statistics.median(latencies), 3) if latencies else 0.0
-        ),
-    )
 
 
 __all__ = [
@@ -376,7 +373,6 @@ __all__ = [
     "build_recent_tick_trajectory",
     "index_actions_by_spawned_result",
     "load_tick_archive_snapshot",
-    "recent_fallback_rate",
     "resolve_warmstart_coverage",
-    "summarize_llm_health",
+
 ]

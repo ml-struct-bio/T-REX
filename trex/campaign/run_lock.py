@@ -9,8 +9,19 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from .config import CampaignPreflightError
+
 
 CAMPAIGN_RUN_LOCK_NAME = ".campaign_run.lock"
+
+
+def _lock_holder(lock_path: Path) -> str:
+    """The line the holding launcher wrote (pid=, host=, slurm_job_id=)."""
+    try:
+        lines = lock_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        return f"unknown (lock file unreadable: {type(exc).__name__})"
+    return lines[0].strip()[:200] if lines and lines[0].strip() else "unknown (no holder line recorded)"
 
 
 @contextmanager
@@ -24,8 +35,11 @@ def campaign_run_lock(archive_root: Path) -> Iterator[Path]:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise OSError(
-                f"campaign archive already has an active launcher: {archive_root}"
+            # Exit 4 (CampaignPreflightError), which the launch restart loop does not
+            # restart; the running campaign keeps its lock either way.
+            raise CampaignPreflightError(
+                f"campaign archive already has an active launcher: {archive_root} "
+                f"(held by {_lock_holder(lock_path)})"
             ) from exc
         os.ftruncate(descriptor, 0)
         os.write(

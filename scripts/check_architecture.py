@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
-LOWER_LAYER_PACKAGES = ("backends", "evidence", "execution", "selection", "tick")
+LOWER_LAYER_PACKAGES = ("backends", "evidence", "execution", "tick")
 FORBIDDEN_DEPENDENCIES = {"trex.controller", "trex.live_tick"}
 PUBLICATION_DATA_DIRECTORIES = (
     "config/targets",
@@ -20,6 +21,11 @@ PUBLICATION_DATA_DIRECTORIES = (
     "config/reproducibility",
     "external/patches",
 )
+# Packaged files with no source-tree copy: runtime data the package alone reads.
+PACKAGE_ONLY_PUBLICATION_DATA = frozenset({
+    "config/trex/arcrefine_search.json",
+    "config/trex/runtime_reference_v1.json",
+})
 
 
 def _absolute_import(module_path: Path, node: ast.ImportFrom) -> str:
@@ -77,13 +83,30 @@ def publication_data_violations() -> list[str]:
                 violations.append(f"missing packaged publication data: {relative_directory}/{source_path.name}")
             elif packaged_path.read_bytes() != source_path.read_bytes():
                 violations.append(f"stale packaged publication data: {relative_directory}/{source_path.name}")
-    source_snapshot = REPOSITORY_ROOT / "docs" / "all_prompts_snapshot.txt"
-    packaged_snapshot = packaged_root / "docs" / "all_prompts_snapshot.txt"
-    if not packaged_snapshot.is_file():
+        # The other direction: a packaged file without its source-tree copy must be allowlisted.
+        for packaged_path in sorted(packaged_directory.glob("*")):
+            relative = f"{relative_directory}/{packaged_path.name}"
+            if (packaged_path.is_file() and not (source_directory / packaged_path.name).is_file()
+                    and relative not in PACKAGE_ONLY_PUBLICATION_DATA):
+                violations.append(f"packaged publication data without a source copy: {relative}")
+    for relative in sorted(PACKAGE_ONLY_PUBLICATION_DATA):
+        if not (packaged_root / relative).is_file():
+            violations.append(f"stale package-only allowlist entry (no packaged file): {relative}")
+        elif (REPOSITORY_ROOT / relative).is_file():
+            violations.append(f"package-only allowlist entry has a source copy: {relative}")
+    if not (packaged_root / "docs" / "all_prompts_snapshot.txt").is_file():
         violations.append("missing packaged publication data: docs/all_prompts_snapshot.txt")
-    elif packaged_snapshot.read_bytes() != source_snapshot.read_bytes():
-        violations.append("stale packaged publication data: docs/all_prompts_snapshot.txt")
     return violations
+
+
+def _snapshot_discovery() -> dict[str, str]:
+    """Plugin discovery the checked-in prompt snapshot is rendered with (scripts/all_prompts.py)."""
+    spec = importlib.util.spec_from_file_location(
+        "trex_docs_all_prompts", REPOSITORY_ROOT / "scripts" / "all_prompts.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return dict(module.SNAPSHOT_DISCOVERY)
 
 
 def main() -> int:
@@ -92,9 +115,11 @@ def main() -> int:
     errors.extend(f"temporary patch artifact: {path}" for path in temporary_artifacts())
 
     os.environ.pop("TREX_CROSS_CAMPAIGN_MEMORY", None)
+    # Render with the snapshot's own plugin set, not whichever plugins are installed.
+    os.environ.update(_snapshot_discovery())
     from trex.prompt_catalog import render_prompt_catalog
 
-    prompt_snapshot = REPOSITORY_ROOT / "docs" / "all_prompts_snapshot.txt"
+    prompt_snapshot = REPOSITORY_ROOT / "trex" / "data" / "docs" / "all_prompts_snapshot.txt"
     expected_prompt_snapshot = render_prompt_catalog(
         ("planner", "supervisor", "critic")
     )
@@ -102,8 +127,8 @@ def main() -> int:
         errors.append(f"missing prompt snapshot: {prompt_snapshot}")
     elif prompt_snapshot.read_text() != expected_prompt_snapshot:
         errors.append(
-            "docs/all_prompts_snapshot.txt is stale; regenerate with "
-            "python docs/all_prompts.py"
+            "trex/data/docs/all_prompts_snapshot.txt is stale; regenerate with "
+            "python scripts/all_prompts.py > trex/data/docs/all_prompts_snapshot.txt"
         )
 
     if errors:

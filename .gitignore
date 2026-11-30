@@ -16,7 +16,8 @@ dist/
 /reviews/
 .env
 .env.*
-!.env.example
+# Installation profile written by `trex setup` (an untracked file would block `trex prepare`)
+/installation.env
 *.key
 *.pem
 
@@ -53,3 +54,14 @@ checkpoints/
 !examples/analysis_demo/toy.pdb
 /demo-output/
 /demo-export/
+
+# Generated controller dependency export
+.controller-requirements.txt
+
+# Local test-environment symlink
+.venv
+
+# Slurm stdout/stderr written into the checkout (e.g. --output=trex-suite-%j.log)
+slurm-*.out
+*.log
+!trex/tests/fixtures/**/*.log

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trex-guideflip"
+version = "0.1.0"
+description = "Operator-installed guideflip method adapter for T-REX"
+requires-python = ">=3.10"
+dependencies = ["trex-binder-design>=0.1.3"]
+
+[project.entry-points."trex.backends"]
+guideflip = "trex_guideflip.adapter:create_adapter"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+trex_guideflip = ["*.json"]

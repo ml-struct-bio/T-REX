@@ -1,0 +1,57 @@
+{
+  "optional": {
+    "observations": {
+      "protenix_target_comparison": {
+        "kind": "complex_prediction",
+        "lane": "optional",
+        "config": {
+          "attempt_cap_s": 1800,
+          "sample_models": [
+            "protenix_mini_default_v0.5.0"
+          ],
+          "sample_seeds": [
+            101
+          ],
+          "target_panel": {
+            "schema": "trex.target-panel.v1",
+            "reference_state": "reference",
+            "states": [
+              {
+                "id": "reference",
+                "role": "on_target",
+                "scope": "REPLACE_WITH_CONSTRUCT_SCOPE",
+                "note": "REPLACE_WITH_STATE_SPECIFIC_MODEL_LIMITATIONS",
+                "source": {
+                  "path": "/absolute/path/to/reference.pdb",
+                  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                },
+                "chains": [
+                  [
+                    "A",
+                    "ACDEFGHIKLMNPQRSTVWY"
+                  ]
+                ]
+              },
+              {
+                "id": "comparison",
+                "role": "counter_target",
+                "scope": "REPLACE_WITH_CONSTRUCT_SCOPE",
+                "note": "REPLACE_WITH_STATE_SPECIFIC_MODEL_LIMITATIONS",
+                "source": {
+                  "path": "/absolute/path/to/comparison.pdb",
+                  "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                },
+                "chains": [
+                  [
+                    "A",
+                    "ACDEFGHIKLMNPQRSTVWY"
+                  ]
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

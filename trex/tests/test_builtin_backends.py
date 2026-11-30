@@ -8,8 +8,6 @@ from pathlib import Path
 import pytest
 
 from trex.backends.af2 import prepare_af2_refilter_launch
-from trex.backends.bindcraft import prepare_bindcraft_launch
-from trex.backends.boltzgen import prepare_boltzgen_launch, write_boltzgen_yaml
 from trex.backends.complexa import (
     build_complexa_overrides,
     build_complexa_shell_command,
@@ -163,57 +161,15 @@ def test_complexa_shell_boundary_quotes_paths_and_override_values() -> None:
     assert "'++generation.task_name=target with space'" in command
 
 
-def test_controller_keeps_legacy_private_builder_aliases() -> None:
-    from trex import controller
-
-    assert controller._complexa_canonical_af2_overrides is canonical_af2_overrides
-    assert controller._complexa_refinement_overrides is refinement_overrides
-
-
-def test_bindcraft_builder_writes_reviewable_inputs_and_direct_argv(
-    tmp_path: Path,
-) -> None:
-    repo = tmp_path / "BindCraft"
-    advanced_dir = repo / "settings_advanced"
-    advanced_dir.mkdir(parents=True)
-    (repo / "settings_filters").mkdir()
-    (advanced_dir / "default_4stage_multimer_mpnn_hardtarget.json").write_text(
-        '{"soft_iterations": 50, "mpnn_fix_interface": false}'
-    )
-    output = tmp_path / "worker"
-
-    launch = prepare_bindcraft_launch(
-        output_dir=output,
-        repo=repo,
-        environment_root=tmp_path / "bindcraft-env",
-        target_id="target-1",
-        target_pdb="/inputs/target.pdb",
-        hotspots="A10,A20",
-        chains="A",
-        default_lengths=(50, 100),
-        config_delta={
-            "target_length_min": 120,
-            "target_length_max": 80,
-            "max_trajectories": 6,
-            "soft_iterations": 75.9,
-            "mpnn_fix_interface": 1,
-        },
-    )
-
-    settings = json.loads(launch.settings_path.read_text())
-    advanced = json.loads(launch.advanced_path.read_text())
-    assert settings["lengths"] == [80, 120]
-    assert settings["number_of_final_designs"] == 6
-    assert settings["target_hotspot_residues"] == "A10,A20"
-    assert advanced["soft_iterations"] == 75
-    assert advanced["mpnn_fix_interface"] is True
-    assert launch.argv[0].endswith("bindcraft-env/bin/python")
-    assert tuple(launch.argv[-2:]) == ("--advanced", str(launch.advanced_path))
-
-
+@pytest.mark.parametrize("goal,observation", [
+    ("structural_campaign", "canonical_af2_binder_aligned"),
+    pytest.param("structural_campaign", "native_af2", marks=pytest.mark.native_library),  # native seed derivation
+])
 def test_af2_refilter_builder_preserves_scientific_parameters_and_seed(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch, goal, observation,
 ) -> None:
+    monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", goal)
+    monkeypatch.setenv("TREX_CANONICAL_OBSERVATION_PROFILE", observation)
     common = dict(
         output_dir=tmp_path / "af2",
         parent_pdb=tmp_path / "parent.pdb",
@@ -232,6 +188,7 @@ def test_af2_refilter_builder_preserves_scientific_parameters_and_seed(
         },
     )
 
+    _write_numbered_pdb(common["parent_pdb"], [("A", 1, ""), ("C", 1, ""), ("D", 1, "")])
     first = prepare_af2_refilter_launch(**common, campaign_seed=41)
     repeated = prepare_af2_refilter_launch(**common, campaign_seed=41)
     replicate = prepare_af2_refilter_launch(**common, campaign_seed=42)
@@ -242,79 +199,15 @@ def test_af2_refilter_builder_preserves_scientific_parameters_and_seed(
     assert _argument(first.argv, "--num-recycles") == "5"
     assert _argument(first.argv, "--use-initial-guess") == "0"
     assert _argument(first.argv, "--seed") == _argument(repeated.argv, "--seed")
-    assert _argument(first.argv, "--seed") != _argument(replicate.argv, "--seed")
+    if observation == "native_af2":
+        # Native library seeding: derived from the candidate and the campaign seed.
+        assert _argument(first.argv, "--seed") != _argument(replicate.argv, "--seed")
+    else:
+        # Campaign pair: every canonical evaluation uses the frozen evaluator seed 0.
+        assert {_argument(launch.argv, "--seed") for launch in (first, repeated, replicate)} == {"0"}
     assert first.environment["CUDA_VISIBLE_DEVICES"] == "2"
     assert first.environment["XLA_PYTHON_CLIENT_PREALLOCATE"] == "false"
     assert first.environment["PYTHONPATH"].startswith(f"{tmp_path / 'T-REX'}:")
-
-
-def test_boltzgen_spec_maps_raw_residues_to_chain_local_positions(
-    tmp_path: Path,
-) -> None:
-    target_pdb = tmp_path / "target.pdb"
-    _write_numbered_pdb(
-        target_pdb,
-        [("A", 10, ""), ("A", 20, ""), ("A", 20, "A"), ("A", 30, "")],
-    )
-
-    spec_path = write_boltzgen_yaml(
-        tmp_path / "worker",
-        "target-1",
-        str(target_pdb),
-        ["A10", "A30"],
-        ["A"],
-        "B",
-        (60, 90),
-    )
-
-    spec = spec_path.read_text()
-    assert "sequence: 60..90" in spec
-    assert 'binding: "1,4"' in spec
-    assert 'structure_groups: "all"' in spec
-
-
-def test_boltzgen_builder_exposes_command_output_and_offline_cache(
-    tmp_path: Path,
-) -> None:
-    target_pdb = tmp_path / "target.pdb"
-    _write_numbered_pdb(target_pdb, [("A", 10, "")])
-    cache = tmp_path / "cache"
-    cache.mkdir()
-    output = tmp_path / "worker"
-
-    launch = prepare_boltzgen_launch(
-        output_dir=output,
-        target_id="target-1",
-        target_pdb=str(target_pdb),
-        hotspots=["A10"],
-        chain_ids=["A"],
-        binder_chain="B",
-        length_range=(50, 100),
-        gpu_id="3",
-        binary=tmp_path / "boltzgen-env/bin/boltzgen",
-        repo=tmp_path / "BoltzGen",
-        cache=cache,
-        config_delta={
-            "protocol": "protein-anything",
-            "num_designs": 24,
-            "budget": 6,
-            "diffusion_batch_size": 3,
-            "step_scale": 1.25,
-            "noise_scale": 0.8,
-        },
-    )
-
-    assert _argument(launch.argv, "--num_designs") == "24"
-    assert _argument(launch.argv, "--budget") == "6"
-    assert _argument(launch.argv, "--diffusion_batch_size") == "3"
-    assert _argument(launch.argv, "--step_scale") == "1.25"
-    assert _argument(launch.argv, "--noise_scale") == "0.8"
-    assert _argument(launch.argv, "--cache") == str(cache)
-    assert launch.output_dir == output / "boltzgen"
-    assert launch.cwd == tmp_path / "BoltzGen"
-    assert launch.environment["CUDA_VISIBLE_DEVICES"] == "3"
-    assert launch.environment["HF_HUB_OFFLINE"] == "1"
-    assert launch.environment["BOLTZGEN_CACHE"] == str(cache)
 
 
 def test_proteinmpnn_builder_preserves_chain_parameters_and_seed(

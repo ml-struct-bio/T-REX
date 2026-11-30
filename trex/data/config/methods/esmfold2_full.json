@@ -1,0 +1,35 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "esmfold2_full",
+  "variants": {
+    "target_frame": {
+      "method_family": "esmfold2_full",
+      "role": "advisory_evaluator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "full-ECD complex under a frozen R profile",
+      "outputs": "full-scope structure and pose/accessibility observations",
+      "mechanism": "Observe full-target poses with the separate ESMFold2 evaluation profile.",
+      "interpretation_limit": "Both L and R use full target. R adds a separate predictor/template profile, not merely more residues; qualified pose rules or review are required for support.",
+      "source_refs": [
+        "esmfold2_full"
+      ],
+      "card_revision": "compact_method_cards_v2.full_target_1",
+      "card_sha256": "1832dbdb81a440790569ef6ca28421c4c7610608a918f2207c53ab098adc4d6a"
+    },
+    "structural": {
+      "method_family": "esmfold2_full",
+      "role": "advisory_evaluator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "Complex in the frozen prepared target scope under a qualified R profile",
+      "outputs": "full-scope structure and pose/accessibility observations",
+      "mechanism": "Observe full-target poses with the separate ESMFold2 evaluation profile.",
+      "interpretation_limit": "Compare the qualified predictor and target scope explicitly; advisory confidence and pose are not canonical SU or experimental binding.",
+      "source_refs": [
+        "esmfold2_full"
+      ],
+      "card_revision": "structural_campaign",
+      "source_card_sha256": "1832dbdb81a440790569ef6ca28421c4c7610608a918f2207c53ab098adc4d6a",
+      "card_sha256": "0e7648222a6131e62958dc580c1ecafd20f396e6cc6356f8a4f6ab8915a84ccc"
+    }
+  }
+}

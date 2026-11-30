@@ -1,0 +1,54 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "esmfold2_design",
+  "role": "generator",
+  "runtime_bucket_id": "rb_esmfold2_design_v1",
+  "cost_class": "extended",
+  "notes": "Sequence-conditioned de novo design with 2 inversion models, 4 hero and 15 scaling critics. Full target sequence retained. Uses sequence-local hotspots, not target-coordinate conditioning. optimization_steps controls the native optimization loop and its normalized temperature schedule (default 150); LR, minimum temperature and the full critic ensemble remain unchanged.",
+  "setup": {},
+  "parameters": {
+    "num_designs": {
+      "type": "integer",
+      "min": 1,
+      "max": 4,
+      "default": 1
+    },
+    "optimization_steps": {
+      "type": "enum",
+      "values": [
+        75,
+        150,
+        225
+      ],
+      "default": 150
+    }
+  },
+  "work_budget": {
+    "parameters": [
+      "num_designs"
+    ],
+    "cap": 4
+  },
+  "execution": {
+    "hard_ceiling_seconds": 604800,
+    "incremental_parse_interval_seconds": 60
+  },
+  "advisory_scores": {
+    "hero_iptm": "increase",
+    "final_loss": "decrease"
+  },
+  "source_revision": "43b4548b86762edfa747b07d5f440aad3c33acee",
+  "target_support": {
+    "min_chains": 1,
+    "max_chains": 3,
+    "conditioning": "sequence",
+    "hotspots": "optional",
+    "forbidden_surfaces": false
+  },
+  "requires_exact_binder_length": true,
+  "length_range": [
+    25,
+    250
+  ],
+  "evidence_kind": "native_diagnostic"
+}

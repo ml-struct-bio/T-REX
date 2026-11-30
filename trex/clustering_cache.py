@@ -8,6 +8,7 @@ full pass is recomputed so a new structure can still merge with any older one.
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
 import shutil
 from collections import OrderedDict
@@ -21,8 +22,11 @@ from .foldseek_clusterer import (
     _pdb_for_result,
     _scored_pdb_path,
     cluster_archive_pdbs,
+    cluster_structure_files,
 )
 from .schemas import ResultRecord
+from .identity import reported_binder_sequence
+from .execution.deadline import PlanningDeadlineReached, check_planning_work
 from .sequence_clusterer import (
     SequenceClusteringResult,
     _sequence_for_result,
@@ -51,7 +55,7 @@ def _cached_sequence_for_result(r: ResultRecord, binder_chain_id: str) -> tuple[
         tuple(sorted(fingerprint.items())),
         record_chain,
         "output_chain_map" in art,
-        tuple(art.get(name) for name in ("binder_sequence", "sequence", "seq")),
+        reported_binder_sequence(r),
     )
     hit = _SEQ_EXTRACT_CACHE.get(key)
     if hit is not None:
@@ -66,25 +70,63 @@ def _cached_sequence_for_result(r: ResultRecord, binder_chain_id: str) -> tuple[
 
 
 def _file_fingerprint(path: Path) -> dict[str, Any]:
+    check_planning_work()
     try:
         st = path.stat()
         return {
             "path": str(path.resolve()),
             "size": st.st_size,
             "mtime_ns": st.st_mtime_ns,
+            "sha256": _content_sha256(path),
         }
+    except PlanningDeadlineReached:
+        raise
     except OSError:
         return {"path": str(path), "missing": True}
+
+
+def _content_sha256(path: Path) -> str:
+    # Memoized by exact file identity (trex.file_memo): an unchanged pool file is not read again
+    # each decision; a new or changed file is hashed by _content_sha256_uncached.
+    check_planning_work()
+    from .file_memo import sha256
+    return sha256(path, _content_sha256_uncached)
+
+
+def _content_sha256_uncached(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            check_planning_work()
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# The content fingerprint of a tool binary (the Foldseek binary is ~0.7 GB)
+# is memoized per file identity (resolved path, inode, size, mtime_ns); any replacement of
+# the file changes that identity and is hashed again. Memoization does not change the fingerprint.
+_BINARY_CONTENT: dict[tuple, dict[str, Any]] = {}
 
 
 def _binary_fingerprint(binary_name: str) -> dict[str, Any]:
     resolved = shutil.which(binary_name)
     if resolved is None:
         return {"requested": binary_name, "resolved": None}
+    path = Path(resolved)
+    try:
+        st = path.stat()
+        identity = (str(path.resolve()), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        identity = None
+    content = _BINARY_CONTENT.get(identity) if identity is not None else None
+    if content is None:
+        content = _file_fingerprint(path)
+        if identity is not None and not content.get("missing"):
+            _BINARY_CONTENT[identity] = content
     return {
         "requested": binary_name,
-        "resolved": str(Path(resolved).resolve()),
-        **_file_fingerprint(Path(resolved)),
+        "resolved": str(path.resolve()),
+        **content,
     }
 
 
@@ -104,8 +146,71 @@ def _remember(
         cache.popitem(last=False)
 
 
+# Live re-clustering cadence. During a planning decision, the named Foldseek pools
+# (per-tick evidence pools and structural roots) re-cluster only after this many new
+# canonical strict successes since the last full pass, or once the last full pass is
+# this old; in between each pool reuses its last complete result. Members that arrived
+# after that pass have no cluster yet (partial coverage: SU is carried forward and SU
+# repeats wait). The campaign's final SU readout re-clusters offline in full.
+LIVE_RECLUSTER_STRICT_INTERVAL = 10
+LIVE_RECLUSTER_MAX_AGE_S = 1800.0
+import threading as _threading
+_LIVE_LOCK = _threading.Lock()
+# The decision in progress: (campaign key, tick ID, reuse?). Per campaign key: the
+# canonical strict count and time of the last full pass, and each pool's last result.
+_LIVE_GATE: dict[str, Any] = {"key": None, "tick": None, "reuse": False}
+_LIVE_STATE: dict[str, dict[str, Any]] = {}
+_LAST_LIVE: dict[tuple[str, str], ClusteringResult] = {}
+
+
+def begin_live_clustering(campaign_key: str, tick_id: str, strict_count: int, *, now: float | None = None) -> bool:
+    """Decide once per planning tick whether the live pools re-cluster; True = full pass."""
+    import time
+    now = time.time() if now is None else now
+    with _LIVE_LOCK:
+        if _LIVE_GATE["key"] == campaign_key and _LIVE_GATE["tick"] == tick_id:
+            return not _LIVE_GATE["reuse"]
+        state = _LIVE_STATE.setdefault(campaign_key, {"strict": None, "at": None})
+        refresh = (state["strict"] is None or strict_count - state["strict"] >= LIVE_RECLUSTER_STRICT_INTERVAL
+                   or now - state["at"] >= LIVE_RECLUSTER_MAX_AGE_S)
+        _LIVE_GATE.update(key=campaign_key, tick=tick_id, reuse=not refresh)
+        if refresh:
+            state.update(strict=strict_count, at=now)
+        return refresh
+
+
+def end_live_clustering() -> None:
+    """Outside a planning decision every pass is a full (exact-input cached) pass."""
+    with _LIVE_LOCK:
+        _LIVE_GATE.update(key=None, tick=None, reuse=False)
+
+
+def _live_reuse(pool_scope: str) -> ClusteringResult | None:
+    if not pool_scope or pool_scope == "legacy":
+        return None
+    with _LIVE_LOCK:
+        if not _LIVE_GATE["reuse"]:
+            return None
+        last = _LAST_LIVE.get((_LIVE_GATE["key"], pool_scope))
+        tick = _LIVE_GATE["tick"]
+    if last is None:
+        return None
+    reused = _copy_foldseek_result(last)
+    return replace(reused, provenance={**reused.provenance, "live_reuse": {
+        "tick_id": tick, "reason": f"fewer than {LIVE_RECLUSTER_STRICT_INTERVAL} new canonical strict successes "
+                                   f"and less than {LIVE_RECLUSTER_MAX_AGE_S:.0f} s since the last full pass"}})
+
+
+def _remember_live(pool_scope: str, result: ClusteringResult) -> None:
+    if not pool_scope or pool_scope == "legacy" or result.status != "ok":
+        return
+    with _LIVE_LOCK:
+        if _LIVE_GATE["key"] is not None:
+            _LAST_LIVE[(_LIVE_GATE["key"], pool_scope)] = _copy_foldseek_result(result)
+
+
 def _copy_foldseek_result(result: ClusteringResult) -> ClusteringResult:
-    return replace(result, cluster_by_result_id=dict(result.cluster_by_result_id))
+    return replace(result, cluster_by_result_id=dict(result.cluster_by_result_id), provenance=copy.deepcopy(result.provenance))
 
 
 def _copy_sequence_result(result: SequenceClusteringResult) -> SequenceClusteringResult:
@@ -122,6 +227,8 @@ def _foldseek_input_fingerprint(
     structure_scope: str,
     binder_chain_id: str,
     alignment_type: int | None,
+    pool_scope: str = "legacy",
+    threads: int = 1,
 ) -> str:
     inputs: list[dict[str, Any]] = []
     for r in results:
@@ -136,11 +243,14 @@ def _foldseek_input_fingerprint(
             continue
         inputs.append({
             "result_id": r.result_id,
+            "archive_id": (r.bins or {}).get("archive_id"),
+            "evaluation_profile": (r.bins or {}).get("scoring_protocol_sha256"),
             "artifact": _file_fingerprint(path),
             "binder_chain_id": _record_binder_chain(r, binder_chain_id),
         })
     payload = {
         "kind": "foldseek",
+        "pool_scope": pool_scope,
         "target_id": target_id,
         "binary": _binary_fingerprint(foldseek_binary),
         "min_tm_score": min_tm_score,
@@ -150,8 +260,10 @@ def _foldseek_input_fingerprint(
         "alignment_type": alignment_type,
         "min_seq_id": 0.0,
         "cov_mode": 0,
-        "inputs": sorted(inputs, key=lambda x: x["result_id"]),
+        "inputs": inputs,
     }
+    if threads != 1:  # a one-thread call keeps the existing key
+        payload["threads"] = threads
     return _digest(payload)
 
 
@@ -166,6 +278,8 @@ def cluster_archive_pdbs_cached(
     structure_scope: str = "binder_chain",
     binder_chain_id: str = "B",
     alignment_type: int | None = 1,
+    pool_scope: str = "legacy",
+    threads: int = 1,
 ) -> ClusteringResult:
     """Run Foldseek with exact-input memoization.
 
@@ -183,11 +297,18 @@ def cluster_archive_pdbs_cached(
         structure_scope=structure_scope,
         binder_chain_id=binder_chain_id,
         alignment_type=alignment_type,
+        pool_scope=pool_scope,
+        threads=threads,
     )
+    check_planning_work()
     cached = _FOLDSEEK_CACHE.get(key)
     if cached is not None:
         _FOLDSEEK_CACHE.move_to_end(key)
+        _remember_live(pool_scope, cached)
         return _copy_foldseek_result(cached)
+    reused = _live_reuse(pool_scope)
+    if reused is not None:
+        return reused
 
     result = cluster_archive_pdbs(
         results,
@@ -199,9 +320,74 @@ def cluster_archive_pdbs_cached(
         structure_scope=structure_scope,
         binder_chain_id=binder_chain_id,
         alignment_type=alignment_type,
+        **({"threads": threads} if threads != 1 else {}),
     )
+    check_planning_work()
+    result = replace(result, provenance={**result.provenance, "pool_scope": pool_scope, "input_fingerprint": key})
     if result.status in _CACHEABLE_STATUSES:
         _remember(_FOLDSEEK_CACHE, key, _copy_foldseek_result(result))
+    _remember_live(pool_scope, result)
+    return result
+
+
+def cluster_structures_cached(
+    structures: dict[str, tuple[Path, str]],
+    *,
+    target_id: str,
+    pool_scope: str,
+    foldseek_binary: str = "foldseek",
+    min_tm_score: float = 0.60,
+    timeout_seconds: int = 600,
+    alignment_type: int | None = 1,
+    metadata: dict[str, dict] | None = None,
+    threads: int = 1,
+) -> ClusteringResult:
+    """Exact-input memoization for explicit structure pools (e.g. structural roots).
+
+    The fingerprint kind and pool_scope are separate from archive clustering, so a
+    root pool can never reuse a strict/near-miss/all-scored result.
+    ``threads`` (structural-root pool, ``structural_roots.root_foldseek_threads``)
+    is part of the key and passed on only when it is not 1, so a one-thread call keeps
+    the default call and key.
+    """
+    if not pool_scope or pool_scope == "legacy":
+        raise ValueError("Explicit structure pools need a named pool_scope")
+    payload = {
+        "kind": "foldseek_structure_files",
+        "pool_scope": pool_scope,
+        "target_id": target_id,
+        "binary": _binary_fingerprint(foldseek_binary),
+        "min_tm_score": min_tm_score,
+        "alignment_type": alignment_type,
+        "min_seq_id": 0.0,
+        "cov_mode": 0,
+        "inputs": [
+            {"result_id": rid, "artifact": _file_fingerprint(Path(path)), "binder_chain_id": chain,
+             "metadata": (metadata or {}).get(rid, {})}
+            for rid, (path, chain) in sorted(structures.items())
+        ],
+    }
+    if threads != 1:
+        payload["threads"] = threads
+    key = _digest(payload)
+    check_planning_work()
+    cached = _FOLDSEEK_CACHE.get(key)
+    if cached is not None:
+        _FOLDSEEK_CACHE.move_to_end(key)
+        _remember_live(pool_scope, cached)
+        return _copy_foldseek_result(cached)
+    reused = _live_reuse(pool_scope)
+    if reused is not None:
+        return reused
+    result = cluster_structure_files(
+        structures, target_id=target_id, foldseek_binary=foldseek_binary,
+        min_tm_score=min_tm_score, timeout_seconds=timeout_seconds,
+        alignment_type=alignment_type, metadata=metadata, **({"threads": threads} if threads != 1 else {}))
+    check_planning_work()
+    result = replace(result, provenance={**result.provenance, "pool_scope": pool_scope, "input_fingerprint": key})
+    if result.status in _CACHEABLE_STATUSES:
+        _remember(_FOLDSEEK_CACHE, key, _copy_foldseek_result(result))
+    _remember_live(pool_scope, result)
     return result
 
 
@@ -289,6 +475,9 @@ def cluster_archive_sequences_cached(
 def clear_clustering_caches() -> None:
     """Testing hook."""
 
+    _LAST_LIVE.clear()
+    _LIVE_STATE.clear()
+    _LIVE_GATE.update(key=None, tick=None, reuse=False)
     _FOLDSEEK_CACHE.clear()
     _MMSEQS_CACHE.clear()
     _SEQ_EXTRACT_CACHE.clear()

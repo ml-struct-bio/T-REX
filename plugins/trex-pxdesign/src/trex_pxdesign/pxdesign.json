@@ -1,0 +1,72 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "pxdesign",
+  "role": "generator",
+  "runtime_bucket_id": "rb_pxdesign_extended_v1",
+  "cost_class": "extended",
+  "notes": "Official PXDesign diffusion generation followed by the extended AF2-IG and Protenix selection pipeline (--preset extended). num_samples is N_sample, the number of raw diffusion samples (official extended default 500), not a count of validated binders; return_topk is the number of ranked outputs (official 5) that go to canonical L. Physical target chains are supplied without a crop with their sequence-matched MSAs. nsteps controls diffusion integration (default 400); 200 and 600 are exploratory choices with unchanged extended evaluation. All native metrics are diagnostic and require independent canonical AF2 qualification. Upstream recommends 10000+ designs over many launches for production. ptx_iptm summarizes the whole complex, including target-target interfaces; ptx_iptm_binder is the pinned Protenix chain_iptm for the binder (mean of its chain-pair ipTMs). These have different aggregation/normalization and are not interchangeable or binding-affinity measurements.",
+  "setup": {},
+  "parameters": {
+    "num_samples": {
+      "type": "integer",
+      "min": 1,
+      "max": 500,
+      "default": 500
+    },
+    "return_topk": {
+      "type": "enum",
+      "values": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        8,
+        10,
+        16
+      ],
+      "default": 5
+    },
+    "nsteps": {
+      "type": "enum",
+      "values": [
+        200,
+        400,
+        600
+      ],
+      "default": 400
+    }
+  },
+  "work_budget": {
+    "parameters": [
+      "num_samples"
+    ],
+    "cap": 500
+  },
+  "execution": {
+    "hard_ceiling_seconds": 86400,
+    "incremental_parse_interval_seconds": 60
+  },
+  "advisory_scores": {
+    "af2_iptm": "increase",
+    "af2_ipAE": "decrease",
+    "ptx_iptm": "increase",
+    "af2_plddt": "increase",
+    "ptx_plddt": "increase",
+    "ptx_iptm_binder": "increase"
+  },
+  "source_revision": "f788441313c84c3074fe9596ac2433f96b15c763",
+  "target_support": {
+    "min_chains": 1,
+    "max_chains": 3,
+    "conditioning": "structure",
+    "hotspots": "optional",
+    "forbidden_surfaces": false
+  },
+  "requires_exact_binder_length": true,
+  "length_range": [
+    10,
+    250
+  ],
+  "evidence_kind": "native_diagnostic"
+}

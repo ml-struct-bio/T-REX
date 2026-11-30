@@ -1,0 +1,516 @@
+{
+  "schema": "trex.receipt-registry.v1",
+  "notes": "Execution contracts for the built-in generators. Each entry declares the native parameter ranges the LLM may choose, how many outputs the first canonical AF2 round evaluates, and which run controls the method supports. Add an entry (and methods_runtime) before enabling a plugin method.",
+  "methods": {
+    "complexa_beam": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "maximum": 120,
+          "minimum": 50
+        },
+        "native_parameters": {
+          "beam_width": {
+            "minimum": 2,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "n_branch": {
+            "minimum": 2,
+            "maximum": 8,
+            "type": "integer"
+          },
+          "nsamples": {
+            "minimum": 1,
+            "maximum": 8,
+            "type": "integer"
+          },
+          "nsteps": {
+            "minimum": 100,
+            "maximum": 500,
+            "type": "integer"
+          },
+          "batch_size": {
+            "minimum": 1,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "sc_scale_noise": {
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "refinement_algorithm": {
+            "enum": [
+              "",
+              "sequence_hallucination"
+            ]
+          },
+          "n_greedy_iters": {
+            "minimum": 0,
+            "maximum": 30,
+            "type": "integer"
+          },
+          "enable_greedy_optimization": {
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "greedy_percentage": {
+            "minimum": 1,
+            "maximum": 10
+          },
+          "filter_samples_limit": {
+            "minimum": 1,
+            "maximum": 1000,
+            "type": "integer"
+          },
+          "reward_i_pae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_plddt_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_min_ipae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_min_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_avg_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_max_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_i_con_weight": {
+            "minimum": -2,
+            "maximum": 2
+          },
+          "reward_i_ptm_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "latent_noise_scale": {
+            "enum": [
+              0.05,
+              0.1,
+              0.2
+            ]
+          }
+        },
+        "output_bound_semantics": {
+          "initial_unique_limit": 8,
+          "kind": "bounded_initial_tranche"
+        }
+      }
+    },
+    "complexa_best_of_n": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "maximum": 120,
+          "minimum": 50
+        },
+        "native_parameters": {
+          "replicas": {
+            "minimum": 1,
+            "maximum": 8,
+            "type": "integer"
+          },
+          "nsamples": {
+            "minimum": 1,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "nsteps": {
+            "minimum": 100,
+            "maximum": 500,
+            "type": "integer"
+          },
+          "batch_size": {
+            "minimum": 1,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "sc_scale_noise": {
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "refinement_algorithm": {
+            "enum": [
+              "",
+              "sequence_hallucination"
+            ]
+          },
+          "n_greedy_iters": {
+            "minimum": 0,
+            "maximum": 30,
+            "type": "integer"
+          },
+          "enable_greedy_optimization": {
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "greedy_percentage": {
+            "minimum": 1,
+            "maximum": 10
+          },
+          "filter_samples_limit": {
+            "minimum": 1,
+            "maximum": 1000,
+            "type": "integer"
+          },
+          "reward_i_pae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_plddt_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_min_ipae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_min_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_avg_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_max_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_i_con_weight": {
+            "minimum": -2,
+            "maximum": 2
+          },
+          "reward_i_ptm_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "latent_noise_scale": {
+            "enum": [
+              0.05,
+              0.1,
+              0.2
+            ]
+          }
+        },
+        "output_bound_semantics": {
+          "initial_unique_limit": 8,
+          "kind": "bounded_initial_tranche"
+        }
+      }
+    },
+    "complexa_fk_steering": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "maximum": 120,
+          "minimum": 50
+        },
+        "native_parameters": {
+          "beam_width": {
+            "minimum": 2,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "n_branch": {
+            "minimum": 2,
+            "maximum": 8,
+            "type": "integer"
+          },
+          "temperature": {
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "nsamples": {
+            "minimum": 1,
+            "maximum": 8,
+            "type": "integer"
+          },
+          "nsteps": {
+            "minimum": 100,
+            "maximum": 500,
+            "type": "integer"
+          },
+          "batch_size": {
+            "minimum": 1,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "sc_scale_noise": {
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "refinement_algorithm": {
+            "enum": [
+              "",
+              "sequence_hallucination"
+            ]
+          },
+          "n_greedy_iters": {
+            "minimum": 0,
+            "maximum": 30,
+            "type": "integer"
+          },
+          "enable_greedy_optimization": {
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "greedy_percentage": {
+            "minimum": 1,
+            "maximum": 10
+          },
+          "filter_samples_limit": {
+            "minimum": 1,
+            "maximum": 1000,
+            "type": "integer"
+          },
+          "reward_i_pae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_plddt_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_min_ipae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_min_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_avg_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_max_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_i_con_weight": {
+            "minimum": -2,
+            "maximum": 2
+          },
+          "reward_i_ptm_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "latent_noise_scale": {
+            "enum": [
+              0.05,
+              0.1,
+              0.2
+            ]
+          }
+        },
+        "output_bound_semantics": {
+          "initial_unique_limit": 8,
+          "kind": "bounded_initial_tranche"
+        }
+      }
+    },
+    "complexa_mcts": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "maximum": 120,
+          "minimum": 50
+        },
+        "native_parameters": {
+          "n_simulations": {
+            "minimum": 5,
+            "maximum": 80,
+            "type": "integer"
+          },
+          "exploration_prob": {
+            "minimum": 0.1,
+            "maximum": 0.8
+          },
+          "exploration_constant": {
+            "minimum": 0.5,
+            "maximum": 2
+          },
+          "nsteps": {
+            "minimum": 100,
+            "maximum": 500,
+            "type": "integer"
+          },
+          "nsamples": {
+            "minimum": 1,
+            "maximum": 8,
+            "type": "integer"
+          },
+          "batch_size": {
+            "minimum": 1,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "sc_scale_noise": {
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "refinement_algorithm": {
+            "enum": [
+              "",
+              "sequence_hallucination"
+            ]
+          },
+          "n_greedy_iters": {
+            "minimum": 0,
+            "maximum": 30,
+            "type": "integer"
+          },
+          "enable_greedy_optimization": {
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "greedy_percentage": {
+            "minimum": 1,
+            "maximum": 10
+          },
+          "filter_samples_limit": {
+            "minimum": 1,
+            "maximum": 1000,
+            "type": "integer"
+          },
+          "reward_i_pae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_plddt_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_min_ipae_weight": {
+            "minimum": -2,
+            "maximum": 0
+          },
+          "reward_min_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_avg_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_max_ipsae_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "reward_i_con_weight": {
+            "minimum": -2,
+            "maximum": 2
+          },
+          "reward_i_ptm_weight": {
+            "minimum": 0,
+            "maximum": 2
+          },
+          "latent_noise_scale": {
+            "enum": [
+              0.05,
+              0.1,
+              0.2
+            ]
+          }
+        },
+        "output_bound_semantics": {
+          "initial_unique_limit": 8,
+          "kind": "bounded_initial_tranche"
+        }
+      }
+    },
+    "proteinmpnn_redesign": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "native_parameters": {
+          "num_seq_per_target": {
+            "minimum": 1,
+            "maximum": 32,
+            "type": "integer"
+          },
+          "sampling_temp": {
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "model_name": {
+            "enum": [
+              "v_48_002",
+              "v_48_010",
+              "v_48_020",
+              "v_48_030"
+            ]
+          },
+          "backbone_noise": {
+            "minimum": 0,
+            "maximum": 0.3
+          },
+          "omit_AAs": {
+            "enum": [
+              "X",
+              "C",
+              "CP",
+              "CW",
+              "FWY",
+              "G",
+              "P",
+              "GP",
+              "DE",
+              "KR"
+            ]
+          }
+        },
+        "output_bound_semantics": {
+          "default": 8,
+          "kind": "qualified_exact_parameter_bound",
+          "parameter": "num_seq_per_target"
+        }
+      }
+    }
+  }
+}

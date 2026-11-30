@@ -1,0 +1,175 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "complexa_fk_steering",
+  "variants": {
+    "target_frame": {
+      "method_family": "complexa_fk_steering",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "target structure and design conditions",
+      "outputs": "selected trajectories and final complexes",
+      "mechanism": "Resample branches with replacement using softmax(reward / temperature) during flow generation.",
+      "interpretation_limit": "This is not reward-gradient steering; resampled copies are not unique proteins.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "6167ef7153ad0f2adea6ff8106ecef302a68236547207fbb39e9795141e32337"
+    },
+    "structural": {
+      "method_family": "complexa_fk_steering",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "target structure and design conditions",
+      "outputs": "selected trajectories and final complexes",
+      "mechanism": "Resample branches with replacement using softmax(reward / temperature) during flow generation.",
+      "interpretation_limit": "This is not reward-gradient steering; resampled copies are not unique proteins. sc_scale_noise changes backbone noise only; latent_noise_scale changes local-latent noise independently (native default 0.1). Search-work proxies exclude some refinement costs; use measured GPU-h.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "method_search_v1",
+      "card_sha256": "3dd47e56fbaa09bf77e48a6d53b61709a4e58cd1fa4a9bf31d3080de8f0c5069"
+    }
+  },
+  "controller_domains": {
+    "base": {
+      "beam_width": {
+        "range": [
+          2.0,
+          16.0
+        ]
+      },
+      "n_branch": {
+        "range": [
+          2.0,
+          8.0
+        ]
+      },
+      "temperature": {
+        "range": [
+          0.05,
+          0.5
+        ]
+      },
+      "nsamples": {
+        "range": [
+          1.0,
+          8.0
+        ]
+      },
+      "nsteps": {
+        "range": [
+          100.0,
+          500.0
+        ]
+      },
+      "batch_size": {
+        "range": [
+          1.0,
+          16.0
+        ]
+      },
+      "sc_scale_noise": {
+        "range": [
+          0.05,
+          0.5
+        ]
+      },
+      "refinement_algorithm": {
+        "choices": [
+          "",
+          "sequence_hallucination"
+        ]
+      },
+      "n_greedy_iters": {
+        "range": [
+          0.0,
+          30.0
+        ]
+      },
+      "enable_greedy_optimization": {
+        "choices": [
+          true,
+          false
+        ]
+      },
+      "greedy_percentage": {
+        "range": [
+          1.0,
+          10.0
+        ]
+      },
+      "filter_samples_limit": {
+        "range": [
+          1.0,
+          1000.0
+        ]
+      },
+      "reward_i_pae_weight": {
+        "range": [
+          -2.0,
+          0.0
+        ]
+      },
+      "reward_plddt_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_min_ipae_weight": {
+        "range": [
+          -2.0,
+          0.0
+        ]
+      },
+      "reward_min_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_avg_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_max_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_i_con_weight": {
+        "range": [
+          -2.0,
+          2.0
+        ]
+      },
+      "reward_i_ptm_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "latent_noise_scale": {
+        "choices": [
+          0.05,
+          0.1,
+          0.2
+        ]
+      }
+    }
+  },
+  "controller_budget": {
+    "cap": 65536,
+    "defaults": {
+      "nsteps": 400,
+      "nsamples": 4,
+      "beam_width": 4,
+      "n_branch": 4
+    },
+    "display_formula": "nsteps * nsamples * beam_width * n_branch"
+  }
+}

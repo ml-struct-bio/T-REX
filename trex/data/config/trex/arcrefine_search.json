@@ -1,0 +1,24 @@
+{
+  "phase_effort": {
+    "light": [
+      25,
+      25,
+      8
+    ],
+    "standard": [
+      50,
+      50,
+      15
+    ],
+    "extended": [
+      75,
+      75,
+      23
+    ]
+  },
+  "gradient_samples": [
+    2,
+    4,
+    8
+  ]
+}

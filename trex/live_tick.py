@@ -1,47 +1,35 @@
 """Run a planning cycle and append its evidence, hypotheses, candidates, and decisions.
 
-Also update hypothesis status from accumulated outcomes. Worker dispatch is handled
-separately by the controller.
+Worker dispatch is handled separately by the controller.
 """
 
 from __future__ import annotations
+from .schemas import launch_mode, launch_recorded_reason, launch_status_is_selected
+from .evaluation_policy import record_policy, archive_policy
+from .dispatch_outcomes import (is_dispatch_deferred,
+    dispatch_recorded_reason,
+    unambiguous_launch_index as _unambiguous_launch_index,
+    resolve_dispatch_launch as _resolve_dispatch_launch)
 
 import hashlib
 import json
 import os
+import re
+import sys
 import time
+import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .archive import Archive
 from .output_identity import prepare_archive_results
 from .cross_campaign_memory import cross_campaign_memory_prompt_audit
-from .candidate_builder import WARMSTART_FAMILIES
-from .capability_registry import CapabilityRegistry, default_registry
+from .candidate_builder import configured_warmstart_families
+from .capability_registry import CapabilityRegistry
 from .evidence_reducer import ReducerConfig
-from .planner import call_planner, diagnostic_driver_tldr, evidence_tldr
+from .planner import call_planner, evidence_tldr
 from .provenance import model_digest_from_env
-from .refilter_roles import CANONICAL_SCORE_CONVERSION
-from .score_conversion import (
-    is_score_convertible_diagnostic_record,
-    native_strict_like_pending_score_conversion,
-    proxy_promising_pending_score_conversion,
-)
-from .schemas import (
-    ActionCandidate,
-    DispatchRecord,
-    EvidenceSummary,
-    HypothesisCard,
-    LLMCallRecord,
-    LLMHealthSummary,
-    LaunchDecision,
-    ResultRecord,
-    RouteHealthSummary,
-    SupervisorDecision,
-    SupervisorOutput,
-    TargetConstraint,
-    to_jsonable,
-)
+from .schemas import ActionCandidate, DispatchRecord, EvidenceSummary, HypothesisCard, LLMCallRecord, LaunchDecision, SupervisorDecision, SupervisorOutput, TargetConstraint, to_jsonable
 from .success_criteria import (
     NEAR_PASS_MARGINS,
     STRICT_SUCCESS,
@@ -58,9 +46,7 @@ from .tick.config import (
 from .tick import (
     CandidatePhaseRequest,
     EvidenceAssemblyRequest,
-    LifecyclePhaseRequest,
     LiveTickSummaryRequest,
-    PrePlannerLifecycleRequest,
     ProposalPhaseDependencies,
     ProposalPhaseRequest,
     ResultClusteringRequest,
@@ -75,29 +61,21 @@ from .tick import (
     cluster_evidence_results,
     index_actions_by_spawned_result as _index_actions_by_spawned_result,
     load_tick_archive_snapshot,
-    recent_fallback_rate,
-    retire_expired_hypotheses,
     resolve_warmstart_coverage,
     run_proposal_phase,
     run_supervision_phase,
     select_live_tick_launches,
-    summarize_llm_health,
-    update_lifecycle_phase,
+
 )
 
 
-from . import SCHEMA_VERSION
-
-BOOTSTRAP_SEED_ACTION_FAMILIES = [
-    # Keep this family-level prompt payload synchronized with
-    # candidate_builder.WARMSTART_FAMILIES. These are scheduling seeds only:
-    # they tell the Planner which deterministic cold-start arms were injected,
-    # not which family should win after evidence arrives.
-    "complexa_beam",
-    "boltzgen",
-    "bindcraft",
-]
-
+def _archived_evidence(evidence):
+    """Archive the compact decision context (rows/refs live in the immutable snapshot)."""
+    if not getattr(evidence, "task_context", None):
+        return evidence
+    from dataclasses import replace
+    from .execution.campaign_runtime import archived_context
+    return replace(evidence, task_context=archived_context(evidence.task_context))
 
 def _charged_gpu_count_from_env() -> tuple[float | None, str]:
     """Reserved GPU count retained as raw run-level audit metadata."""
@@ -147,23 +125,30 @@ def _compact_prompt_audit_value(value: Any, *, depth: int = 0) -> Any:
 def _compact_prompt_audit_for_archive(prompt_audit: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(prompt_audit, dict):
         return {}
-    return _compact_prompt_audit_value(prompt_audit)
-
+    out = _compact_prompt_audit_value(prompt_audit)
+    for key in ("evidence_ref", "planner_assessment_source"):
+        if isinstance(prompt_audit.get(key), dict):
+            out[key] = dict(prompt_audit[key])
+    if isinstance(prompt_audit.get("snapshot_id"), str):
+        out["snapshot_id"] = prompt_audit["snapshot_id"]
+    return out
 
 def _prompt_audit_snapshot(
     evidence: EvidenceSummary,
     *,
     role: str,
-    selector_context: dict[str, Any] | None = None,
+    family_signals=None,
     **extra: Any,
 ) -> dict[str, Any]:
     """Bounded snapshot of the prompt headers that drive decisions.
 
     Full prompt archiving would add tens of thousands of tokens per tick to the
     JSONL archive. This compact audit preserves the evidence digest, diagnostic
-    TL;DR, objective values, and optional selector-context summary needed for
-    later forensics without turning prompt logging into a controller bottleneck.
+    TL;DR and objective values needed for later forensics without turning prompt
+    logging into a controller bottleneck.
     """
+    from .evidence.family_signals import SignalContext
+    signal_context = SignalContext(evidence, family_signals or {})
     try:
         target_dry_gpu_h = float(getattr(evidence, "gpu_h_since_last_su", 0.0) or 0.0)
     except (TypeError, ValueError):
@@ -183,8 +168,6 @@ def _prompt_audit_snapshot(
         except (TypeError, ValueError):
             canonical_refilter_gpu_h = 0.0
         record_rate = getattr(row, "record_recent_new_su_per_route_gpu_h", None)
-        if record_rate is None:
-            record_rate = getattr(row, "recent_new_su_per_route_gpu_h", None)
         if (
             record_rate is not None
             and canonical_refilter_gpu_h <= 0.0
@@ -215,37 +198,23 @@ def _prompt_audit_snapshot(
 
     audit: dict[str, Any] = {
         "role": role,
-        "state_label": str(evidence.state_label),
-        "evidence_tldr": evidence_tldr(evidence),
-        "diagnostic_driver_tldr": getattr(evidence, "diagnostic_driver_tldr", "none") or "none",
+        "evidence_ref": (getattr(evidence, "task_context", None) or {}).get("summary_ref"),
+        "snapshot_id": (getattr(evidence, "task_context", None) or {}).get("snapshot_id"),
+        "evidence_tldr": evidence_tldr(signal_context),
         "route_diagnostic_support": route_diag[:6],
         "run_su_count": evidence.run_su_count,
         "run_su_count_delta": evidence.run_su_count_delta,
         "run_su_hwm": getattr(evidence, "run_su_hwm", None),
         "run_su_hwm_delta": getattr(evidence, "run_su_hwm_delta", None),
         "su_per_gpu_h_recent": evidence.su_per_gpu_h_recent,
-        "worker_gpu_h_total": evidence.worker_gpu_h_total,
-        "worker_wall_gpu_h_total": getattr(evidence, "worker_wall_gpu_h_total", None),
-        "run_su_per_worker_wall_gpu_h_total": getattr(evidence, "run_su_per_worker_wall_gpu_h_total", None),
+        "recorded_gpu_h_total": evidence.recorded_gpu_h_total,
+        "allocated_worker_gpu_h_total": getattr(evidence, "allocated_worker_gpu_h_total", None),
+        "run_su_per_allocated_worker_gpu_h_total": getattr(evidence, "run_su_per_allocated_worker_gpu_h_total", None),
         "gpu_h_since_last_su": getattr(evidence, "gpu_h_since_last_su", None),
         "near_miss_count": evidence.near_miss_count,
         "duplicate_fraction": evidence.duplicate_fraction,
         "top_bin_share": evidence.top_bin_share,
-        "strict_duplicate_collapse_signal": getattr(evidence, "strict_duplicate_collapse_signal", False),
     }
-    if selector_context is not None:
-        audit["selector_context"] = {
-            k: selector_context.get(k)
-            for k in (
-                "available_slots_now",
-                "quota_realization",
-                "recent_realized_modes",
-                "cost_admission",
-                "score_conversion_backlog",
-                "execution_realization",
-            )
-            if k in selector_context
-        }
     memory_audit = cross_campaign_memory_prompt_audit()
     if memory_audit is not None:
         audit["cross_campaign_memory"] = memory_audit
@@ -261,71 +230,56 @@ def _llm_call_record(
     raw_text: str,
     valid: bool,
     fail_reason: str | None,
-    confidence: float | None,
     abstain: bool,
     fallback: bool,
     latency_s: float,
     usage: dict,
     prompt_audit: dict[str, Any] | None = None,
+    attempt: int | None = None,
 ) -> LLMCallRecord:
-    # Hash the sent system and user prompts for reproducibility.
+    # Compatibility identity of the caller's reconstructed pre-pack text. The
+    # exact wire identity is provider_usage.input_artifact.sha256 (and one per
+    # context_calls entry); these are different scopes, particularly after lookup.
     prompt_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()[:16]
+    usage = {**usage, "prompt_hash_scope": "reconstructed_prepack_text"}
+    if attempt is not None:
+        # The rejection re-invocation attempt (0 first call, 1 re-ask), the control-review usage field.
+        usage["rejection_reinvocation"] = attempt
     # The T-REX LLM adapter normalizes provider usage as input_tokens/output_tokens
     # (prefill/generation), while some test fakes and OpenAI raw payloads use
     # prompt_tokens/completion_tokens. Accept both so appendix token accounting
     # does not silently zero out on vLLM/OpenAI-compatible clients.
-    tokens_in = int(
-        usage.get("input_tokens", usage.get("prompt_tokens", 0)) or 0
-    )
-    tokens_out = int(
-        usage.get("output_tokens", usage.get("completion_tokens", 0)) or 0
-    )
+    # Missing counts are unknown (None), never zero.
+    from .llm.call_outcome import annotate_call, token_count
+    tokens_in = token_count(usage, "input_tokens", "prompt_tokens")
+    tokens_out = token_count(usage, "output_tokens", "completion_tokens")
+    usage = annotate_call(usage, role=role, valid=valid, abstain=abstain,
+                          fail_reason=fail_reason, raw_text=raw_text)
     return LLMCallRecord(
-        call_id=f"llm_{tick_id}_{role}_{int(time.time())}",
+        # A re-ask in the same second is a distinct call (auth health dedups by ID).
+        # The call second stays last; external monitors read the call time from it.
+        call_id=f"llm_{tick_id}_{role}_{uuid.uuid4().hex[:8]}_{int(time.time())}",
         tick_id=tick_id,
         role=role,  # type: ignore[arg-type]
         model=cfg_model,
-        model_digest=model_digest_from_env(),
+        model_digest=None if cfg_model.startswith("claude-cli/") else model_digest_from_env(),
         prompt_hash=prompt_hash,
-        schema_version=SCHEMA_VERSION,
         latency_s=round(latency_s, 3),
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         parse_status="ok" if valid else (fail_reason.split(":")[0] if fail_reason else "parse_fail"),  # type: ignore[arg-type]
-        confidence=confidence,
+
         abstain=abstain,
         fallback_triggered=fallback,
         fail_reason=fail_reason,
         prompt_audit=_compact_prompt_audit_for_archive(prompt_audit),
-    )
-
-
-def _recent_fallback_rate(archive: Archive, window: int = 4) -> float:
-    """Compatibility wrapper for callers that still pass an ``Archive``."""
-
-    return recent_fallback_rate(
-        tuple(archive.iter_records(LLMCallRecord)),
-        window=window,
-    )
-
-
-def _archive_llm_health(
-    archive: Archive,
-    model: str,
-    *,
-    window: int = 12,
-) -> LLMHealthSummary:
-    """Compatibility wrapper for callers that still pass an ``Archive``."""
-
-    return summarize_llm_health(
-        tuple(archive.iter_records(LLMCallRecord)),
-        model,
-        window=window,
+        provider_usage=usage,
+        response_text=raw_text,
     )
 
 
 def _compact_selector_debug_for_archive(sel_debug: dict[str, Any] | None) -> dict[str, Any]:
-    # Persist only the launch-alignment fields needed for forensics and LLM feedback.
+    # Persist only the launch-alignment fields needed for forensics; no prompt reads them.
     if not isinstance(sel_debug, dict):
         return {}
     keys = (
@@ -341,9 +295,11 @@ def _compact_selector_debug_for_archive(sel_debug: dict[str, Any] | None) -> dic
         "capacity_blocked_families", "capacity_block_reasons",
         "capacity_pressure_families", "capacity_pressure_reasons",
         "n_capacity_pressure_candidates", "capacity_deferred_candidate_ids",
+        "stop_reason", "ranked_without_continue", "launch_rule",
         "cost_deferred_families", "n_cost_deferred_candidates",
         "route_deferred_candidate_ids", "n_route_deferred_candidates",
         "selected_candidate_ids", "launch_modes",
+        "standby_candidate_ids",  # present only when standby was offered; audit record only
     )
     out: dict[str, Any] = {}
     for k in keys:
@@ -362,52 +318,10 @@ def _compact_selector_debug_for_archive(sel_debug: dict[str, Any] | None) -> dic
     return out
 
 
-def _compact_selector_context_value(value: Any, *, depth: int = 0) -> Any:
-    if depth >= 4:
-        return "<truncated>"
-    value = to_jsonable(value)
-    if isinstance(value, dict):
-        out: dict[str, Any] = {}
-        for idx, key in enumerate(sorted(value, key=str)):
-            if idx >= 24:
-                out["_truncated_keys"] = len(value) - idx
-                break
-            out[str(key)] = _compact_selector_context_value(value[key], depth=depth + 1)
-        return out
-    if isinstance(value, list):
-        return [_compact_selector_context_value(v, depth=depth + 1) for v in value[:24]]
-    return value
-
-
-def _compact_selector_context_for_archive(selector_context: dict[str, Any] | None) -> dict[str, Any]:
-    """Persist the read-only Selector context shown to the Supervisor.
-
-    This is a bounded forensic copy, not another decision input. It lets later
-    audits reproduce whether the LLM saw capacity pressure, score-conversion
-    backlog, recent realized modes, and proposed->selected->started gaps.
-    """
-    if not isinstance(selector_context, dict):
-        return {}
-    keys = (
-        "available_slots_now",
-        "quota_realization",
-        "recent_realized_modes",
-        "cost_admission",
-        "score_conversion_backlog",
-        "pending_family_load",
-        "execution_realization",
-    )
-    return {
-        k: _compact_selector_context_value(selector_context[k])
-        for k in keys
-        if k in selector_context
-    }
-
-
 def _supervisor_decision_record(
     sup_out: SupervisorOutput, *, tick_id: str, fallback_used: bool, clamps: list[str],
     selector_debug: dict[str, Any] | None = None,
-    selector_context: dict[str, Any] | None = None,
+    transaction_rejection: dict[str, Any] | None = None,
 ) -> SupervisorDecision:
     mode_mixture = dict(sup_out.mode_mixture)
     if not mode_mixture and isinstance(selector_debug, dict):
@@ -425,304 +339,109 @@ def _supervisor_decision_record(
         clamps_applied=clamps,
         fallback_used=fallback_used,
         rationale=sup_out.rationale[:1000],
-        confidence=sup_out.confidence,
+
         selector_debug=_compact_selector_debug_for_archive(selector_debug),
-        selector_context=_compact_selector_context_for_archive(selector_context),
+        transaction_rejection=transaction_rejection or {},
     )
 
 
-def _decision_signature(ev: EvidenceSummary) -> tuple:
-    """Fingerprint decision-relevant evidence for optional LLM-call reuse.
+def _role_rejections(adapter, evidence, sup, *, decision_id, attempt, apply, control_only=False):
+    """Supervisor output -> committed ActionResult, recorded typed rejections, or [] (no authority).
 
-    Include recent productivity, near misses, duplication, and remaining-time bands.
-    Bucket noisy values while excluding irrelevant monotonic counters.
+    LLM transport/parse failure and abstention are not validation rejections:
+    they authorize nothing and trigger no re-invocation.
     """
-    mh = ev.method_health or {}
-    fam = tuple(sorted(
-        (
-            k,
-            mh[k].strict_yield_su,
-            mh[k].chained_strict_yield_su,
-            round((mh[k].su_per_gpu_h or 0.0), 3),
-            round((mh[k].chained_su_per_gpu_h or 0.0), 3),
-            # Recent route evidence must invalidate reuse when productivity changes.
-            round((mh[k].su_per_gpu_h_recent or 0.0), 3),
-            mh[k].near_miss_yield_recent,
-            round((mh[k].chained_su_per_gpu_h_recent or 0.0), 3),
-            mh[k].chained_strict_yield_su_recent,
-        )
-        for k in mh
-    ))
-
-    def _b1(x: float | None) -> float:
-        return round(x, 1) if x is not None else -1.0
-
-    def _n(x: int | None) -> int:
-        return x if x is not None else -1
-
-    backlog = getattr(ev, "diagnostic_chain_backlog", None) or {}
-    backlog_by_family = tuple(sorted(
-        (
-            fam,
-            int(v.get("unscored_artifacts", 0)),
-            int(v.get("pending_chain_candidates", 0)),
-            int(v.get("queued_chain_candidates", 0)),
-            int(v.get("dispatched_chain_candidates", 0)),
-            int(v.get("native_strict_like_pending_refilter", 0)),
-        )
-        for fam, v in (backlog.get("by_family") or {}).items()
-        if isinstance(v, dict)
-    ))
-    refilter_roles = tuple(sorted(
-        (
-            role,
-            int(v.get("attempts", 0)),
-            int(v.get("strict_yield_su", 0)),
-            round(float(v.get("gpu_h", 0.0)), 3),
-            tuple(sorted((v.get("source_families") or {}).items())),
-        )
-        for role, v in (getattr(ev, "refilter_role_health", None) or {}).items()
-        if isinstance(v, dict)
-    ))
-
-    def _rv(row, key, default=None):
-        return row.get(key, default) if isinstance(row, dict) else getattr(row, key, default)
-
-    try:
-        target_dry_gpu_h = float(getattr(ev, "gpu_h_since_last_su", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        target_dry_gpu_h = 0.0
-
-    def _rv_prompt_rate(row) -> tuple[float, str]:
-        gpu_rate = _rv(row, "gpu_recent_new_su_per_route_gpu_h", None)
-        if gpu_rate is not None:
-            return float(gpu_rate or 0.0), "gpu_recent"
-        medium_rate = _rv(row, "medium_recent_new_su_per_route_gpu_h", None)
-        if medium_rate is not None:
-            return float(medium_rate or 0.0), "medium_recent"
-        role = str(_rv(row, "route_role", "") or "")
+    from .execution import control_actions as ca
+    context = evidence.task_context
+    verified = sup.usage.get("resolved_model_status") == "verified"
+    alias_rejections = (sup.usage.get("reference_restoration") or {}).get("rejections") or []
+    if sup.valid and verified and alias_rejections:
+        ca.record_rejections(adapter, ca.rejection_rows(adapter, context, [ca.ActionRejected(
+            "invalid_alias_reference",
+            f"{row['proposal']}: {row['reason']}. Use shown R aliases in typed record-reference "
+            "fields, including reason_refs; keep hashless action subject_ref unchanged.",
+            subject_ref={"archive_id": adapter.origin, "kind": "supervisor_output", "local_id": decision_id},
+            decision_id=decision_id, details=row) for row in alias_rejections],
+            role="supervisor", stage="schema", decision_id=decision_id, attempt=attempt))
+    dropped = [*(sup.usage.get("evidence_reference_drops") or []), *(sup.usage.get("decision_citation_rejections") or [])]
+    if sup.valid and verified and dropped:
+        # The dropped citation strings and rejected decisions, as one receipt for the
+        # next decision; recorded only, so it never triggers the re-invocation below.
+        ca.record_rejections(adapter, ca.rejection_rows(adapter, context, [ca.ActionRejected(
+            ca.CITATION_DROP_CODE, ca.citation_drop_reason(dropped),
+            subject_ref={"archive_id": adapter.origin, "kind": "supervisor_output", "local_id": decision_id},
+            decision_id=decision_id, details={"evidence_reference_drops": dropped})],
+            role="supervisor", stage="schema", decision_id=decision_id, attempt=attempt))
+    if sup.valid and verified and sup.usage.get("decision_unit_rejections"):
+        ca.record_rejections(adapter, ca.rejection_rows(adapter, context, [ca.ActionRejected(
+            "supervisor_choice_invalid", row["reason"],
+            subject_ref={"archive_id": adapter.origin, "kind": "supervisor_output", "local_id": decision_id},
+            decision_id=decision_id, details=row) for row in sup.usage["decision_unit_rejections"]],
+            role="supervisor", stage="schema", decision_id=decision_id, attempt=attempt))
+    if sup.valid and not sup.abstain and verified:
         try:
-            canonical_refilter_gpu_h = float(_rv(row, "canonical_refilter_gpu_h", 0.0) or 0.0)
-        except (TypeError, ValueError):
-            canonical_refilter_gpu_h = 0.0
-        record_rate = _rv(row, "record_recent_new_su_per_route_gpu_h", _rv(row, "recent_new_su_per_route_gpu_h", None))
-        if (
-            record_rate is not None
-            and canonical_refilter_gpu_h <= 0.0
-            and "score_conversion" not in role
-            and target_dry_gpu_h < 12.0
-        ):
-            return float(record_rate or 0.0), "record_recent"
-        return 0.0, "lifetime_memory"
+            if control_only and sup.candidate_decisions:
+                raise ca.ActionRejected("control_scope", "Control review cannot select new candidates",
+                                        decision_id=decision_id)
+            result = apply()
+            if getattr(result, "rejected", None):
+                # Structural campaigns: the committed actions stand; each rejected one gets its typed
+                # receipt for the next decision (previous_rejections), with no re-invocation.
+                receipts = result.rejection_receipts or ca.rejection_rows(
+                    adapter, context, result.rejected, role="supervisor", stage="transaction",
+                    decision_id=decision_id, attempt=attempt)
+                ca.record_rejections(adapter, receipts)
+            return result
+        except ca.ActionRejected as exc:
+            rows = ca.rejection_rows(adapter, context, exc, role="supervisor", stage="transaction",
+                                     decision_id=decision_id, attempt=attempt)
+    elif verified and not sup.valid and str(sup.fail_reason or "").startswith("schema_fail"):
+        rows = ca.rejection_rows(adapter, context, [ca.ActionRejected("supervisor_output_invalid", sup.fail_reason,
+            subject_ref={"archive_id": adapter.origin, "kind": "supervisor_output", "local_id": decision_id},
+            decision_id=decision_id, details={key: sup.usage[key] for key in (
+                "decision_unit_rejections", "decision_citation_rejections", "output_object_selection")
+                if key in sup.usage})], role="supervisor", stage="schema", decision_id=decision_id, attempt=attempt)
+    elif verified and not sup.valid and sup.fail_reason == "parse_fail" and ca._a5x():
+        # Structural campaigns: an unparseable response is re-asked once within the provider budget
+        # (the caller's single re-invocation); this receipt tells the model why.
+        rows = ca.rejection_rows(adapter, context, [ca.ActionRejected("supervisor_output_unparseable",
+            "parse_fail: the response was not one JSON object; return the JSON object only",
+            subject_ref={"archive_id": adapter.origin, "kind": "supervisor_output", "local_id": decision_id},
+            decision_id=decision_id)], role="supervisor", stage="schema", decision_id=decision_id, attempt=attempt)
+    else:
+        return []
+    return ca.record_rejections(adapter, rows)
 
-    route_values = tuple(sorted(
-        (
-            str(_rv(r, "strategy_key", ""))[:120],
-            str(_rv(r, "status", "")),
-            str(_rv(r, "route_role", "") or ""),
-            str(_rv(r, "refilter_role", "") or ""),
-            int(_rv(r, "record_recent_new_su", _rv(r, "new_su_recent", 0)) or 0),
-            round(_rv_prompt_rate(r)[0], 3),
-            _rv_prompt_rate(r)[1],
-            round(float(_rv(r, "new_su_per_route_gpu_h", 0.0) or 0.0), 3),
-            round(float(_rv(r, "route_gpu_h", 0.0) or 0.0), 2),
-            round(float(_rv(r, "strict_per_su", 0.0) or 0.0), 2),
-            str(_rv(r, "marginal_status", "") or ""),
-            int(_rv(r, "pending_score_conversion_count", 0) or 0),
-            round(float(_rv(r, "diagnostic_improvement_score", 0.0) or 0.0), 2),
-            tuple(str(x)[:80] for x in (_rv(r, "diagnostic_improvement_axes", []) or [])[:3]),
-        )
-        for r in (getattr(ev, "route_values", None) or [])
-        if _rv(r, "scope") == "route"
-        and (
-            _rv(r, "status") in {"promote", "awaiting_score_conversion", "defer", "collapse_risk"}
-            or float(_rv(r, "diagnostic_improvement_score", 0.0) or 0.0) > 0.0
-        )
-    ))
-    family_diagnostic_support = tuple(sorted(
-        (
-            str(_rv(r, "family", ""))[:80],
-            str(_rv(r, "marginal_status", "") or ""),
-            round(float(_rv(r, "diagnostic_improvement_score", 0.0) or 0.0), 2),
-            tuple(str(x)[:80] for x in (_rv(r, "diagnostic_improvement_axes", []) or [])[:3]),
-        )
-        for r in (getattr(ev, "route_values", None) or [])
-        if _rv(r, "scope") == "family"
-        and float(_rv(r, "diagnostic_improvement_score", 0.0) or 0.0) > 0.0
-    ))
-    diagnostic_stats = tuple(sorted(
-        (
-            str(axis),
-            int(getattr(stat, "n", 0) or 0),
-            int(getattr(stat, "fail_count", 0) or 0),
-            int(getattr(stat, "near_pass_count", 0) or 0),
-            round(float(getattr(stat, "median_raw", 0.0) or 0.0), 3),
-            round(float(getattr(stat, "median_deficit", 0.0) or 0.0), 3),
-        )
-        for axis, stat in (getattr(ev, "diagnostic_axis_stats", None) or {}).items()
-    ))
-    diagnostic_tldr_sig = str(
-        getattr(ev, "diagnostic_driver_tldr", None) or diagnostic_driver_tldr(ev)
-    )[:1000]
-    wall_band = int(max(0.0, ev.remaining_wall_h) // 3.0)
-    return (
-        ev.state_label,
-        ev.run_su_count,
-        # Include new-SU and recent-rate signals in the reuse fingerprint.
-        ev.run_su_count_delta,
-        _b1(ev.su_per_gpu_h_recent),
-        ev.global_new_strict,
-        ev.near_miss_count,
-        _b1(ev.top_bin_share),
-        _b1(ev.duplicate_fraction),
-        _n(getattr(ev, "strict_su_tm08_recent_count", None)),
-        _n(getattr(ev, "strict_su_tm05_recent_count", None)),
-        _b1(getattr(ev, "strict_su_tm08_split_ratio", None)),
-        ev.sequence_dedup_status,
-        _b1(ev.sequence_dedup_coverage),
-        _n(ev.seq_unique_strict_count),
-        _n(ev.joint_struct_seq_unique_count),
-        _b1(ev.seq_duplicate_fraction),
-        _b1(ev.top_seq_bin_share),
-        ev.production_panel_status,
-        len(ev.production_panel_selected_ids),
-        tuple(ev.production_panel_selected_ids[:8]),
-        _b1(ev.production_panel_value),
-        int(backlog.get("total_unscored_diagnostic_artifacts", 0) or 0),
-        int(backlog.get("pending_chain_candidates", 0) or 0),
-        int(backlog.get("queued_chain_candidates", 0) or 0),
-        int(backlog.get("dispatched_chain_candidates", 0) or 0),
-        backlog_by_family,
-        refilter_roles,
-        route_values,
-        family_diagnostic_support,
-        diagnostic_tldr_sig,
-        diagnostic_stats,
-        wall_band,
-        fam,
-    )
+
+def campaign_active_view(hypotheses, limit: int = 8) -> list:
+    """Show recent proposals; omitted cards remain available in exact archive lookup."""
+    key = lambda card: (card.tick_created, card.hypothesis_id)
+    shown = sorted(hypotheses, key=key, reverse=True)[:limit]
+    return sorted(shown, key=key)
+
+
+def _planner_rejections(adapter, evidence, proposal_phase, *, attempt, tick_id):
+    """Typed receipts for rejected Planner output/cards (schema and build stage).
+
+    Rejected proposals keep typed rejection receipts without changing hypothesis state.
+    """
+    from . import campaign_contract
+    from .execution import control_actions as ca
+    decision_id = f"plan:{tick_id}" + (f":r{attempt}" if attempt else "")
+    context = evidence.task_context
+    schema = [ca.ActionRejected(r["code"], r["reason"], decision_id=decision_id, details=r.get("details", {}),
+                                subject_ref={"archive_id": adapter.origin, "kind": r.get("subject_kind", "planner_card"),
+                                             "local_id": f"{decision_id}:{r.get('subject_local_id', 'output')}"})
+              for r in proposal_phase.rejections]
+    _, build = campaign_contract.build_with_rejections(list(proposal_phase.hypotheses), evidence)
+    for error in build:
+        error.decision_id = decision_id
+    rows = (ca.rejection_rows(adapter, context, schema, role="planner", stage="schema", decision_id=decision_id, attempt=attempt)
+            + ca.rejection_rows(adapter, context, build, role="planner", stage="build", decision_id=decision_id, attempt=attempt))
+    return rows
+
 
 _ERE_MODES = {"exploit", "rescue", "explore"}
-
-
-def _recent_realized_modes(
-    prior_launches: list[LaunchDecision],
-    prior_dispatches: list[DispatchRecord] | None = None,
-) -> list[str]:
-    """Realized non-system E/R/E modes for quota realization.
-
-    LaunchDecision is selector intent. In the event-driven controller a selected
-    candidate can be stale-dropped before any worker starts, so K-window inertia
-    must be based on DispatchRecord(status="started"). Fall back to selected
-    LaunchDecision rows only for legacy archives with no started dispatch audit.
-    """
-    by_launch_id = {L.launch_id: L for L in prior_launches}
-    latest_by_candidate: dict[str, LaunchDecision] = {}
-    for L in prior_launches:
-        latest_by_candidate[L.candidate_id] = L
-
-    if prior_dispatches is not None:
-        out: list[str] = []
-        saw_started = False
-        for d in prior_dispatches:
-            if d.status != "started":
-                continue
-            saw_started = True
-            launch = by_launch_id.get(d.launch_id or "") or latest_by_candidate.get(d.candidate_id)
-            if launch is None:
-                continue
-            mode = (launch.resource_class_concrete or {}).get("mode")
-            if d.candidate_id.startswith("chain_") or mode == "chain_refilter":
-                continue
-            if mode in _ERE_MODES:
-                out.append(mode)
-        if saw_started:
-            return out
-
-    return [
-        m
-        for L in prior_launches
-        if not L.candidate_id.startswith("chain_")
-        and (m := (L.resource_class_concrete or {}).get("mode"))
-        and m in _ERE_MODES
-    ]
-
-
-def _mode_credit_from_history(
-    prior_supervisors: list[SupervisorDecision],
-    prior_launches: list[LaunchDecision],
-    prior_dispatches: list[DispatchRecord],
-    *,
-    cap: float = 3.0,
-) -> dict[str, float]:
-    """Reconstruct fractional E/R/E credit from durable archive records.
-
-    Each SupervisorDecision contributes its clamped mixture times the number of
-    non-system candidates selected on that tick. Only actual worker-started
-    DispatchRecords spend credit. Therefore a candidate that was selected but
-    later stale-dropped or never dispatched does not falsely satisfy the
-    Supervisor mixture.
-    """
-    modes = ("exploit", "rescue", "explore")
-    credit = {m: 0.0 for m in modes}
-    try:
-        cap_f = max(0.0, float(cap or 0.0))
-    except (TypeError, ValueError):
-        cap_f = 3.0
-
-    def _bounded() -> None:
-        if cap_f <= 0.0:
-            return
-        for m in modes:
-            credit[m] = max(-cap_f, min(cap_f, credit[m]))
-
-    by_launch_id = {L.launch_id: L for L in prior_launches}
-    latest_by_candidate: dict[str, LaunchDecision] = {}
-    selected_by_tick: dict[str, list[str]] = {}
-    for L in prior_launches:
-        latest_by_candidate[L.candidate_id] = L
-        if L.status != "launched" or L.candidate_id.startswith("chain_"):
-            continue
-        mode = (L.resource_class_concrete or {}).get("mode")
-        if mode in _ERE_MODES:
-            selected_by_tick.setdefault(L.tick_id, []).append(str(mode))
-
-    started_by_tick: dict[str, list[str]] = {}
-    seen_dispatch_ids: set[str] = set()
-    for d in prior_dispatches:
-        if d.status != "started":
-            continue
-        dispatch_key = d.dispatch_id or f"{d.tick_id}:{d.candidate_id}:{len(seen_dispatch_ids)}"
-        if dispatch_key in seen_dispatch_ids:
-            continue
-        seen_dispatch_ids.add(dispatch_key)
-        launch = by_launch_id.get(d.launch_id or "") or latest_by_candidate.get(d.candidate_id)
-        if launch is None or d.candidate_id.startswith("chain_"):
-            continue
-        mode = (launch.resource_class_concrete or {}).get("mode")
-        if mode in _ERE_MODES:
-            started_by_tick.setdefault(launch.tick_id, []).append(str(mode))
-
-    for sd in prior_supervisors:
-        dbg = sd.selector_debug or {}
-        mix = dbg.get("clamped_mixture") if isinstance(dbg, dict) else None
-        if not isinstance(mix, dict) or not mix:
-            mix = sd.mode_mixture or {}
-        n_slots = max(
-            len(selected_by_tick.get(sd.tick_id, [])),
-            len(started_by_tick.get(sd.tick_id, [])),
-        )
-        if n_slots <= 0:
-            continue
-        for m in modes:
-            try:
-                credit[m] += max(0.0, float(mix.get(m, 0.0) or 0.0)) * n_slots
-            except (TypeError, ValueError):
-                pass
-        for m in started_by_tick.get(sd.tick_id, []):
-            credit[m] -= 1.0
-        _bounded()
-    return {m: round(credit[m], 6) for m in modes}
 
 
 def _candidate_family(cand: ActionCandidate | None, dispatch: DispatchRecord | None = None) -> str:
@@ -733,463 +452,142 @@ def _candidate_family(cand: ActionCandidate | None, dispatch: DispatchRecord | N
     return str(fam or "unknown")
 
 
-def _recent_started_families(
-    actions: list[ActionCandidate],
-    dispatches: list[DispatchRecord],
-) -> list[str]:
-    """Actual worker-started scientific families, chronological."""
-    by_id = {c.candidate_id: c for c in actions}
-    out: list[str] = []
-    for d in dispatches:
-        if d.status != "started" or d.candidate_id.startswith("chain_"):
-            continue
-        fam = _candidate_family(by_id.get(d.candidate_id), d)
-        if fam != "unknown":
-            out.append(fam)
-    return out
-
-
-def _dispatch_realization_summary(
-    actions: list[ActionCandidate],
-    launches: list[LaunchDecision],
-    dispatches: list[DispatchRecord],
-    *,
-    recent_started_window_k: int,
-) -> dict[str, Any]:
-    """Compact selected-vs-started-vs-stale audit for E/R/E realization.
-
-    `recent_started_window_k` controls only how many recent started modes/families
-    are shown in this provenance block. It is not the selector E/R/E quota
-    realization window, which may be disabled or use fractional carry.
-    """
-    recent_started_window_k = max(1, int(recent_started_window_k))
-    by_action = {c.candidate_id: c for c in actions}
-    by_launch_id = {L.launch_id: L for L in launches}
-    latest_launch_by_cid: dict[str, LaunchDecision] = {}
-    for L in launches:
-        latest_launch_by_cid[L.candidate_id] = L
-
-    def _bump(table: dict[str, int], key: str | None) -> None:
-        if key:
-            table[key] = table.get(key, 0) + 1
-
-    selected_by_mode = {m: 0 for m in sorted(_ERE_MODES)}
-    selected_by_family: dict[str, int] = {}
-    for L in launches:
-        if L.status != "launched" or L.candidate_id.startswith("chain_"):
-            continue
-        mode = (L.resource_class_concrete or {}).get("mode")
-        if mode in _ERE_MODES:
-            selected_by_mode[mode] += 1
-            cand = by_action.get(L.candidate_id)
-            _bump(selected_by_family, _candidate_family(cand))
-
-    started_by_mode = {m: 0 for m in sorted(_ERE_MODES)}
-    started_by_family: dict[str, int] = {}
-    stale_by_mode = {m: 0 for m in sorted(_ERE_MODES)}
-    stale_by_family: dict[str, int] = {}
-    dispatch_deferred_by_mode = {m: 0 for m in sorted(_ERE_MODES)}
-    dispatch_deferred_by_family: dict[str, int] = {}
-    dispatch_defer_reason_counts: dict[str, int] = {}
-    started_ids: set[str] = set()
-    recent_started_modes: list[str] = []
-    recent_started_families: list[str] = []
-    for d in dispatches:
-        launch = by_launch_id.get(d.launch_id or "") or latest_launch_by_cid.get(d.candidate_id)
-        mode = (launch.resource_class_concrete or {}).get("mode") if launch else None
-        cand = by_action.get(d.candidate_id)
-        family = _candidate_family(cand, d)
-        is_system = d.candidate_id.startswith("chain_") or mode == "chain_refilter"
-        if d.status == "started" and not is_system and mode in _ERE_MODES:
-            started_ids.add(d.candidate_id)
-            started_by_mode[mode] += 1
-            _bump(started_by_family, family)
-            recent_started_modes.append(mode)
-            recent_started_families.append(family)
-        elif d.status == "dispatch_failed" and not is_system and mode in _ERE_MODES:
-            why = d.why or "dispatch_failed"
-            reason = why.split(":", 1)[0]
-            _bump(dispatch_defer_reason_counts, reason)
-            if "stale scientific prefetch" in why:
-                stale_by_mode[mode] += 1
-                _bump(stale_by_family, family)
-            elif why.startswith("high_cost_inflight_cap"):
-                dispatch_deferred_by_mode[mode] += 1
-                _bump(dispatch_deferred_by_family, family)
-
-    selected_not_started_by_mode = {m: 0 for m in sorted(_ERE_MODES)}
-    selected_not_started_by_family: dict[str, int] = {}
-    for L in launches:
-        if L.status != "launched" or L.candidate_id.startswith("chain_"):
-            continue
-        mode = (L.resource_class_concrete or {}).get("mode")
-        if mode not in _ERE_MODES or L.candidate_id in started_ids:
-            continue
-        selected_not_started_by_mode[mode] += 1
-        cand = by_action.get(L.candidate_id)
-        _bump(selected_not_started_by_family, _candidate_family(cand))
-
-    return {
-        "recent_started_window_k": recent_started_window_k,
-        "selected_by_mode": selected_by_mode,
-        "started_by_mode": started_by_mode,
-        "stale_dropped_by_mode": stale_by_mode,
-        "dispatch_deferred_by_mode": dispatch_deferred_by_mode,
-        "selected_not_started_by_mode": selected_not_started_by_mode,
-        "selected_by_family": dict(sorted(selected_by_family.items())),
-        "started_by_family": dict(sorted(started_by_family.items())),
-        "stale_dropped_by_family": dict(sorted(stale_by_family.items())),
-        "dispatch_deferred_by_family": dict(sorted(dispatch_deferred_by_family.items())),
-        "selected_not_started_by_family": dict(sorted(selected_not_started_by_family.items())),
-        "dispatch_defer_reason_counts": dict(sorted(dispatch_defer_reason_counts.items())),
-        "recent_started_modes": recent_started_modes[-recent_started_window_k:],
-        "recent_started_families": recent_started_families[-recent_started_window_k:],
-    }
-
-
 def _execution_realization_summary(
     actions: list[ActionCandidate],
     launches: list[LaunchDecision],
     dispatches: list[DispatchRecord],
     supervisors: list[SupervisorDecision],
-) -> dict[str, Any]:
-    """Compact proposal, selection, and worker-start audit by family."""
-    by_action = {c.candidate_id: c for c in actions}
-    by_launch_id = {L.launch_id: L for L in launches}
-    latest_launch_by_cid: dict[str, LaunchDecision] = {}
-    for L in launches:
-        latest_launch_by_cid[L.candidate_id] = L
-    rows: dict[str, dict[str, Any]] = {}
-    def _row(fam: str) -> dict[str, Any]:
-        return rows.setdefault(str(fam or "unknown"), {"proposed": 0, "selected": 0, "started": 0, "dispatch_deferred": 0, "selected_not_started": 0, "defer_reasons": {}})
-    for S in supervisors:
-        for d in S.candidate_decisions or []:
-            cand = by_action.get(d.candidate_id)
-            _row(_candidate_family(cand))["proposed"] += 1
-    started_ids: set[str] = set()
-    for L in launches:
-        if (not L.status == "launched") or L.candidate_id.startswith("chain_"):
-            continue
-        cand = by_action.get(L.candidate_id)
-        _row(_candidate_family(cand))["selected"] += 1
-    for L in launches:
-        if L.status != "rejected" or L.candidate_id.startswith("chain_"):
-            continue
-        mode = (L.resource_class_concrete or {}).get("mode")
-        if mode == "chain_refilter":
-            continue
-        cand = by_action.get(L.candidate_id)
-        fam = _candidate_family(cand)
-        reason = (L.why or L.status or "rejected").split(":", 1)[0]
-        r = _row(fam)
-        reasons = r.setdefault("defer_reasons", {})
-        reasons[reason] = reasons.get(reason, 0) + 1
-    for d in dispatches:
-        launch = by_launch_id.get(d.launch_id or "") or latest_launch_by_cid.get(d.candidate_id)
-        mode = (launch.resource_class_concrete or {}).get("mode") if launch else None
-        if d.candidate_id.startswith("chain_") or mode == "chain_refilter":
-            continue
-        cand = by_action.get(d.candidate_id)
-        fam = _candidate_family(cand, d)
-        if d.status == "started":
-            started_ids.add(d.candidate_id)
-            _row(fam)["started"] += 1
-        elif d.status == "dispatch_failed" and (d.why or "").startswith("high_cost_inflight_cap"):
-            r = _row(fam)
-            r["dispatch_deferred"] += 1
-            reason = (d.why or "dispatch_failed").split(":", 1)[0]
-            reasons = r.setdefault("defer_reasons", {})
-            reasons[reason] = reasons.get(reason, 0) + 1
-    for L in launches:
-        if (not L.status == "launched") or L.candidate_id.startswith("chain_") or L.candidate_id in started_ids:
-            continue
-        cand = by_action.get(L.candidate_id)
-        _row(_candidate_family(cand))["selected_not_started"] += 1
-    under_started: list[str] = []
-    for fam, r in rows.items():
-        proposed = int(r.get("proposed", 0) or 0)
-        started = int(r.get("started", 0) or 0)
-        selected = int(r.get("selected", 0) or 0)
-        gap = max(0, proposed - started)
-        selection_gap = max(0, selected - started)
-        r["proposal_to_start_gap"] = gap
-        r["selection_to_start_gap"] = selection_gap
-        r["started_fraction_of_proposals"] = started / max(1, proposed)
-        r["started_fraction_of_selected"] = started / max(1, selected)
-        # A proposal that the Selector did not choose is a ranking/allocation
-        # outcome, not an execution failure.  Only selected work that still has
-        # not reached a worker belongs in the under-started audit.
-        if selected >= 2 and selection_gap >= 2 and (started / max(1, selected)) <= 0.50:
-            under_started.append(fam)
-    return {"by_family": dict(sorted(rows.items())), "under_started_families": sorted(under_started)}
-
-
-def _registry_diagnostic_only_families() -> set[str]:
-    """Families whose native/advisory outputs require canonical AF2 scoring.
-
-    This includes diagnostic generators (BindCraft/BoltzGen) and sequence
-    redesign (ProteinMPNN); their native outputs are not the official strict/SU gate.
-    """
-    reg = default_registry()
-    return {
-        fam
-        for fam, cap in reg.capabilities.items()
-        if cap.outputs_diagnostic_only
-        and cap.role in {"generator", "seq_redesign", "refilter"}
-    }
-
-
-_DIAGNOSTIC_ONLY_FAMILIES = _registry_diagnostic_only_families()
-_ROUTE_SCORING_FAMILIES = {"structure_refilter"}
-# Route backlog is the score-conversion/refilter queue only. Fresh diagnostic
-# generators such as BindCraft/BoltzGen must remain feasible as cross-paradigm
-# escapes even when earlier score conversions are backed up.
-_ROUTE_HEAVY_FAMILIES = set(_ROUTE_SCORING_FAMILIES)
-
-def _native_strict_like_pending_score_conversion(r: ResultRecord) -> bool:
-    """Native/reward-gate near-official pass that still needs canonical scoring."""
-    return native_strict_like_pending_score_conversion(r)
-
-
-def _proxy_promising_pending_score_conversion(r: ResultRecord) -> bool:
-    """Weaker native-model signal used for queue ordering, not strict credit."""
-    return proxy_promising_pending_score_conversion(r)
-
-
-def _has_usable_structure_artifact(r: ResultRecord) -> bool:
-    art = r.artifacts or {}
-    p = art.get("pdb_path")
-    if p and Path(p).exists():
-        return True
-    d = art.get("pdb_dir")
-    if d and Path(d).exists():
-        d_path = Path(d)
-        return any(d_path.glob("*.pdb")) or any(d_path.glob("*.cif")) or any(
-            d_path.glob("*.mmcif")
-        )
-    return False
-
-
-def _record_has_canonical_strict_axes(r: ResultRecord) -> bool:
-    m = r.metrics or {}
-    return all(isinstance(m.get(k), (int, float)) for k in ("pLDDT", "iPAE", "binder_scRMSD"))
-
-
-def _record_needs_canonical_score_conversion(r: ResultRecord) -> bool:
-    """Whether this result is a generated artifact still lacking official strict axes."""
-    if r.exit_status != "ok" or not _has_usable_structure_artifact(r):
-        return False
-    if not is_score_convertible_diagnostic_record(r):
-        return False
-    fam = str(r.backend_family or "")
-    if fam in _DIAGNOSTIC_ONLY_FAMILIES:
-        return True
-    if fam.startswith("complexa_") and not _record_has_canonical_strict_axes(r):
-        return True
-    return False
-
-
-def _canonical_score_conversion_sources(results: list[ResultRecord]) -> set[str]:
-    """Parent result ids whose canonical score-conversion child has completed."""
-    out: set[str] = set()
-    for r in results:
-        bins = r.bins or {}
-        if r.backend_family != "structure_refilter":
-            continue
-        if bins.get("refilter_role") != CANONICAL_SCORE_CONVERSION:
-            continue
-        src = bins.get("refilter_source")
-        if src:
-            out.add(str(src))
-    return out
-
-
-def _diagnostic_chain_backlog(
-    actions: list[ActionCandidate],
-    results: list[ResultRecord],
-    launches: list[LaunchDecision],
-    dispatches: list[DispatchRecord] | None = None,
-) -> dict[str, Any]:
-    """Summarize diagnostic artifacts waiting on canonical AF2 refilter.
-
-    Diagnostic-only families intentionally do not emit the strict success keys.
-    Their SU appears only after a child structure_refilter record. This snapshot
-    makes the coverage gap visible to the Planner and to offline reviewers.
-    """
-    dispatches = dispatches or []
-    by_result_id = {r.result_id: r for r in results}
-    selected_ids = {L.candidate_id for L in launches if L.status == "launched"}
-    dispatched_ids = {
-        d.candidate_id for d in dispatches if d.status == "started"
-    }
-    dispatch_failed_ids = {
-        d.candidate_id for d in dispatches
-        if d.status in {"dispatch_failed", "parse_failed"}
-    }
-    refilter_sources = _canonical_score_conversion_sources(results)
-    diag_records = [
-        r for r in results
-        if _record_needs_canonical_score_conversion(r)
-    ]
-    by_family: dict[str, dict[str, Any]] = {}
-
-    def entry(fam: str) -> dict[str, Any]:
-        return by_family.setdefault(
-            fam,
-            {
-                "accepted_artifacts": 0,
-                "unscored_artifacts": 0,
-                "completed_refilters": 0,
-                "chain_candidates": 0,
-                "pending_chain_candidates": 0,
-                "queued_chain_candidates": 0,
-                "dispatched_chain_candidates": 0,
-                "launched_chain_candidates": 0,
-                "dispatch_failed_chain_candidates": 0,
-                "native_strict_like_total": 0,
-                "native_strict_like_pending_refilter": 0,
-                "proxy_promising_total": 0,
-                "proxy_promising_pending_refilter": 0,
-                "native_or_proxy_pending_refilter": 0,
-            },
-        )
-
-    for r in diag_records:
-        e = entry(r.backend_family)
-        e["accepted_artifacts"] += 1
-        scored = r.result_id in refilter_sources
-        if scored:
-            e["completed_refilters"] += 1
-        else:
-            e["unscored_artifacts"] += 1
-        native_like = _native_strict_like_pending_score_conversion(r)
-        proxy_promising = _proxy_promising_pending_score_conversion(r)
-        if native_like:
-            e["native_strict_like_total"] += 1
-            if not scored:
-                e["native_strict_like_pending_refilter"] += 1
-        if proxy_promising:
-            e["proxy_promising_total"] += 1
-            if not scored:
-                e["proxy_promising_pending_refilter"] += 1
-        if (native_like or proxy_promising) and not scored:
-            e["native_or_proxy_pending_refilter"] += 1
-
-    total_chain = pending_chain = queued_chain = dispatched_chain = failed_chain = 0
-    for c in actions:
-        if not (
-            c.candidate_id.startswith("chain_")
-            and c.method_family == "structure_refilter"
-        ):
-            continue
-        parent = by_result_id.get(c.parent_result_id or "")
-        fam = parent.backend_family if parent is not None else "unknown"
-        if parent is None or not _record_needs_canonical_score_conversion(parent):
-            continue
-        total_chain += 1
-        e = entry(fam)
-        e["chain_candidates"] += 1
-        if c.candidate_id in dispatch_failed_ids:
-            failed_chain += 1
-            e["dispatch_failed_chain_candidates"] += 1
-        elif c.candidate_id in dispatched_ids:
-            dispatched_chain += 1
-            e["dispatched_chain_candidates"] += 1
-            # The compatibility key "launched" counts confirmed worker dispatches.
-            e["launched_chain_candidates"] += 1
-        elif c.candidate_id in selected_ids:
-            queued_chain += 1
-            e["queued_chain_candidates"] += 1
-        else:
-            pending_chain += 1
-            e["pending_chain_candidates"] += 1
-
-    return {
-        "diagnostic_families": sorted(by_family),
-        "total_diagnostic_artifacts": len(diag_records),
-        "total_unscored_diagnostic_artifacts": sum(
-            int(v["unscored_artifacts"]) for v in by_family.values()
-        ),
-        "total_chain_candidates": total_chain,
-        "pending_chain_candidates": pending_chain,
-        "queued_chain_candidates": queued_chain,
-        "dispatched_chain_candidates": dispatched_chain,
-        "launched_chain_candidates": dispatched_chain,
-        "dispatch_failed_chain_candidates": failed_chain,
-        "by_family": by_family,
-        "proxy_promising_pending_refilter": sum(
-            int(v["proxy_promising_pending_refilter"]) for v in by_family.values()
-        ),
-        "native_or_proxy_pending_refilter": sum(
-            int(v["native_or_proxy_pending_refilter"]) for v in by_family.values()
-        ),
-    }
-
-
-def _route_health_from_archive(
-    actions: list[ActionCandidate],
-    results: list[ResultRecord],
-    launches: list[LaunchDecision],
-    dispatches: list[DispatchRecord],
     *,
-    backlog_cap: int,
-) -> RouteHealthSummary:
-    """Live route-backlog signal for feasibility checks.
+    recent_started_window_k: int = 10,
+) -> dict[str, Any]:
+    """Join execution identities once for overall and E/R/E-scoped views.
 
-    The old route_health block was a constant stub, while candidate_builder
-    still used it to gate route-heavy families. This derives a conservative
-    backlog from selected/dispatched route-heavy candidates that have not yet
-    produced any ResultRecord. It is intentionally coarse but no longer
-    communicates "capacity is always empty".
+    Review appearances, selected launches and started dispatches retain their
+    existing units. Unstarted membership is candidate-scoped. The recent window
+    bounds displayed starts only; it is not an execution or allocation limit.
     """
-    route_action_ids = {
-        c.candidate_id for c in actions
-        if c.method_family in _ROUTE_HEAVY_FAMILIES
-    }
-    route_action_ids.update(
-        d.candidate_id for d in dispatches
-        if getattr(d, "method_family", None) in _ROUTE_HEAVY_FAMILIES
-    )
-    selected_ids = {
-        L.candidate_id for L in launches
-        if L.status == "launched" and L.candidate_id in route_action_ids
-    }
-    started_ids = {
-        d.candidate_id for d in dispatches
-        if d.status == "started" and d.candidate_id in route_action_ids
-    }
-    failed_ids = {
-        d.candidate_id for d in dispatches
-        if d.status in {"dispatch_failed", "parse_failed"}
-        and not str(getattr(d, "why", "") or "").startswith("high_cost_inflight_cap")
-        and d.candidate_id in route_action_ids
-    }
-    completed_ids: set[str] = set()
-    for r in results:
-        for pid in r.parent_ids or []:
-            if pid in route_action_ids:
-                completed_ids.add(pid)
+    recent_started_window_k = max(1, int(recent_started_window_k))
+    by_action = {c.candidate_id: c for c in actions}
+    by_launch_id = _unambiguous_launch_index(launches)
+    rows: dict[str, dict[str, Any]] = {}
 
-    active_ids = (selected_ids | started_ids) - completed_ids - failed_ids
-    route_results = [
-        r for r in results
-        if r.backend_family in _ROUTE_SCORING_FAMILIES
-        and any(pid in route_action_ids for pid in (r.parent_ids or []))
-    ]
-    completed = len(route_results)
-    near = sum(1 for r in route_results if r.exit_status == "ok" and is_near_miss(r.metrics))
-    strict = sum(1 for r in route_results if r.exit_status == "ok" and is_strict_success(r.metrics))
-    panel_ready = sum(1 for r in route_results if r.panel_ready)
-    denom = max(1, completed)
-    return RouteHealthSummary(
-        raw_routed=len(selected_ids | started_ids),
-        score_files_completed=completed,
-        backlog_used=len(active_ids),
-        backlog_cap=max(1, backlog_cap),
-        near_miss_conversion=(near / denom) if completed else None,
-        strict_conversion=(strict / denom) if completed else None,
-        panel_ready_conversion=(panel_ready / denom) if completed else None,
-    )
+    def _row(fam: str) -> dict[str, Any]:
+        return rows.setdefault(str(fam or "unknown"), {
+            "proposed": 0, "selected": 0, "started": 0,
+            "automatic_selected": 0, "automatic_started": 0,
+            "dispatch_deferred": 0, "selected_not_started": 0, "defer_reasons": {}})
+
+    def _bump(table: dict[str, int], key: str | None) -> None:
+        if key:
+            table[key] = table.get(key, 0) + 1
+
+    mode_counts = {key: {mode: 0 for mode in sorted(_ERE_MODES)} for key in (
+        "selected_by_mode", "started_by_mode", "stale_dropped_by_mode",
+        "dispatch_deferred_by_mode", "selected_not_started_by_mode")}
+    mode_families = {key: {} for key in (
+        "selected_by_family", "started_by_family", "stale_dropped_by_family",
+        "dispatch_deferred_by_family", "selected_not_started_by_family")}
+    mode_reasons: dict[str, int] = {}
+    recent_started: list[dict[str, Any]] = []
+    for supervisor in supervisors:
+        for decision in supervisor.candidate_decisions or []:
+            _row(_candidate_family(by_action.get(decision.candidate_id)))["proposed"] += 1
+
+    selected = []
+    for launch in launches:
+        if launch.candidate_id.startswith("chain_"):
+            continue
+        mode = launch_mode(launch)
+        family = _candidate_family(by_action.get(launch.candidate_id))
+        if launch_status_is_selected(launch.status):
+            selected.append((launch, mode, family))
+            row = _row(family)
+            row["selected"] += 1
+            if launch.candidate_id.startswith("task_eval_src_"):
+                row["automatic_selected"] += 1
+            if mode in _ERE_MODES:
+                mode_counts["selected_by_mode"][mode] += 1
+                _bump(mode_families["selected_by_family"], family)
+        elif launch.status == "rejected" and mode != "chain_refilter":
+            reason = (launch_recorded_reason(launch) or launch.status or "rejected").split(":", 1)[0]
+            _bump(_row(family)["defer_reasons"], reason)
+
+    started_ids: set[str] = set()
+    mode_started_ids: set[str] = set()
+    for dispatch in dispatches:
+        launch = _resolve_dispatch_launch(dispatch, by_launch_id)
+        mode = launch_mode(launch) if launch else None
+        family = _candidate_family(by_action.get(dispatch.candidate_id), dispatch)
+        chain_candidate = dispatch.candidate_id.startswith("chain_")
+        automatic = dispatch.candidate_id.startswith("task_eval_src_")
+        overall_scope = not chain_candidate and (mode != "chain_refilter" or automatic)
+        mode_scope = not chain_candidate and mode != "chain_refilter"
+        if overall_scope:
+            if dispatch.status == "started":
+                started_ids.add(dispatch.candidate_id)
+                row = _row(family)
+                row["started"] += 1
+                if automatic:
+                    row["automatic_started"] += 1
+            elif is_dispatch_deferred(dispatch):
+                row = _row(family)
+                row["dispatch_deferred"] += 1
+                reason = (dispatch_recorded_reason(dispatch) or dispatch.status).split(":", 1)[0]
+                _bump(row["defer_reasons"], reason)
+        if dispatch.status == "started" and mode_scope:
+            # A real start still resolves candidate-scoped backlog without an E/R/E mode.
+            mode_started_ids.add(dispatch.candidate_id)
+            if mode in _ERE_MODES or launch is None:
+                mode_key = mode if mode in _ERE_MODES else "unknown"
+                _bump(mode_counts["started_by_mode"], mode_key)
+                _bump(mode_families["started_by_family"], family)
+                recent_started.append({
+                    "dispatch_id": dispatch.dispatch_id,
+                    "candidate_id": dispatch.candidate_id,
+                    "launch_id": dispatch.launch_id,
+                    "method_family": family, "mode": mode_key})
+        elif (dispatch.status == "dispatch_failed" or is_dispatch_deferred(dispatch)) and mode_scope and (
+                mode in _ERE_MODES or launch is None):
+            mode_key = mode if mode in _ERE_MODES else "unknown"
+            why = dispatch_recorded_reason(dispatch) or dispatch.status
+            _bump(mode_reasons, why.split(":", 1)[0])
+            if is_dispatch_deferred(dispatch):
+                _bump(mode_counts["dispatch_deferred_by_mode"], mode_key)
+                _bump(mode_families["dispatch_deferred_by_family"], family)
+            elif "stale scientific prefetch" in why:
+                _bump(mode_counts["stale_dropped_by_mode"], mode_key)
+                _bump(mode_families["stale_dropped_by_family"], family)
+
+    for launch, mode, family in selected:
+        if launch.candidate_id not in started_ids:
+            _row(family)["selected_not_started"] += 1
+        if mode in _ERE_MODES and launch.candidate_id not in mode_started_ids:
+            mode_counts["selected_not_started_by_mode"][mode] += 1
+            _bump(mode_families["selected_not_started_by_family"], family)
+
+    under_started = []
+    for family, row in rows.items():
+        proposed = int(row.get("proposed", 0) or 0)
+        started = int(row.get("started", 0) or 0)
+        selected_count = int(row.get("selected", 0) or 0)
+        proposed_started = max(0, started - row["automatic_started"])
+        gap = max(0, proposed - proposed_started)
+        selection_gap = max(0, selected_count - started)
+        row["proposal_to_start_gap"] = gap
+        row["selection_to_start_gap"] = selection_gap
+        row["started_fraction_of_proposals"] = min(1.0, proposed_started / proposed) if proposed else None
+        row["started_fraction_of_selected"] = started / max(1, selected_count)
+        if selected_count >= 2 and selection_gap >= 2 and (started / max(1, selected_count)) <= 0.50:
+            under_started.append(family)
+    return {
+        "by_family": dict(sorted(rows.items())),
+        "under_started_families": sorted(under_started),
+        "mode_summary": {**mode_counts,
+            **{key: dict(sorted(value.items())) for key, value in mode_families.items()},
+            "dispatch_defer_reason_counts": dict(sorted(mode_reasons.items()))},
+        "recent_started": {"window_k": recent_started_window_k,
+                           "items": recent_started[-recent_started_window_k:]},
+    }
 
 
 def _charged_gpu_h_recent_for_window(
@@ -1219,7 +617,16 @@ def _charged_gpu_h_recent_for_window(
     )
 
 
-def run_live_tick(
+def run_live_tick(*args, **kwargs):
+    """One planning tick (``_run_live_tick``); the live re-clustering cadence ends with it."""
+    try:
+        return _run_live_tick(*args, **kwargs)
+    finally:
+        from .clustering_cache import end_live_clustering
+        end_live_clustering()
+
+
+def _run_live_tick(
     archive: Archive,
     target: TargetConstraint,
     *,
@@ -1231,28 +638,58 @@ def run_live_tick(
     cfg: LiveTickConfig | None = None,
     available_slots_override: int | None = None,
     inflight_gpu_h: float = 0.0,
-    pending_family_load: dict[str, Any] | None = None,
+    current_work: dict[str, Any] | None = None,
     evidence_only: bool = False,
+    control_review_only: bool = False,
+    review_batch_ids: tuple[str, ...] = (),
+    standby_slots: int = 0,
+    standby_requested: int = 0,
+    standby: tuple = (),
+    on_published_evidence: Callable[[EvidenceSummary], None] | None = None,
 ) -> dict[str, Any]:
     """Run one full T-REX tick on a real archive.
+
+    `standby_slots` bounds the forecast of additional free workers. Structural adaptive campaigns
+    persist funded candidates beyond the immediate wave and return them as ``summary["standby_launches"]``.
+    `standby_requested`: GPU workers beyond the dispatch slots the controller expects to be free,
+    with nothing queued for them, when this decision arrives (``controller._standby_requested``); shown to both roles as
+    ``task_context.standby_requested`` when standby is offered.
+    `standby`: ``(planning decision ID, candidate ID)`` of the pending standby launches;
+    a control review lists them so its Supervisor may stop one before it starts.
 
     Returns a JSON-serializable summary. Side effect: appends records to
     the archive. Does NOT actually launch SLURM jobs.
 
-    `available_slots_override`: when set (>=1), used as the Selector's
+    `available_slots_override`: when set (including zero), used as the Selector's
     `available_slots` and the LiveTickConfig's `available_slots` for
     this single call only. Allows the event-driven controller to ask
     for exactly N launches when N slots are free, instead of always
     planning for the fixed batch size.
 
     `evidence_only`: compute the current EvidenceSummary and return before
-    appending evidence or calling Planner/Supervisor. The event-driven
-    controller uses this as a cheap state refresh before deterministic
-    chain-refilter reserves, so a just-entered deep_stall state throttles those
-    reserves without a one-tick lag.
+    appending evidence or calling Planner/Supervisor. This supports read-only
+    archive inspection and monitoring refreshes.
+
+    Writing planning calls require a valid campaign goal profile and the
+    archive's prepared T-REX controller adapter. Evidence-only inspection
+    only validates the goal profile.
     """
+    from .campaign_profiles import goal_profile
+    if not evidence_only:
+        from .execution.tranche_controller import active as active_tranches
+        planning_adapter = active_tranches(archive)
+        goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+        if planning_adapter is None:
+            raise ValueError(
+                "Writing live-tick planning requires a prepared T-REX controller "
+                "campaign and its active archive adapter."
+            )
+        from .execution.allocation_accounting import validate_authority
+        validate_authority(planning_adapter)
+    goal_profile()  # profile validation (the evidence-only entry's first check)
+    archive.bind_target(target.target_id)
     cfg = cfg or LiveTickConfig()
-    if available_slots_override is not None and available_slots_override >= 1:
+    if available_slots_override is not None and available_slots_override >= 0:
         from dataclasses import replace as _dc_replace
         cfg = _dc_replace(
             cfg,
@@ -1263,8 +700,33 @@ def run_live_tick(
         )
 
     # ----- 1. Load one read-only pre-tick archive snapshot ----------------
-    archive_snapshot = load_tick_archive_snapshot(archive, target.target_id)
+    from .phase_timing import PhaseTiming
+    timing = PhaseTiming()
+    archive_snapshot = load_tick_archive_snapshot(archive, target.target_id, borrow_history=True)
+    from .identity import archive_uuid
+    from .candidate_comparisons import result_ref
+    timing.mark('archive_load')
+    if not evidence_only:
+        # Live re-clustering cadence (clustering_cache.begin_live_clustering), then the
+        # structural-root clustering starts beside this tick's evidence preparation.
+        from .clustering_cache import begin_live_clustering
+        from .evidence.attribution import is_canonical_su_record
+        spawning_now = archive_snapshot.spawning_action_by_result_id
+        begin_live_clustering(f"{archive.root}::{target.target_id}", tick_id,
+                              sum(1 for r in archive_snapshot.target_results
+                                  if is_canonical_su_record(r, spawning_now)))
+        from .execution.campaign_runtime import prefetch_root_map
+        prefetch_root_map(planning_adapter, tick_id)
+    comparison_archive_id = archive_uuid(archive.root)
+    source_result_refs = ({row.result_id: result_ref(row, archive_id=comparison_archive_id)
+                           for row in archive_snapshot.target_results}
+                          if comparison_archive_id else {})
+    timing.mark('result_references')
     all_results = prepare_archive_results(archive_snapshot.target_results, archive.root)
+    timing.mark('output_identity')
+    # Blinded lambda>0 L results stay out of every evidence view until tau is frozen.
+    from .proton.blinding import visible_results
+    all_results = visible_results(archive, all_results)
     all_actions = list(archive_snapshot.actions)
     all_hypotheses = list(archive_snapshot.latest_target_hypotheses)
     spawning = dict(archive_snapshot.spawning_action_by_result_id)
@@ -1272,14 +734,14 @@ def run_live_tick(
     previous_evidence = prior_evidence[-1] if prior_evidence else None
 
     # Track cold-start coverage by family. A one-slot tick may select only one of
-    # the three seed paradigms; the next tick must emit the missing families rather
+    # the four seed families; the next tick must emit the missing families rather
     # than treating the whole warm-start as complete.
     warmstart_coverage = resolve_warmstart_coverage(
         actions=archive_snapshot.actions,
         launched_decisions=archive_snapshot.launched_decisions,
-        required_families=(family for family, _ in WARMSTART_FAMILIES),
+        required_families=(family for family, _ in configured_warmstart_families()),
         unavailable_families=(
-            cfg.builder.unavailable_backends_override or ()
+            cfg.unavailable_families or ()
         ),
     )
     warmstart_completed_families = set(
@@ -1288,50 +750,35 @@ def run_live_tick(
     warmstart_missing_families = set(warmstart_coverage.missing_families)
     warmstart_seen = warmstart_coverage.seen
 
+    from .evidence.recent_window import bounds, select
+    recent_window = None
+    recent_cost = None
+    window_size, recent_allocated_worker_gpu_h = cfg.window_size, None
+    if cfg.recent_window_h is not None:
+        recent_window = bounds(time.time(),cfg.recent_window_h)
+        selected_recent = select(all_results,recent_window,spawning)
+        window_size = len(selected_recent)
+        from .execution.tranche_controller import active as active_recent_adapter
+        from .execution.allocation_accounting import recent_gpu_h
+        recent_adapter = active_recent_adapter(archive)
+        recent_cost = recent_gpu_h(recent_adapter.ledger.read(),recent_window) if recent_adapter is not None else {'worker':None,'allocated':None}
+        recent_allocated_worker_gpu_h = recent_cost['worker']
+    timing.mark('window_and_coverage')
     clustering_phase = cluster_evidence_results(
         ResultClusteringRequest(
             results=all_results,
             target=target,
             spawning_actions=spawning,
-            previous_evidence=previous_evidence,
-            tick_id_int=tick_id_int,
-            window_size=cfg.window_size,
+            window_size=window_size,
             foldseek_config=cfg.foldseek,
             sequence_config=cfg.sequence_dedup,
+            recent_result_ids=frozenset(r.result_id for r in selected_recent) if recent_window is not None else None,
         )
     )
 
-    window_results = all_results[-cfg.window_size :]
-    lifecycle_hyps = list(archive_snapshot.lifecycle_hypotheses)
-    active_hyps = list(archive_snapshot.active_hypotheses)
-
-    preplanner_lifecycle = retire_expired_hypotheses(
-        PrePlannerLifecycleRequest(
-            active_hypotheses=lifecycle_hyps,
-            all_hypotheses=all_hypotheses,
-            actions=all_actions,
-            results=all_results,
-            current_tick=tick_id_int,
-            lifecycle_config=cfg.lifecycle,
-            evidence_only=evidence_only,
-        )
-    )
-    lifecycle_hyps = list(preplanner_lifecycle.active_hypotheses)
-    all_hypotheses = list(preplanner_lifecycle.all_hypotheses)
-    for retired_hypothesis in preplanner_lifecycle.retired_hypotheses:
-        archive.append(retired_hypothesis)
-    if preplanner_lifecycle.retired_hypotheses:
-        print(
-            f"  [lifecycle] retired "
-            f"{len(preplanner_lifecycle.retired_hypotheses)} TTL-expired "
-            f"descendant-free hypothesis card(s) before Planner",
-            flush=True,
-        )
-        active_hyps = archive.retrieve_active_hypotheses(
-            target_id=target.target_id,
-            limit=8,
-            include_terminal=True,
-        )
+    timing.mark('clustering')
+    window_results = selected_recent if recent_window is not None else all_results[len(all_results)-window_size:]
+    active_hyps = campaign_active_view(all_hypotheses)
 
     # Build archive-derived execution context before assembling current evidence.
     charged_gpu_count, charged_gpu_h_scope = _charged_gpu_count_from_env()
@@ -1339,51 +786,61 @@ def run_live_tick(
     charged_gpu_h_recent: float | None = None
     if charged_gpu_count is not None:
         charged_gpu_h_total = max(0.0, elapsed_wall_h * charged_gpu_count)
-        # Keep raw reserved-allocation exposure tick-aligned for audit metadata.
-        # It is not converted into a SU/GPU-h objective or surfaced to the LLM.
-        window_start_count = max(0, len(all_results) - cfg.window_size)
-        charged_gpu_h_recent = _charged_gpu_h_recent_for_window(
-            prior_evidence,
-            window_start_count,
-            charged_gpu_h_total,
-        )
+        # Use the same exact allocation overlap as the recent evidence window.
+        # The record-count library path retains its existing audit calculation.
+        window_start_count = max(0, len(all_results) - window_size)
+        charged_gpu_h_recent = (recent_cost['allocated'] if recent_window is not None else
+            _charged_gpu_h_recent_for_window(prior_evidence,window_start_count,charged_gpu_h_total))
     prior_launches = list(archive_snapshot.launched_decisions)
     prior_dispatches = list(archive_snapshot.dispatch_records)
-    recent_modes = _recent_realized_modes(prior_launches, prior_dispatches)
-    recent_started_families = _recent_started_families(all_actions, prior_dispatches)
-    dispatch_realization = _dispatch_realization_summary(
-        all_actions, prior_launches, prior_dispatches,
-        recent_started_window_k=cfg.selector.mode_window_k,
-    )
     prior_supervisors = list(archive_snapshot.supervisor_decisions)
-    mode_credit = _mode_credit_from_history(
-        prior_supervisors, prior_launches, prior_dispatches,
-        cap=cfg.selector.mode_credit_cap,
-    )
     execution_realization = _execution_realization_summary(
         all_actions, prior_launches, prior_dispatches, prior_supervisors,
+        recent_started_window_k=cfg.selector.mode_window_k,
     )
-    diagnostic_chain_backlog = _diagnostic_chain_backlog(
-        all_actions, all_results, prior_launches, prior_dispatches
-    )
-    route_health_summary = _route_health_from_archive(
-        all_actions,
-        all_results,
-        prior_launches,
-        prior_dispatches,
-        backlog_cap=max(4, cfg.available_slots * 4),
-    )
-    # Twenty compact entries preserve long-loop state/family/SU evolution while
-    # bounding Planner context to roughly 2-4K tokens.
+    # Bounded history preserves exact-source Planner state and realized work.
+    timing.mark('execution_history')
     recent_tick_history = build_recent_tick_trajectory(
         prior_evidence=prior_evidence,
         actions=all_actions,
         dispatch_records=prior_dispatches,
         max_ticks=20,
+        llm_call_records=archive_snapshot.llm_call_records,
+        archive_id=comparison_archive_id,
     )
+    timing.mark('recent_tick_history')
+    # Current campaign history is built once by project_evidence before source freeze.
+    if evidence_only:
+        from .tick.archive_snapshot import build_work_records
+        execution_realization = {**execution_realization, "work_records":
+            build_work_records(all_actions, prior_dispatches, prior_launches, current_work=current_work, selected_candidate_ids=[],
+                interrupted_candidate_ids={p for r in all_results if r.exit_status == "interrupted"
+                                           for p in r.parent_ids})}
 
+    tranche_summary, invalid_final_health = {}, {}
+    if (archive.root / "sequence_tranches.json").is_file():
+        from .execution.tranches import TrancheLedger
+        _ledger = TrancheLedger(archive.root)
+        summary_state = _ledger.read()
+        tranche_summary = _ledger.summary(state=summary_state)
+        # Whole-archive invalid finals by label and by family, so a family whose
+        # draws are mostly rejected cannot keep looking cheap per design.
+        invalid_final_health = _ledger.invalid_final_health(state=summary_state)
+        del summary_state
+    from .candidate_hypotheses import complete_hypothesis_sources
+    diagnosis_hypotheses = all_hypotheses
+    if comparison_archive_id is not None:
+        diagnosis_hypotheses = complete_hypothesis_sources(
+            all_hypotheses,
+            (spawning[result.result_id] for result in all_results if result.result_id in spawning),
+            archive,
+        )
     evidence_phase = assemble_tick_evidence(
         EvidenceAssemblyRequest(
+            archive_id=comparison_archive_id,
+            source_result_refs=source_result_refs,
+            evaluation_policy=archive_policy(archive),
+            evaluation_state=tranche_summary,
             target=target,
             tick_id=tick_id,
             tick_id_int=tick_id_int,
@@ -1392,37 +849,150 @@ def run_live_tick(
             pending_children=pending_children,
             inflight_gpu_h=inflight_gpu_h,
             results=all_results,
-            hypotheses=all_hypotheses,
+            hypotheses=diagnosis_hypotheses,
             spawning_actions=spawning,
             prior_evidence=prior_evidence,
             clustering=clustering_phase,
-            window_size=cfg.window_size,
+            window_size=window_size,
+            recent_window_h=cfg.recent_window_h,
+            recent_window=recent_window,
+            recent_allocated_worker_gpu_h=recent_allocated_worker_gpu_h,
             worker_wall_gpu_count=cfg.worker_wall_gpu_count,
-            planner_model=cfg.planner.model,
+
             enable_exemplars=cfg.enable_exemplars,
-            route_health_summary=route_health_summary,
-            recent_fallback_rate=recent_fallback_rate(
-                archive_snapshot.llm_call_records
-            ),
             charged_gpu_count=charged_gpu_count,
             charged_gpu_h_total=charged_gpu_h_total,
             charged_gpu_h_recent=charged_gpu_h_recent,
             charged_gpu_h_scope=charged_gpu_h_scope,
             recent_ticks_history=recent_tick_history,
-            diagnostic_chain_backlog=diagnostic_chain_backlog,
-            llm_health=summarize_llm_health(
-                archive_snapshot.llm_call_records,
-                cfg.planner.model,
-            ),
-            pending_family_load=pending_family_load or {},
-            dispatch_realization=dispatch_realization,
+
+            invalid_final_health=invalid_final_health,
             execution_realization=execution_realization,
         )
     )
     evidence = evidence_phase.evidence
-    production_panel_record = evidence_phase.production_panel_record
+    advisory_rows = {}
+    if (archive.root / "sequence_tranches.json").is_file():
+        # Cumulative advisory memory of complex-prediction (R) and mouse observations: every
+        # design entry carries exact refs; blinded rows are excluded as in task_context.
+        # Advisory only: never an input to strict/SU counting or selection.
+        from dataclasses import replace as _replace
+        from .observations.memory import build as advisory_memory
+        from .execution.tranche_controller import active as active_tranches
+        try:
+            # The campaign target structure names the hotspots in each prediction.
+            memory_fields = advisory_memory(_ledger.read(), {r.result_id: r for r in all_results},
+                                            hotspots=list(target.hotspots or ()), rows=True,
+                                            target_pdb=getattr(active_tranches(archive), "target_pdb", None))
+        except Exception as exc:  # noqa: BLE001 - advisory evidence never blocks planning
+            memory_fields = {"advisory_observation_summary": {
+                "status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:300]}}
+        # Each design's results go on its input row (project_evidence), not into the evidence record.
+        advisory_rows = memory_fields.pop("advisory_by_ref", {})
+        evidence = _replace(evidence, **memory_fields)
+    timing.mark('evidence_assembly')
+    print('[tick_preparation]', json.dumps({'tick_id': tick_id, 'evidence_only': evidence_only,
+          **timing.document()}), file=sys.stderr, flush=True)
+    from . import decision_phase
+    if decision_phase.current() is not None:  # only inside a controller decision
+        decision_phase.set_phase(decision_phase.BUILDING_REQUEST)
+    planner_call, supervisor_call = call_planner, call_supervisor
+    from . import campaign_contract
+    # The controller's evidence-only state probe needs no campaign projection
+    # (snapshot write, Proton admission, root clustering, pH reservation review).
+    if not evidence_only:
+        from dataclasses import replace
+        from functools import partial
+        from .execution.tranche_controller import active as active_tranches
+        from .execution.campaign_runtime import project_evidence, resolve_context_refs
+        from .execution import control_actions as rejections
+        from .execution.provider_budget import reinvocation_allowed
+        if cfg.unified_reasoner:
+            raise ValueError("Unified reasoner is not qualified for campaign intents/actions")
+        adapter = active_tranches(archive)
+        if adapter is None:
+            raise ValueError("Campaign tick requires an active sequence-tranche controller")
+        # A control-only review launches nothing, so it never offers standby.
+        standby_option = ({"standby_slots": int(standby_slots)}
+                          if standby_slots > 0 and not control_review_only else {})
+        # A control review lists the pending standby launches it may stop (a re-projection,
+        # ``refreshed_context``, takes them from the context it re-projects).
+        pending_standby = {"standby": tuple(standby)} if standby else {}
+        evidence = project_evidence(adapter, evidence, actions=archive_snapshot.actions, current_work=current_work,
+                                    slots=cfg.available_slots, control_only=control_review_only,
+                                    review_batch_ids=review_batch_ids,
+                                    near_miss_clusters=clustering_phase.near_miss_cluster_by_result_id,
+                                    classified_results=all_results, spawning_actions=spawning,
+                                    dispatch_records=prior_dispatches, launch_records=prior_launches,
+                                    advisory_rows=advisory_rows, **standby_option, **pending_standby,
+                                    **({"standby_requested": int(standby_requested)} if standby_option else {}))
+        from .observations.automatic import ensure as ensure_automatic_observations
+        automatic_changed = ensure_automatic_observations(
+            adapter, evidence, all_results, spawning_actions=spawning, remaining_wall_h=remaining_wall_h)
+        if adapter.review_ph_reservation(evidence.task_context) or automatic_changed:
+            evidence = rejections.refreshed_context(adapter, evidence, classified_results=all_results, spawning_actions=spawning,
+                                                    **standby_option)
+
+        shared_contexts = {}
+        role_cycles = {}  # One deadline per role, including refresh and semantic rewrite.
+
+        def bind_roles(current):
+            # Bounded lookups resolve against the exact context each role call receives.
+            resolver = partial(resolve_context_refs, adapter, current.task_context)
+            shared = shared_contexts.setdefault(current.task_context['context_sha256'], {})
+            shared['role_cycles'] = role_cycles
+            return (partial(call_planner, context_resolver=resolver, shared_context=shared),
+                    partial(call_supervisor, context_resolver=resolver, shared_context=shared))
+
+        def refresh(current):
+            return rejections.refreshed_context(adapter, current, classified_results=all_results, spawning_actions=spawning,
+                                                **standby_option)
+        planner_call, supervisor_call = bind_roles(evidence)
     naive_strict_total = evidence_phase.strict_total
     naive_strict_window = evidence_phase.strict_window
+
+    if control_review_only:
+        from .supervisor import build_user_prompt as control_prompt, supervisor_system_prompt
+        archive.append(_archived_evidence(evidence))
+        if on_published_evidence is not None:
+            on_published_evidence(evidence)
+        applied_action_count, rejected, responses, attempt = 0, {}, {}, 0
+        while True:
+            started = time.time()
+            sup = supervisor_call(evidence, active_hyps, [], cfg=cfg.supervisor)
+            archive.append(_llm_call_record("supervisor", tick_id=tick_id, cfg_model=cfg.supervisor.model,
+                prompt_text=supervisor_system_prompt(campaign_context=getattr(evidence, "task_context", None))
+                + "\n" + control_prompt(evidence, active_hyps, []),
+                raw_text=sup.raw_text, valid=sup.valid, fail_reason=sup.fail_reason,
+                # A valid no-op in a control-only tick executes no fallback policy.
+                abstain=sup.abstain, fallback=not sup.valid, latency_s=time.time() - started,
+                usage={**sup.usage, "invoked": True, "invocation_path": "existing_work_control",
+                       "rejection_reinvocation": attempt}))
+            decision_id = f"control:{tick_id}" + (f":r{attempt}" if attempt else "")
+            rows = _role_rejections(adapter, evidence, sup, decision_id=decision_id, attempt=attempt,
+                                    apply=lambda: rejections.apply_actions(adapter, evidence.task_context,
+                                        sup.actions, [], decision_id=decision_id, source_hypotheses=active_hyps, attempt=attempt,
+                                        reference_origin=(sup.usage.get("reference_restoration") or {}).get("reference_origin")), control_only=True)
+            if isinstance(rows, rejections.ActionResult):
+                applied_action_count, responses = len(rows.responses), rows.responses
+                rejected = rejections.partial_summary(rows) if rows.rejected else {}
+                break
+            if not rows:
+                break
+            rejected = rejections.decision_summary(rows)
+            archive.append(_supervisor_decision_record(sup, tick_id=tick_id,
+                fallback_used=False, clamps=[], transaction_rejection=rejected))
+            sup = replace(sup, valid=False, abstain=True, fail_reason=rows[0]["reason"], actions=[])
+            if attempt or not reinvocation_allowed(archive.root):
+                break
+            attempt += 1
+            evidence = refresh(evidence)
+            planner_call, supervisor_call = bind_roles(evidence)
+        return {"tick_id": tick_id, "control_review_only": True, "valid": sup.valid, "abstain": sup.abstain,
+                "applied_action_count": applied_action_count,
+                "transaction_rejection": rejected, "rejection_reinvocations": attempt,
+                "action_responses": responses,
+                "resolved_model_status": sup.usage.get("resolved_model_status", "unknown")}
 
     if evidence_only:
         return build_evidence_only_summary(
@@ -1435,38 +1005,15 @@ def run_live_tick(
             strict_window=naive_strict_window,
         )
 
-    # ----- Evidence-skip gate (over-calling reduction) -------------------
-    # If the decision-relevant signature is unchanged from the previous tick
-    # AND we have prior cards + a prior valid mode_mixture, reuse them and skip
-    # the Planner + Supervisor LLM calls. The deterministic builder + selector
-    # still run, so free slots still get launches. Computed BEFORE appending
-    # this evidence so the "previous" lookups don't include the current tick.
+    # Initialize the shared phase inputs for the T-REX controller.
     skip_llm = False
     reuse_mixture: dict[str, float] | None = None
-    reuse_confidence: float = 1.0
-    if cfg.skip.enabled and active_hyps:
-        prev_evs = archive_snapshot.evidence_records
-        prev_sup = [
-            s for s in archive_snapshot.supervisor_decisions
-            if s.mode_mixture and not s.fallback_used
-        ]
-        if prev_evs and prev_sup:
-            if _decision_signature(prev_evs[-1]) == _decision_signature(evidence):
-                skip_llm = True
-                reuse_mixture = dict(prev_sup[-1].mode_mixture)
-                reuse_confidence = getattr(prev_sup[-1], "confidence", 1.0)
-                print(
-                    f"  [evidence-skip] signature unchanged → reuse prior plan "
-                    f"(mixture={reuse_mixture}); skipping Planner+Supervisor LLM",
-                    flush=True,
-                )
+    archive.append(_archived_evidence(evidence))
+    if on_published_evidence is not None:
+        on_published_evidence(evidence)
 
-    archive.append(evidence)
-    if production_panel_record is not None:
-        archive.append(production_panel_record)
-
-    # ----- 2. Planner proposal and critic validation ---------------------
-    proposal_phase = run_proposal_phase(
+    # ----- 2. Planner proposal ---------------------
+    proposal_request = (
         ProposalPhaseRequest(
             archive=archive,
             evidence=evidence,
@@ -1476,38 +1023,36 @@ def run_live_tick(
             ),
             warmstart_seen=warmstart_seen,
             unavailable_families=frozenset(
-                cfg.builder.unavailable_backends_override or ()
+                cfg.unavailable_families or ()
             ),
             planner_config=cfg.planner,
-            critic_config=cfg.critic,
             tick_id=tick_id,
             tick_number=tick_id_int,
             reuse_prior_plan=skip_llm,
             bootstrap_seed_action_families=(
-                BOOTSTRAP_SEED_ACTION_FAMILIES
+                [family for family, _ in configured_warmstart_families()]
             ),
-            schema_version=SCHEMA_VERSION,
-        ),
-        ProposalPhaseDependencies(
-            call_planner=call_planner,
-            build_llm_call_record=_llm_call_record,
-            build_prompt_audit_snapshot=_prompt_audit_snapshot,
+            critic_config=cfg.critic,
+
+        )
+    )
+    proposal_dependencies = ProposalPhaseDependencies(
+        call_planner=planner_call,
+        # Role call records carry their attempt number (0 first call, 1 re-ask).
+        build_llm_call_record=partial(_llm_call_record, attempt=0),
+        build_prompt_audit_snapshot=partial(
+            _prompt_audit_snapshot, family_signals=evidence_phase.family_signals
         ),
     )
+    proposal_phase = run_proposal_phase(proposal_request, proposal_dependencies)
     for proposal_record in proposal_phase.records_to_append:
         archive.append(proposal_record)
-    planner_out = proposal_phase.planner_output
-    planner_lat = proposal_phase.planner_latency_seconds
-    hyps = list(proposal_phase.hypotheses)
-    planner_fb_reason = proposal_phase.fallback_reason
-    critic_flags_summary = list(proposal_phase.critic_flags)
 
     # ----- 3. Candidate validation ---------------------------------------
-    candidate_phase = build_candidate_phase(
+    candidate_request = (
         CandidatePhaseRequest(
-            hypotheses=hyps,
+            hypotheses=list(proposal_phase.hypotheses),
             evidence=evidence,
-            builder_config=cfg.builder,
             include_warmstart=not warmstart_seen,
             warmstart_completed_families=frozenset(
                 warmstart_completed_families
@@ -1518,6 +1063,48 @@ def run_live_tick(
             spawning_actions=spawning,
         )
     )
+    candidate_phase = build_candidate_phase(candidate_request)
+    if not skip_llm:
+        # Typed receipts for rejected Planner output/cards; at most one
+        # informed re-invocation in this tick when no valid candidate survived.
+        from dataclasses import replace
+        for planner_attempt in (0, 1):
+            rows = _planner_rejections(adapter, evidence, proposal_phase, attempt=planner_attempt, tick_id=tick_id)
+            rejections.record_rejections(adapter, rows)
+            # A citation-drop receipt informs the next decision; it is not a rejection to re-ask on.
+            rejected_rows = [row for row in rows if row["code"] != rejections.CITATION_DROP_CODE]
+            if (not rejected_rows or planner_attempt or candidate_phase.feasible_candidates
+                    or not reinvocation_allowed(archive.root)):
+                if planner_attempt and rows:
+                    # The view was refreshed before this re-ask; show the Supervisor
+                    # the receipts the re-ask itself just recorded.
+                    evidence = refresh(evidence)
+                    planner_call, supervisor_call = bind_roles(evidence)
+                break
+            from .llm.planner_repair import repair_context
+            repair = repair_context(proposal_phase.planner_output, rows, evidence.task_context)
+            evidence = refresh(evidence)
+            planner_call, supervisor_call = bind_roles(evidence)
+            planner_call = partial(planner_call, attempt=planner_attempt + 1)  # the re-ask gets its own card IDs
+            if repair is not None:
+                planner_call = partial(planner_call, repair_context=repair)
+            proposal_phase = run_proposal_phase(replace(proposal_request, evidence=evidence),
+                                                replace(proposal_dependencies, call_planner=planner_call,
+                                                        build_llm_call_record=partial(
+                                                            _llm_call_record, attempt=planner_attempt + 1)))
+            for proposal_record in proposal_phase.records_to_append:
+                archive.append(proposal_record)
+            candidate_phase = build_candidate_phase(replace(candidate_request, evidence=evidence,
+                                                            hypotheses=list(proposal_phase.hypotheses)))
+    planner_out = proposal_phase.planner_output
+    from .state_assessment import for_call as planner_state_for_call
+    planner_record = next((row for row in proposal_phase.records_to_append
+                           if isinstance(row, LLMCallRecord) and row.role == "planner"), None)
+    planner_assessment = (planner_state_for_call(planner_record, campaign_contract.shared_context(evidence)["archive_id"])
+                          if planner_record is not None else None)
+    planner_lat = proposal_phase.planner_latency_seconds
+    hyps = list(proposal_phase.hypotheses)
+    planner_fb_reason = proposal_phase.fallback_reason
     candidates = list(candidate_phase.candidates)
     selector_pool = list(candidate_phase.feasible_candidates)
     pending_chain = list(candidate_phase.pending_chain_candidates)
@@ -1539,56 +1126,129 @@ def run_live_tick(
         )
 
     # ----- 4. Supervisor --------------------------------------------------
-    supervision_phase = run_supervision_phase(
+    from .candidate_hypotheses import load_observation_input_refs
+    supervision_hypotheses = complete_hypothesis_sources(hyps, selector_pool, archive)
+    supervision_observation_inputs = load_observation_input_refs(archive, selector_pool)
+    supervision_request = (
         SupervisionPhaseRequest(
             evidence=evidence,
             hypotheses=hyps,
             candidates=selector_pool,
-            planner_output=planner_out,
+            planner_assessment=planner_assessment,
             planner_fallback_reason=planner_fb_reason,
-            selector_config=cfg.selector,
             supervisor_config=cfg.supervisor,
-            recent_realized_modes=recent_modes,
-            mode_credit=mode_credit,
-            diagnostic_chain_backlog=diagnostic_chain_backlog,
-            pending_family_load=pending_family_load,
-            execution_realization=execution_realization,
             tick_id=tick_id,
             reuse_prior_plan=skip_llm,
             reuse_mode_mixture=reuse_mixture,
-            reuse_confidence=reuse_confidence,
-            use_unified_reasoner=cfg.unified_reasoner,
-        ),
-        SupervisionPhaseDependencies(
-            call_supervisor=call_supervisor,
-            build_llm_call_record=_llm_call_record,
-            build_prompt_audit_snapshot=_prompt_audit_snapshot,
-        ),
-    )
-    archive.append(supervision_phase.llm_call_record)
-    sup_out = supervision_phase.supervisor_output
-    sup_lat = supervision_phase.supervisor_latency_seconds
-    sup_fb_reason = supervision_phase.fallback_reason
-    selector_context = supervision_phase.selector_context
-
-    # ----- 5. Selection ---------------------------------------------------
-    selection_phase = select_live_tick_launches(
-        SelectionPhaseRequest(
-            evidence=evidence,
-            candidates=selector_pool,
-            supervisor_output=sup_out,
-            selector_config=cfg.selector,
-            tick_id=tick_id,
-            fallback_reason=sup_fb_reason,
-            hypotheses=hyps,
-            recent_realized_modes=recent_modes,
-            mode_credit=mode_credit,
-            recent_started_families=recent_started_families,
-            route_health=route_health_summary,
         )
     )
+    supervision_dependencies = SupervisionPhaseDependencies(
+        call_supervisor=supervisor_call,
+        build_llm_call_record=partial(_llm_call_record, attempt=0),
+        build_prompt_audit_snapshot=partial(
+            _prompt_audit_snapshot, family_signals=evidence_phase.family_signals
+        ),
+    )
+
+    def supervise_and_select(current, dependencies):
+        from .execution.active_work import waiting_for_first_results
+        context = current.task_context
+        skip_empty = (not skip_llm and not supervision_hypotheses and not selector_pool
+                      and waiting_for_first_results(context, now=time.time())
+                      and adapter.ledger.read()["revision"] == context["ledger_revision"])
+        phase = run_supervision_phase(replace(supervision_request, evidence=current), dependencies,
+            skip_empty=skip_empty,
+            **({"source_hypotheses": supervision_hypotheses}
+               if len(supervision_hypotheses) > len(hyps) else {}),
+            **({"observation_inputs": supervision_observation_inputs} if supervision_observation_inputs else {}))
+        archive.append(phase.llm_call_record)
+        # ----- 5. Selection -----------------------------------------------
+        selection = select_live_tick_launches(
+            SelectionPhaseRequest(
+                evidence=current,
+                candidates=selector_pool,
+                supervisor_output=phase.supervisor_output,
+                selector_config=cfg.selector,
+                tick_id=tick_id,
+                fallback_reason=phase.fallback_reason,
+            )
+        )
+        return phase, selection
+
+    from dataclasses import replace
+    supervision_phase, selection_phase = supervise_and_select(evidence, supervision_dependencies)
+    sup_out = supervision_phase.supervisor_output
     launches = list(selection_phase.launches)
+    rejected = {}
+    standby = ()
+    for supervisor_attempt in (0, 1):
+        selected_ids = {launch.candidate_id for launch in launches}
+        decision_id = f"tick:{tick_id}" + (f":r{supervisor_attempt}" if supervisor_attempt else "")
+        if not (sup_out.valid and not sup_out.abstain
+                and sup_out.usage.get("resolved_model_status") == "verified") and launches:
+            raise ValueError("Unverified provider cannot grant dispatch authority")
+        pool_ids = {c.candidate_id for c in selector_pool}
+        adaptive_pool = adapter.adaptive and rejections._a5x() and not control_review_only
+        def ready_offers(result):
+            return rejections.standby_launches(
+                result, sup_out, selector_pool, context=evidence.task_context, tick_id=tick_id,
+                decision_id=decision_id, limit=int(standby_slots), source_hypotheses=hyps, adaptive=adaptive_pool,
+                reference_origin=(sup_out.usage.get("reference_restoration") or {}).get("reference_origin"))
+
+        def stage_ready(result):
+            from .execution.ready_pool import ReadyPool
+            nonlocal standby
+            standby = ready_offers(result)
+            return ReadyPool(archive.root).stage(standby) if standby else None
+
+        rows = _role_rejections(adapter, evidence, sup_out, decision_id=decision_id, attempt=supervisor_attempt,
+            apply=lambda: rejections.apply_actions(adapter, evidence.task_context, sup_out.actions,
+                [c for c in selector_pool if c.candidate_id in selected_ids], decision_id=decision_id,
+                source_hypotheses=hyps, reference_origin=(sup_out.usage.get("reference_restoration") or {}).get("reference_origin"),
+                selected_launches=launches, candidate_decisions=sup_out.candidate_decisions,
+                dispatch_slots=cfg.selector.available_slots, attempt=supervisor_attempt,
+                stage_ready=stage_ready if adaptive_pool else None,
+                startup_offers=rejections.ranked_startup_offers(sup_out, selector_pool, evidence.task_context) if adaptive_pool else None,
+                ranked_candidate_ids=[d.candidate_id for d in sup_out.candidate_decisions
+                                      if d.candidate_id in pool_ids]))
+        if not isinstance(rows, rejections.ActionResult):
+            standby = ()
+        elif (adaptive_pool and rows.replayed) or (standby_slots > 0 and not (adaptive_pool or control_review_only)):
+            standby = ready_offers(rows)
+        if isinstance(rows, rejections.ActionResult):
+            approved = set(rows)
+            launches = [launch for launch in launches if launch.candidate_id in approved]
+            rejected = rejections.partial_summary(rows) if rows.rejected else {}
+            break
+        if not rows:
+            launches = []
+            rejected = {}
+            break
+        rejected = rejections.decision_summary(rows)
+        launches = []
+        sup_out = replace(sup_out, valid=False, abstain=True, fail_reason=rows[0]["reason"],
+                          candidate_decisions=[], actions=[])
+        if supervisor_attempt or not reinvocation_allowed(archive.root):
+            break
+        archive.append(_supervisor_decision_record(sup_out, tick_id=tick_id, fallback_used=False, clamps=[],
+            selector_debug={**selection_phase.selector_debug, "selected_candidate_ids": [],
+                            "transaction_rejected": True}, transaction_rejection=rejected))
+        evidence = refresh(evidence)
+        planner_call, supervisor_call = bind_roles(evidence)
+        supervision_phase, selection_phase = supervise_and_select(
+            evidence, replace(supervision_dependencies, call_supervisor=supervisor_call,
+                              build_llm_call_record=partial(
+                                  _llm_call_record, attempt=supervisor_attempt + 1)))
+        sup_out = supervision_phase.supervisor_output
+        launches = list(selection_phase.launches)
+    sup_lat = supervision_phase.supervisor_latency_seconds
+    sup_fb_reason = supervision_phase.fallback_reason
     sel_debug = selection_phase.selector_debug
+    if rejected:
+        sel_debug = {**sel_debug, "selected_candidate_ids": [launch.candidate_id for launch in launches],
+                     "transaction_rejected": True}
+    if standby:
+        sel_debug = {**sel_debug, "standby_candidate_ids": [item.candidate.candidate_id for item in standby]}
     for launch in launches:
         archive.append(launch)
 
@@ -1599,27 +1259,12 @@ def run_live_tick(
             fallback_used=sup_fb_reason is not None,
             clamps=list(sel_debug.get("clamp_log", [])),
             selector_debug=sel_debug,
-            selector_context=selector_context,
+            transaction_rejection=rejected,
         )
     )
 
-    # ----- 6. Hypothesis lifecycle update --------------------------------
-    lifecycle_phase = update_lifecycle_phase(
-        LifecyclePhaseRequest(
-            hypotheses=lifecycle_hyps,
-            actions=all_actions,
-            results=all_results,
-            spawning_actions=spawning,
-            current_tick=tick_id_int,
-            lifecycle_config=cfg.lifecycle,
-        )
-    )
-    for updated_hypothesis in lifecycle_phase.updated_hypotheses:
-        archive.append(updated_hypothesis)
-    updated_lifecycle = list(lifecycle_phase.update_summaries)
-
-    # ----- 7. User-facing summary ----------------------------------------
-    return build_live_tick_summary(
+    # ----- 6. User-facing summary ----------------------------------------
+    summary = build_live_tick_summary(
         LiveTickSummaryRequest(
             tick_id=tick_id,
             target_id=target.target_id,
@@ -1629,72 +1274,38 @@ def run_live_tick(
             strict_total=naive_strict_total,
             strict_window=naive_strict_window,
             critic_enabled=cfg.critic.enabled,
-            critic_flags=critic_flags_summary,
+            critic_flags=list(proposal_phase.critic_flags),
             planner_output=planner_out,
+            planner_assessment=planner_assessment,
             planner_latency_seconds=planner_lat,
             candidates=candidates,
             supervisor_output=sup_out,
             supervisor_latency_seconds=sup_lat,
             selector_debug=sel_debug,
             launches=launches,
-            lifecycle_updates=updated_lifecycle,
             fallback_reason=sup_fb_reason,
         )
     )
+    if standby:
+        summary["standby_launches"] = standby
+    return summary
 
 
 # ---------------------------------------------------------------------------
-# CLI (observe-mode runbook entry point)
+# Standalone planning entry point (refused)
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    """Run one planning cycle on an existing archive and record decisions without
-    dispatching workers.
-    """
+    """Refuse standalone planning; campaigns use the T-REX controller entry."""
     import argparse
 
-    p = argparse.ArgumentParser(
-        description="Run one live T-REX tick on an existing archive.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    message = (
+        "Standalone live-tick planning is not supported. Use 'trex design <campaign.yaml>' "
+        "with a prepared T-REX controller campaign."
     )
-    p.add_argument("--archive-root", type=Path, required=True,
-                    help="Archive directory (contains *.jsonl files)")
-    p.add_argument("--target-constraint", type=Path, required=True,
-                    help="JSON file with TargetConstraint fields (target_id, target_class, hotspots, etc.)")
-    p.add_argument("--tick-id", type=str, default=None,
-                    help="Round/tick identifier; defaults to timestamp")
-    p.add_argument("--elapsed-wall-h", type=float, default=0.0,
-                    help="Elapsed wall-clock since campaign start")
-    p.add_argument("--remaining-wall-h", type=float, default=48.0,
-                    help="Remaining budget")
-    p.add_argument("--pending-children", type=int, default=0)
-    p.add_argument("--once", action="store_true",
-                    help="Run a single tick and exit (default behavior).")
-    args = p.parse_args()
-
-    # Load TargetConstraint from JSON
-    tgt_data = json.loads(Path(args.target_constraint).read_text())
-    target = TargetConstraint(**tgt_data)
-
-    # Open archive
-    archive = Archive(args.archive_root)
-
-    # Default tick_id from timestamp if not provided
-    tick_id = args.tick_id or time.strftime("t%Y%m%d_%H%M%S")
-    # Derive integer tick by counting prior EvidenceSummary records
-    tick_id_int = sum(1 for _ in archive.iter_records(EvidenceSummary)) + 1
-
-    summary = run_live_tick(
-        archive, target,
-        tick_id=tick_id,
-        tick_id_int=tick_id_int,
-        elapsed_wall_h=args.elapsed_wall_h,
-        remaining_wall_h=args.remaining_wall_h,
-        pending_children=args.pending_children,
-    )
-
-    # Pretty-print summary to stdout
-    print(json.dumps(summary, default=str, indent=2))
+    parser = argparse.ArgumentParser(description=message)
+    parser.parse_known_args()
+    parser.exit(4, message + "\n")
 
 
 if __name__ == "__main__":

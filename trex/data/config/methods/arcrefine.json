@@ -1,0 +1,20 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "arcrefine",
+  "variants": {
+    "extension": {
+      "method_family": "arcrefine",
+      "role": "seq_redesign",
+      "knowledge_kind": "method_metadata",
+      "inputs": "Exact frozen parent complex/sequence and configured target chains; target MSA.",
+      "outputs": "One optimized sequence and independent predicted complex, followed by separate canonical AF2.",
+      "mechanism": "Official ArcRefine uses structural carryover and pinned upstream optimization defaults unless execution.arcrefine.native_parameters supplies explicit options. num_samples is Boltz samples per gradient, not final sequence count. It can change many residues and the predicted pose; it is not fixed-backbone ProteinMPNN.",
+      "interpretation_limit": "Parent structure and better binding are not guaranteed. Native ipTM is diagnostic, not strict/SU, affinity, pH selectivity or mouse binding. Compare changed children using canonical evaluation and count optimization plus evaluation cost. A matching runtime receipt is required.",
+      "source_refs": [
+        "arcrefine_official"
+      ],
+      "card_revision": "arcrefine:ac471a904057defe7f9650705e2366a27b233fb1:configured_native",
+      "card_sha256": "3a48d55079c748109342488897c9f55f670ee05c6d4dc6b871d797efbd1c02c5"
+    }
+  }
+}

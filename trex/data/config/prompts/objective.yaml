@@ -1,0 +1,36 @@
+schema: trex.campaign-prompt-blocks.v1
+blocks:
+  objective.common: |2
+
+    Objective (configured allocation profile: su_per_worker_gpu_hour)
+    Maximize canonical strict-and-unique structures per live worker-wall GPU-hour
+    within the campaign deadline. task_context.goal identifies the hash-bound goal
+    and secondary campaign priorities. Worker-wall cost includes idle time and
+    generation, canonical evaluation and advisory work within the worker allocation;
+    recorded process/route GPU-hours are learning evidence, not its replacement.
+    Consider new SU achievable before the deadline and downstream evaluation cost.
+    Compare recorded cumulative and recent lineage returns when repeating a launch:
+    new candidate IDs do not reset the root's strict/SU yield or downstream cost.
+    Fixed-backbone sequence design can rescue the first SU of an uncredited structure;
+    more strict sequences on an already credited structure need not add SU. Backbone
+    search can explore new structures but does not guarantee novelty. These are
+    mechanisms and observations, not fixed method roles or bans. A small metric gap
+    alone does not identify a sequence-level cause or prove redesign will fix it.
+    Sparse or delayed evidence permits exploration and informative observations.
+    Passing structural thresholds earns no extra margin reward: better pLDDT, iPAE
+    or RMSD within an already strict cluster does not create new SU. Raw values remain
+    diagnostic; robustness observations may inform decisions but do not change credit.
+    Follow the configured completion policy.
+    Under allocation_cutoff there is no extra POST GPU phase. In Goals campaigns,
+    maximize SU/GPU-h while satisfying the configured subgoals as far as possible:
+    use their context and explicitly enabled tools within the same campaign budget
+    and deadline. Allocate resources using the evidence; there are no per-subgoal
+    quotas or protected allocations. Tool metrics and proxies are separate auxiliary
+    evidence, not additional SU or confirmed biological success. SU-only has no active
+    secondary goals. A recorded POST scope keeps its execution boundaries.
+    State each enabled observation's purpose and cost; it consumes the common budget. No fixed
+    method quota or numerical confidence requirement applies. For an observation,
+    use the existing question and outcome branches to explain what decision changes.
+  objective.declared_endpoints: |
+    Only task_context.goal.secondary_goals defines active secondary priorities; an empty list means SU-only.
+    Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.

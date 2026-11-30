@@ -100,9 +100,8 @@ def _thread_sequence_onto_pdb(
     match ``new_seq``. Side-chain atoms stripped (AF2 rebuilds them).
     Target chain preserved verbatim. Returns True on success.
 
-    Length mismatch (PDB binder length != len(new_seq)) → returns False;
-    caller falls back to parent_pdb (no semantic improvement but no
-    breakage either).
+    Returns False on a length mismatch or other threading failure.
+    The caller skips that output to avoid evaluating the wrong sequence.
     """
     try:
         from Bio.PDB import PDBParser, PDBIO  # type: ignore
@@ -176,7 +175,6 @@ def parse_proteinmpnn_output(
             if parent_pdb_path:
                 thread_seq = _binder_sequence_from_mpnn(seq, Path(parent_pdb_path), binder_chain)
             artifacts: dict[str, str] = {
-                "sequence": thread_seq,
                 "fa_path": str(fa),
             }
             if parent_pdb_path:
@@ -201,7 +199,8 @@ def parse_proteinmpnn_output(
                     continue
             # Keep source scores as diagnostics for evaluation ordering.
             bins = {"sample_index": str(idx), "source_fa": fa.name,
-                    "redesigned_sequence": seq[:64]}
+                    "redesigned_sequence": seq[:64], "binder_sequence": thread_seq,
+                    "final_emission_ordinal": str(len(records))}
             hdr_fields = _parse_mpnn_header(header)
             for k in ("score", "global_score", "seq_recovery"):
                 if k in hdr_fields:
@@ -209,17 +208,13 @@ def parse_proteinmpnn_output(
             records.append(ResultRecord(
                 result_id=rid,
                 parent_ids=list(ctx.parent_ids),
-                backend_family=fam,
-                runtime_bucket_id=ctx.runtime_bucket_id,
+                method_family=fam,
                 target_id=ctx.target_id,
                 metrics={},  # empty by design — chain with refilter to score
-                metrics_calibrated={},
-                route_lineage=[fam],
                 gpu_h=PROTEINMPNN_GPU_H_PER_SEQ,
                 exit_status="ok",
                 bins=bins,
                 artifacts=artifacts,
-                panel_ready=False,
                 tick_id=(ctx.tick_id or None),
             ))
     if n_native_skipped or n_thread_failed:

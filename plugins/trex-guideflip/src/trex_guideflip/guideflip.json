@@ -1,0 +1,51 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "guideflip",
+  "role": "generator",
+  "runtime_bucket_id": "rb_guideflip_v1",
+  "cost_class": "extended",
+  "notes": "ADFlip prior and AF2-Multimer gradient guidance. objective_profile=native_v1 preserves upstream design defaults; interface_confidence_v1 modestly increases interface PAE/pTM loss weights; prior_favored_v1 reduces retained AF-only logits and guidance relative to the ADFlip prior. Profiles are exploratory and each requires its own GPU qualification. The structured target template and campaign hotspots remain fixed. Operator-selected validation protocol: native_af3_v1 uses AF2/AF3/monomer; af2_esmfold2_v1 uses AF2/monomer plus mandatory independent Full ESMFold2 downstream. The latter is not an AF3-equivalent protocol. No profile proves improved target binding, pH selectivity or mouse cross-reactivity.",
+  "setup": {},
+  "parameters": {
+    "num_designs": {
+      "type": "integer",
+      "min": 1,
+      "max": 4,
+      "default": 1
+    },
+    "objective_profile": {
+      "type": "enum",
+      "values": ["native_v1", "interface_confidence_v1", "prior_favored_v1"],
+      "default": "native_v1"
+    }
+  },
+  "work_budget": {
+    "parameters": [
+      "num_designs"
+    ],
+    "cap": 4
+  },
+  "execution": {
+    "hard_ceiling_seconds": 604800,
+    "incremental_parse_interval_seconds": 60
+  },
+  "advisory_scores": {
+    "interface_ptm": "increase",
+    "binder_plddt": "increase",
+    "ipae_min": "decrease",
+    "irmsd": "decrease"
+  },
+  "source_revision": "6fbb2fd48af208e2adc92901c90a97cbcd9cf252",
+  "target_support": {
+    "min_chains": 1,
+    "max_chains": 1,
+    "conditioning": "structure",
+    "hotspots": "optional",
+    "forbidden_surfaces": false
+  },
+  "length_range": [
+    25,
+    250
+  ],
+  "evidence_kind": "native_diagnostic"
+}

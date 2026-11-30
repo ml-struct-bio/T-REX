@@ -36,11 +36,6 @@
       "production_tracked_diff_sha256": "81b8e5394f5cd68a6c7f8b5355e1d62593cb92cfad6ba612c50019104dc21a28",
       "role": "hallucination-based binder generation; the patch changes only required executable mode bits"
     },
-    "boltzgen": {
-      "repository": "https://github.com/HannesStark/boltzgen",
-      "git_commit": "31d9d9b9c72245b4ed6fe8742d6fbf4e1a3552a0",
-      "role": "diffusion-based binder generation"
-    },
     "af2_parameters": {
       "manifest": "config/reproducibility/af2_parameters_manifest.json",
       "content_sha256": "2ce0664041f82ce7fdbbaa523696327e0895465210d066c8bdfd4ed19e4732b0",

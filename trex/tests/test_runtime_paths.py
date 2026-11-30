@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from trex.campaign import BackendPaths, RuntimePaths
+from trex.campaign.models import BackendPaths
+from trex.campaign.runtime import RuntimePaths
 from trex.resource_paths import PACKAGED_DATA_ROOT, publication_data_path
 from trex.campaign.runtime import (
     BACKEND_PATH_ENVIRONMENT_VARIABLES,
@@ -73,11 +74,6 @@ def test_backend_paths_environment_round_trips_into_runtime_paths(
         complexa_repo=tmp_path / "complexa",
         legacy_complexa_repo=tmp_path / "legacy-complexa",
         complexa_python=tmp_path / "complexa-env/bin/python",
-        bindcraft_repo=tmp_path / "bindcraft",
-        bindcraft_env=tmp_path / "bindcraft-env",
-        boltzgen_repo=tmp_path / "boltzgen",
-        boltzgen_binary=tmp_path / "boltzgen-env/bin/boltzgen",
-        boltzgen_cache=tmp_path / "boltzgen-cache",
         foldseek_binary=tmp_path / "tools/foldseek",
         mmseqs_binary=tmp_path / "tools/mmseqs",
         qwen_model_path=tmp_path / "models/qwen",
@@ -92,7 +88,6 @@ def test_backend_paths_environment_round_trips_into_runtime_paths(
         actual_path = getattr(runtime_paths, field_name)
         if field_name in {
             "complexa_python",
-            "boltzgen_binary",
             "foldseek_binary",
             "mmseqs_binary",
         }:

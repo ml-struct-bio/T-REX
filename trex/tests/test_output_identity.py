@@ -1,7 +1,9 @@
 """Output chain identities survive input relabelling across the live pipeline."""
 
+from unittest.mock import patch
 import hashlib
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -18,6 +20,7 @@ from trex.foldseek_clusterer import (
 from trex.live_tick import LiveTickConfig, run_live_tick
 from trex.output_identity import (
     MAP_KEY,
+    STATUS_KEY,
     annotate_output_identity,
     archive_target_reference,
     chain_sequences,
@@ -29,34 +32,21 @@ from trex.sequence_clusterer import _sequence_for_result
 from trex.tick.config import FoldseekConfig
 
 
-def _pdb(path, chains):
-    lines = []
-    serial = 0
-    for chain, residues in chains.items():
-        for i, residue in enumerate(residues, 1):
-            serial += 1
-            lines.append(
-                f"ATOM  {serial:5d}  CA  {residue} {chain}{i:4d}    "
-                f"{float(i):8.3f}{0.:8.3f}{0.:8.3f}  1.00 90.00           C"
-            )
-    path.write_text("\n".join(lines) + "\nEND\n")
-    return path
+from trex.tests.fixtures.output_identity import _pdb, _record, _provenance  # noqa: F401
 
 
-def _record(path, rid="r1", family="complexa_beam"):
-    return ResultRecord(
-        result_id=rid,
-        parent_ids=[],
-        target_id="test",
-        backend_family=family,
-        runtime_bucket_id="rb",
-        metrics={"pLDDT": 95.0, "iPAE": 0.1, "binder_scRMSD": 0.5},
-        metrics_calibrated={},
-        route_lineage=[family],
-        gpu_h=0.25,
-        exit_status="ok",
-        artifacts={"pdb_path": str(path), "target_chains": "B"},
-    )
+# The structural campaign pair (structural_campaign <-> canonical_af2_binder_aligned) and the bins
+# of a complete, primary canonical L row, the only strict SU evidence under it.
+STRUCTURAL_PAIR = {"TREX_CAMPAIGN_GOAL_PROFILE": "structural_campaign",
+                   "TREX_CANONICAL_OBSERVATION_PROFILE": "canonical_af2_binder_aligned"}
+CANONICAL_L_BINS = {"observation_profile": "canonical_af2_binder_aligned", "evaluation_status": "complete",
+                    "canonical_primary": "true", "canonical_evaluation_class": "strict",
+                    "refilter_role": "canonical_score_conversion"}
+
+
+def _canonical_record(path, rid):
+    row = _record(path, rid, family="structure_refilter")
+    return replace(row, bins={**row.bins, **CANONICAL_L_BINS})
 
 
 @pytest.mark.parametrize("input_chain", ["A", "B", "C", "X"])
@@ -67,7 +57,7 @@ def _record(path, rid="r1", family="complexa_beam"):
         "complexa_best_of_n",
         "complexa_fk_steering",
         "complexa_mcts",
-        "bindcraft",
+        "bindcraft2",
         "boltzgen",
         "proteinmpnn_redesign",
     ],
@@ -82,10 +72,11 @@ def test_reference_sequence_identifies_relabelled_equal_length_chains(
         raw, target_pdb=target, target_chains=[input_chain]
     )
     assert _record_binder_chain(result, input_chain) == "Q"
-    assert result.artifacts["target_chains"] == "Y"
+    assert {"binder_chain", "target_chains"}.isdisjoint(result.artifacts)
+    assert result.bins["target_chains"] == "Y"
     assert _sequence_for_result(result) == ("ST", "Q")
     assert result.metrics == raw.metrics and result.gpu_h == raw.gpu_h
-    assert result.result_id == raw.result_id and raw.artifacts["target_chains"] == "B"
+    assert result.result_id == raw.result_id and raw.bins["target_chains"] == "B"
     assert _resolve_pdb_chains(
         output, target_pdb=target, target_chain_ids=[input_chain]
     ) == ("Y", "Q")
@@ -118,28 +109,12 @@ def test_portable_map_checks_output_and_prevents_stale_sequence_use(tmp_path):
         _record(output), target_pdb=target, target_chains=["B"]
     )
     target.unlink()
-    result.artifacts["sequence"] = "AG"
+    result.bins["binder_sequence"] = "AG"
     assert _sequence_for_result(result) == ("ST", "B")
     assert annotate_output_identity(result).bins["output_chain_identity"] == "verified"
     _pdb(output, {"A": ["ALA", "GLY"], "B": ["SER", "GLY"]})
     assert _record_binder_chain(result) == ""
     assert _sequence_for_result(result) == (None, None)
-
-
-def _provenance(archive, target, config):
-    path = archive.root / "run_provenance.json"
-    path.write_text(
-        json.dumps(
-            {
-                "target": {
-                    "pdb_path": str(target),
-                    "pdb_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-                    "config_path": str(config),
-                    "config_sha256": hashlib.sha256(config.read_bytes()).hexdigest(),
-                }
-            }
-        )
-    )
 
 
 def test_archive_reference_cache_rechecks_changed_assets(tmp_path):
@@ -154,8 +129,80 @@ def test_archive_reference_cache_rechecks_changed_assets(tmp_path):
         archive_target_reference(archive.root)
 
 
-def test_real_live_tick_recovers_legacy_roles_before_clustering(tmp_path, monkeypatch):
-    """Regression: the actual evidence caller must not cluster two copied targets."""
+@pytest.mark.parametrize("suffix", [".pdb", ".cif"])
+def test_identity_rejects_same_size_rewrite_with_preserved_mtime(tmp_path, suffix):
+    """Repacked/copied files may keep stat metadata despite different sequences."""
+    from Bio.PDB import MMCIFIO, PDBParser
+
+    target = _pdb(tmp_path / "target.pdb", {"A": ["ALA", "GLY"]})
+    pdb = _pdb(tmp_path / "output.pdb", {"A": ["ALA", "GLY"], "B": ["SER", "THR"]})
+    output = pdb
+    if suffix == ".cif":
+        output = tmp_path / "output.cif"
+        writer = MMCIFIO()
+        writer.set_structure(PDBParser(QUIET=True).get_structure("output", pdb))
+        writer.save(str(output))
+    record = annotate_output_identity(_record(output), target_pdb=target, target_chains=["A"])
+    assert record.bins["output_chain_identity"] == "verified"
+    before = output.stat()
+    output.write_text(output.read_text().replace("THR", "GLY"))
+    os.utime(output, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert output.stat().st_size == before.st_size
+    assert annotate_output_identity(record).bins["output_chain_identity"] == "unresolved"
+    assert _sequence_for_result(record) == (None, None)
+
+
+def test_verified_role_reuse_rechecks_output_target_and_current_record(tmp_path, monkeypatch):
+    from trex import file_memo, output_identity
+
+    target = _pdb(tmp_path / "target.pdb", {"A": ["ALA", "GLY"], "C": ["SER", "THR"]})
+    output = _pdb(tmp_path / "output.pdb", {"X": ["ALA", "GLY"], "Y": ["SER", "THR"]})
+    raw = _record(output)
+    monkeypatch.setattr(file_memo, "settled", lambda sig, now: sig is not None)
+    with patch.object(output_identity, "resolve_output_chains", wraps=resolve_output_chains) as check:
+        def run(row, *chains):
+            return annotate_output_identity(row, target_pdb=target, target_chains=chains)
+
+        first = run(raw, "A")
+        assert first.bins["binder_chain"] == "Y"
+        changed_bins = run(replace(raw, bins={"example": "updated"}), "A")
+        assert changed_bins.bins["example"] == "updated" and check.call_count == 1
+        assert run(raw, "C").bins["binder_chain"] == "X"
+        assert run(replace(raw, artifacts={**raw.artifacts, MAP_KEY: "invalid"}), "A").bins[STATUS_KEY] == "unresolved"
+        copied = tmp_path / "replacement.pdb"
+        _pdb(copied, {"X": ["ALA", "GLY"], "Y": ["ALA", "GLY"]})
+        copied.replace(output)
+        assert run(raw, "A").bins[STATUS_KEY] == "unresolved"
+        output.unlink()
+        assert run(raw, "A").bins[STATUS_KEY] == "unresolved"
+        _pdb(output, {"X": ["ALA", "GLY"], "Y": ["SER", "THR"]})
+        assert run(raw, "A") == first
+        file_memo.clear()
+        assert run(raw, "A") == first
+        _pdb(target, {"A": ["TRP", "GLY"]})
+        assert run(raw, "A").bins[STATUS_KEY] == "unresolved"
+
+
+@pytest.mark.parametrize("asset", ["pdb", "config"])
+def test_reference_hash_rechecked_with_preserved_stat_metadata(tmp_path, asset):
+    archive = Archive(tmp_path / "archive")
+    target = _pdb(tmp_path / "target.pdb", {"B": ["ALA", "GLY"]})
+    config = tmp_path / "target.json"
+    config.write_text(json.dumps({"chain_ids": ["B"]}))
+    _provenance(archive, target, config)
+    assert archive_target_reference(archive.root) == (target, ("B",))
+    changed = target if asset == "pdb" else config
+    before = changed.stat()
+    changed.write_text(changed.read_text().replace("GLY", "SER") if asset == "pdb" else changed.read_text().replace('"B"', '"A"'))
+    os.utime(changed, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert changed.stat().st_size == before.st_size
+    with pytest.raises(ChainIdentityError, match="hash mismatch"):
+        archive_target_reference(archive.root)
+
+
+@patch.dict("os.environ", STRUCTURAL_PAIR)
+def test_real_live_tick_recovers_legacy_roles_before_clustering(tmp_path, monkeypatch, capsys):
+    """The actual evidence caller does not cluster two copied targets."""
     archive = Archive(tmp_path / "archive")
     target = _pdb(tmp_path / "target.pdb", {"B": ["ALA", "GLY"]})
     config = tmp_path / "target.json"
@@ -163,7 +210,7 @@ def test_real_live_tick_recovers_legacy_roles_before_clustering(tmp_path, monkey
     _provenance(archive, target, config)
     for rid, binder in [("r1", ["SER", "THR"]), ("r2", ["VAL", "LEU"])]:
         output = _pdb(tmp_path / (rid + ".pdb"), {"A": ["ALA", "GLY"], "B": binder})
-        archive.append(_record(output, rid))
+        archive.append(_canonical_record(output, rid))
     before = (archive.root / "result_records.jsonl").read_bytes()
     selected = []
 
@@ -196,6 +243,13 @@ def test_real_live_tick_recovers_legacy_roles_before_clustering(tmp_path, monkey
         cfg=LiveTickConfig(foldseek=FoldseekConfig(binary="fixture")),
         evidence_only=True,
     )
+    lines = capsys.readouterr().err.splitlines()
+    timing, = [json.loads(line.removeprefix("[tick_preparation] ")) for line in lines
+               if line.startswith("[tick_preparation] ")]
+    assert timing["tick_id"] == "tick1" and timing["evidence_only"] is True
+    assert {"archive_load", "result_references", "output_identity", "clustering"} <= {
+        step["name"] for step in timing["stages"]}
+    assert all(step["duration_s"] >= 0 for step in timing["stages"])
     assert selected and result["evidence"]["run_su_count"] == 2
     assert (archive.root / "result_records.jsonl").read_bytes() == before
     assert all(
@@ -206,13 +260,13 @@ def test_real_live_tick_recovers_legacy_roles_before_clustering(tmp_path, monkey
     )
 
 
-def test_ingestion_records_output_roles_and_retains_input_provenance(tmp_path):
+def test_ingestion_records_output_roles_without_input_label_copies(tmp_path):
     from trex.execution.result_processing import (
         OutputParserRegistry,
         WorkerOutputRequest,
         process_worker_output,
     )
-    from trex.tests.test_result_processing import _candidate
+    from trex.tests.fixtures.result_processing import _candidate
 
     target = _pdb(tmp_path / "target.pdb", {"B": ["ALA", "GLY"]})
     output = _pdb(tmp_path / "output.pdb", {"A": ["ALA", "GLY"], "B": ["SER", "THR"]})
@@ -220,6 +274,7 @@ def test_ingestion_records_output_roles_and_retains_input_provenance(tmp_path):
     processed = process_worker_output(
         WorkerOutputRequest(
             candidate=_candidate("complexa_beam"),
+            runtime_bucket_id="rb",
             requested_output_directory=tmp_path,
             target=TargetConstraint("test", "protein", chain_ids=["B"]),
             tick_id="t1",
@@ -230,9 +285,9 @@ def test_ingestion_records_output_roles_and_retains_input_provenance(tmp_path):
         parser_registry=OutputParserRegistry(complexa=lambda *_: [raw]),
     )
     record = processed.result_records[0]
-    assert record.artifacts["input_target_chains"] == "B"
-    assert record.artifacts["target_chains"] == "A"
-    assert record.artifacts["binder_chain"] == "B"
+    assert "input_target_chains" not in record.artifacts
+    assert record.bins["target_chains"] == "A"
+    assert record.bins["binder_chain"] == "B"
     assert record.bins["output_chain_identity"] == "verified"
     assert record.result_id == raw.result_id and record.metrics == raw.metrics
     assert record.gpu_h == 0.5
@@ -246,11 +301,11 @@ def test_unresolved_identity_clears_stale_credit_and_cannot_enter_export(tmp_pat
     target = _pdb(tmp_path / "target.pdb", {"B": ["ALA", "GLY"]})
     output = _pdb(tmp_path / "output.pdb", {"A": ["ALA", "GLY"], "B": ["ALA", "GLY"]})
     record = replace(
-        _record(output), bins={"foldseek_su": "stale", "sequence_su": "stale"}
+        _record(output), bins={"foldseek_su": "stale", "strict_sequence_cluster_id": "stale"}
     )
     record = annotate_output_identity(record, target_pdb=target, target_chains=["B"])
     assert record.bins["output_chain_identity"] == "unresolved"
-    assert "foldseek_su" not in record.bins and "sequence_su" not in record.bins
+    assert "foldseek_su" not in record.bins and "strict_sequence_cluster_id" not in record.bins
     assert _record_binder_chain(record) == ""
     assert (
         _hard_gate_failure(record, ProductionPanelConfig())
@@ -288,6 +343,7 @@ def test_mmcif_output_roles_and_sequence(tmp_path, formatting):
     assert _sequence_for_result(record) == ("ST", "D")
 
 
+@patch.dict("os.environ", STRUCTURAL_PAIR)
 def test_live_tick_does_not_trust_partial_chain_identity(tmp_path, monkeypatch):
     import trex.evidence_reducer as reducer
 
@@ -300,18 +356,10 @@ def test_live_tick_does_not_trust_partial_chain_identity(tmp_path, monkeypatch):
     ambiguous = _pdb(
         tmp_path / "ambiguous.pdb", {"A": ["ALA", "GLY"], "B": ["ALA", "GLY"]}
     )
-    archive.append(_record(valid, "valid"))
+    archive.append(_canonical_record(valid, "valid"))
     archive.append(
-        replace(_record(ambiguous, "ambiguous"), bins={"foldseek_su": "stale"})
+        replace(_canonical_record(ambiguous, "ambiguous"), bins={**CANONICAL_L_BINS, "foldseek_su": "stale"})
     )
-    trust = []
-    classify = reducer.classify_state
-
-    def observe(**kwargs):
-        trust.append(kwargs["su_dedup_trusted"])
-        return classify(**kwargs)
-
-    monkeypatch.setattr(reducer, "classify_state", observe)
     # The one resolved binder takes the real clusterer's singleton shortcut.
     # The ambiguous second structure must be rejected before that shortcut.
     result = run_live_tick(
@@ -326,4 +374,3 @@ def test_live_tick_does_not_trust_partial_chain_identity(tmp_path, monkeypatch):
     )
     evidence = result["evidence"]
     assert evidence["run_su_count"] == 1
-    assert trust == [False]

@@ -13,13 +13,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from trex import SCHEMA_VERSION
 from trex.archive import Archive
-from trex.schemas import (
-    ActionCandidate, DispatchRecord, EvidenceSummary, FeasibilityCheck,
-    HypothesisCard, LaunchDecision, LLMHealthSummary, ResultRecord,
-    RouteHealthSummary, SupervisorDecision,
-)
+from trex.schemas import ActionCandidate, DispatchRecord, EvidenceSummary, HypothesisCard, LaunchDecision,  ResultRecord, SupervisorDecision
 
 EXAMPLE_ROOT = Path(__file__).resolve().parent
 
@@ -39,7 +34,7 @@ def write_json(path: Path, payload: dict) -> None:
 def create_archive(output_root: Path) -> Path:
     fixture = json.loads((EXAMPLE_ROOT / 'fixture.json').read_text())
     archive_root = output_root / 'archive'
-    archive = Archive(archive_root)
+    archive = Archive(archive_root, target_id=fixture["target_id"])
     structures = archive_root / 'worker_outputs' / 'synthetic_job'
     structures.mkdir(parents=True)
     structure_path = structures / 'toy.pdb'
@@ -47,21 +42,15 @@ def create_archive(output_root: Path) -> Path:
     candidate_id, hypothesis_id = 'demo_candidate_001', 'demo_hypothesis_001'
     tick_id, launch_id = 'tick_001', 'demo_launch_001'
     family, target_id = 'complexa_beam', fixture['target_id']
-    archive.append(HypothesisCard(
-        hypothesis_id=hypothesis_id, target_id=target_id, tick_created=1,
-        claim='Synthetic example: test an underused route.',
-        mode_affinity={'rescue': 0.0, 'explore': 1.0, 'exploit': 0.0},
-        evidence_refs=[], predicted_metric_changes=[], preserve_constraints=[],
-        recommended_action_families=[family],
-    ))
-    archive.append(ActionCandidate(
-        candidate_id=candidate_id, hypothesis_ids=[hypothesis_id],
-        parent_result_id=None, method_family=family, operator_id='demo_generation',
-        lane_id='demo_lane', config_delta={}, downstream_route_plan=[],
-        estimated_cost_class='low', expected_signal='Synthetic example only.',
-        evidence_refs=[], supervisor_mode='explore',
-        feasibility=FeasibilityCheck(True, 'demo_runtime', True, True, True, True),
-    ))
+    from trex.candidate_hypotheses import hypothesis_ref
+    from trex.identity import archive_uuid
+    hypothesis = HypothesisCard(hypothesis_id=hypothesis_id, tick_created=1,
+        description="Synthetic example: test an underused route.", evidence_refs=[],
+        proposals=[{"method_family": family, "config_delta": {}}])
+    archive.append(hypothesis)
+    archive.append(ActionCandidate(candidate_id=candidate_id,
+        hypothesis_refs=[hypothesis_ref(hypothesis, archive_id=archive_uuid(archive_root, create=True))],
+        parent_result_id=None, method_family=family, config_delta={}))
     archive.append(SupervisorDecision(
         tick_id=tick_id,
         mode_mixture={'rescue': 0.0, 'explore': 1.0, 'exploit': 0.0},
@@ -70,36 +59,40 @@ def create_archive(output_root: Path) -> Path:
     ))
     archive.append(LaunchDecision(
         launch_id=launch_id, tick_id=tick_id, candidate_id=candidate_id,
-        status='launched', resource_class_concrete={}, why='Synthetic queue admission.',
+        status='selected', mode=None, system_reason='Synthetic queue admission.',
     ))
     archive.append(DispatchRecord(
         dispatch_id='demo_dispatch_001', tick_id=tick_id, candidate_id=candidate_id,
         launch_id=launch_id, status='started', method_family=family,
-        supervisor_mode='explore', why='Synthetic start; no process was launched.',
+        system_reason='Synthetic start; no process was launched.',
     ))
     for design in fixture['designs']:
         archive.append(ResultRecord(
             result_id=design['result_id'], parent_ids=[candidate_id],
-            target_id=target_id, backend_family=family,
-            runtime_bucket_id='demo_runtime', metrics=design['metrics'],
-            metrics_calibrated={}, route_lineage=[family], gpu_h=0.0,
+            target_id=target_id, method_family=family,
+            metrics=design['metrics'],
+            gpu_h=0.0,
             exit_status='ok', artifacts={'pdb_path': str(structure_path)}, tick_id=tick_id,
         ))
     archive.append(EvidenceSummary(
         tick_id=tick_id, target_id=target_id, target_class='synthetic',
-        schema_version=SCHEMA_VERSION, elapsed_wall_h=0.0, remaining_wall_h=0.0,
-        completed_children=1, pending_children=0, worker_gpu_h_total=0.0,
-        worker_gpu_h_last_3_ticks=0.0, strict_count=1, global_new_strict=1,
+        elapsed_wall_h=0.0, remaining_wall_h=0.0,
+        completed_children=1, pending_children=0, recorded_gpu_h_total=0.0,
+        recent_allocated_worker_gpu_h=0.0, strict_count=1,
         run_su_count=0, run_su_count_delta=0, su_per_gpu_h_recent=None,
         duplicate_fraction=None, top_bin_share=None, axis_stats={}, joint_patterns=[],
-        near_miss_count=0, panel_ready_count=0, panel_ready_bins_covered=0,
-        method_health={}, route_health=RouteHealthSummary(0, 0, 0, 0, None, None, None),
-        llm_health=LLMHealthSummary('synthetic-no-model', [], 0.0, 0.0, 0, 0.0),
-        state_label='low_evidence', examples=[], metric_availability={},
+        near_miss_count=0,
+
+
+        state_label='low_evidence', design_examples=[],
         foldseek_su_status='not_run', foldseek_su_coverage=0.0,
         sequence_dedup_status='not_run',
-        diagnostic_driver_tldr='Synthetic archive for interface inspection.',
     ))
+    # The run's observation profile, recorded where a campaign records its own and where the
+    # export reads it: the fixture rows are native AF2 measurements. A campaign config also binds
+    # a resolved evaluation policy that appends are checked against; native_af2 has none, so this
+    # file is written after the records.
+    write_json(archive_root / 'tranche_controller_config.json', {'observation_profile': 'native_af2'})
     write_json(archive_root / 'DEMO_ONLY.json', {
         'synthetic': True, 'molecular_inference_run': False, 'clustering_run': False,
         'note': 'SU=0 is an uncomputed fixture placeholder; no throughput is measured.',
@@ -138,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         'result_count': reports['summary']['records']['results'],
         'qualified_fixture_count': reports['summary']['endpoint']['strict_count'],
         'foldseek_status': reports['summary']['endpoint']['foldseek_su_status'],
-        'throughput': reports['summary']['endpoint']['su_per_worker_wall_gpu_h'],
+        'throughput': reports['summary']['endpoint']['run_su_per_allocated_worker_gpu_h_total'],
         'trace_count': len(reports['trace']['entries']),
         'exported_result_ids': [row['result_id'] for row in exported_designs],
         'copied_pdb_count': len(list((output_root / 'export/pdbs').glob('*.pdb'))),

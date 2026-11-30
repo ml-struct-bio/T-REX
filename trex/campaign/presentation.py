@@ -17,6 +17,27 @@ def _section(title: str, rows: Iterable[tuple[str, Any]]) -> list[str]:
     return lines
 
 
+def _llm_rows(config) -> tuple[tuple[str, Any], ...]:
+    llm = config.llm
+    return (
+        ("LLM provider", "local Qwen / vLLM" if llm.model.startswith("vllm/") else "Claude Code CLI / subscription"),
+        ("transport", llm.base_url or llm.binary),
+        ("call timeout", f"{llm.timeout_s:g} s"),
+        ("output token limit", llm.max_tokens),
+    )
+
+
+
+
+def public_controller_argv(argv):
+    """Copy the current controller command for display."""
+    return list(argv)
+
+def campaign_json_view(campaign: ResolvedCampaign) -> dict:
+    """Copy current campaign inputs and exact runtime audit fields for display."""
+    from copy import deepcopy
+    return deepcopy(campaign.as_dict())
+
 def render_campaign(campaign: ResolvedCampaign) -> str:
     config = campaign.config
     runtime_paths = campaign.runtime_paths()
@@ -51,14 +72,13 @@ def render_campaign(campaign: ResolvedCampaign) -> str:
         _section(
             "Decision policy",
             (
-                ("LLM endpoint", config.llm.base_url),
+                *_llm_rows(config),
                 ("LLM model", config.llm.model),
                 ("critic", "on" if config.policy.critic else "off"),
                 ("evidence skip", "on" if config.policy.evidence_skip else "off"),
                 ("exemplars", "on" if config.policy.exemplars else "off"),
                 ("Foldseek SU TM", config.policy.foldseek_su_tm_score),
                 ("collapse TM", config.policy.foldseek_collapse_tm_score),
-                ("quota realization", config.policy.selector_quota_realization),
                 (
                     "cross-campaign memory",
                     config.memory.cross_campaign_path or "disabled",
@@ -75,21 +95,8 @@ def render_campaign(campaign: ResolvedCampaign) -> str:
                 ("legacy Complexa repository", runtime_paths.legacy_complexa_repo),
                 ("AF2 parameters", runtime_paths.af2_data_dir),
                 ("ProteinMPNN weights", runtime_paths.proteinmpnn_weights),
-                ("BindCraft repository", runtime_paths.bindcraft_repo),
-                ("BindCraft environment", runtime_paths.bindcraft_env),
-                ("BoltzGen repository", runtime_paths.boltzgen_repo),
-                ("BoltzGen binary", runtime_paths.boltzgen_binary),
-                ("BoltzGen cache", runtime_paths.boltzgen_cache),
                 ("Foldseek binary", runtime_paths.foldseek_command),
                 ("MMseqs binary", runtime_paths.mmseqs_command),
-                (
-                    "Qwen model path",
-                    runtime_paths.qwen_model_path or "not configured",
-                ),
-                (
-                    "Qwen model manifest",
-                    runtime_paths.qwen_model_manifest or "not configured",
-                ),
             ),
         ),
     ]
@@ -152,8 +159,12 @@ def render_status(status: CampaignStatus) -> str:
             ),
         )
     )
+    if status.runtime_checkpoint:
+        sections.append(_section("Runtime checkpoint", status.runtime_checkpoint.items()))
     if status.latest_evidence:
         sections.append(_section("Latest evidence", status.latest_evidence.items()))
+    if status.operational_health and status.operational_health.get('events'):
+        sections.append(_section("Recorded operational events", status.operational_health.items()))
     sections.append(
         _section(
             "Reproducibility",

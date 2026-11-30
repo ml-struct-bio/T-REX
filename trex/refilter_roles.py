@@ -18,7 +18,7 @@ def infer_refilter_role(obj: Any) -> str | None:
     role = getattr(obj, "refilter_role", None)
     if role:
         return str(role)
-    family = getattr(obj, "method_family", None) or getattr(obj, "backend_family", None)
+    family = getattr(obj, "method_family", None)
     if family == "structure_refilter":
         cid = getattr(obj, "candidate_id", "") or ""
         if cid.startswith("chain_"):

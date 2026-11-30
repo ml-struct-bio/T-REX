@@ -41,16 +41,15 @@ def _result(rid: str, pdb: Path, *, target: str = "t1") -> ResultRecord:
         result_id=rid,
         parent_ids=[],
         target_id=target,
-        backend_family="complexa",
-        runtime_bucket_id="rb_v7",
+        method_family="complexa",
+        
         metrics=dict(_PASS_METRICS),
-        metrics_calibrated={},
-        route_lineage=[],
+        
+        
         gpu_h=0.1,
         exit_status="ok",
-        bins={},
-        artifacts={"pdb_path": str(pdb), "binder_chain": "B"},
-        panel_ready=False,
+        bins={"binder_chain": "B"},
+        artifacts={"pdb_path": str(pdb)},
     )
 
 
@@ -93,7 +92,7 @@ def test_sequence_cluster_parses_mmseqs_easy_cluster_output(tmp_path: Path):
         )
         return MagicMock(returncode=0, stderr="", stdout="")
 
-    with patch("trex.sequence_clusterer.shutil.which", return_value="/fake/mmseqs"), \
+    with patch("trex.sequence_clusterer.shutil.which", return_value="/fake/mmseqs"),\
          patch("trex.sequence_clusterer.subprocess.run", side_effect=_fake_run):
         cl = cluster_archive_sequences(results, target_id="t1")
 
@@ -105,5 +104,30 @@ def test_sequence_cluster_parses_mmseqs_easy_cluster_output(tmp_path: Path):
         "r2": "seq90:r1",
     }
     assert apply_sequence_clusters_to_bins(results, cl.cluster_by_result_id) == 2
-    assert results[0].bins["sequence_su"] == "seq90:r1"
-    assert results[1].bins["sequence_su"] == "seq90:r1"
+    assert results[0].bins["strict_sequence_cluster_id"] == "seq90:r1"
+    assert results[1].bins["strict_sequence_cluster_id"] == "seq90:r1"
+
+
+def test_reported_binder_survives_archive_lookup_and_clustering(tmp_path):
+    from dataclasses import replace
+    from trex.archive import Archive
+    from trex.identity import reported_binder_sequence, RecordRef, EvidenceSnapshot, archive_uuid, digest
+    from trex.schemas import to_jsonable
+    from trex.record_reconstruction import _reconstruct
+    from trex.sequence_clusterer import _sequence_for_result
+    row = _result("sequence_only", tmp_path / "absent.pdb")
+    row = replace(row, bins={**row.bins, "binder_sequence": "GSY"}, artifacts={})
+    archive = Archive(tmp_path / "archive")
+    archive.append(row)
+    restored, = Archive(archive.root).iter_records(ResultRecord)
+    assert reported_binder_sequence(restored) == "GSY"
+    assert _sequence_for_result(restored) == ("GSY", "reported_sequence")
+    ref = RecordRef(archive_uuid(archive.root, create=True), "result", restored.result_id, digest(to_jsonable(restored)))
+    frozen = EvidenceSnapshot([(ref, to_jsonable(restored))])
+    assert reported_binder_sequence(_reconstruct(ResultRecord, frozen.resolve(RecordRef.from_json(ref.to_dict())))) == "GSY"
+    clustered = cluster_archive_sequences([restored], target_id="t1")
+    assert clustered.n_sequences == 1 and clustered.n_sequence_fallback == 0
+    assert clustered.status == "ok" and clustered.n_clusters == 1
+    absent = replace(restored, bins={"binder_chain": "B"})
+    assert reported_binder_sequence(absent) is None
+    assert _sequence_for_result(absent) == (None, None)

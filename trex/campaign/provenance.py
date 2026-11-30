@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..provenance import capture_run_provenance
+from ..document_formats import document_schema
+
+from ..provenance import capture_run_provenance, source_tree_digest
 from .artifacts import CampaignArtifacts
 from .models import ResolvedCampaign
 
@@ -19,7 +23,7 @@ class CampaignProvenanceArtifact:
 
     path: Path
     source_tree_sha256: str
-    model_content_sha256: str
+    model_content_sha256: str | None
 
 
 def _file_sha256(path: Path) -> str:
@@ -42,26 +46,48 @@ def _next_provenance_path(archive_root: Path) -> Path:
         sequence += 1
 
 
+def check_resume_provenance(campaign: ResolvedCampaign) -> None:
+    """An in-place resume keeps the archive's recorded campaign seed and source tree.
+
+    A crash restart reruns the same input and passes. Provenance that records no seed or
+    source digest is never refused; the skipped check is logged.
+    """
+    from ..identity import ResumeConfigurationChanged
+    recorded_path = campaign.config.run.archive_root / "run_provenance.json"
+    if not recorded_path.is_file():
+        return  # a fresh archive
+    recorded = json.loads(recorded_path.read_text())
+    seed = (recorded.get("controller") or {}).get("seed")
+    if seed is None:
+        print(f"[resume] {recorded_path} records no campaign seed; seed check skipped", file=sys.stderr)
+    elif int(seed) != int(campaign.config.run.seed):
+        raise ResumeConfigurationChanged(
+            f"Campaign seed changed on resume: {recorded_path} records seed {seed}, this campaign "
+            f"uses {campaign.config.run.seed}; use a fresh run.archive_root")
+    recorded_digest = (recorded.get("source") or {}).get("tree_sha256")
+    if recorded_digest is None:
+        print(f"[resume] {recorded_path} (schema {document_schema(recorded)}) records no source "
+              "tree digest; source check skipped", file=sys.stderr)
+        return
+    current, _ = source_tree_digest(Path(__file__).resolve().parents[2])
+    if current != recorded_digest:
+        raise ResumeConfigurationChanged(
+            f"T-REX source tree changed on resume: {recorded_path} records {recorded_digest}, the "
+            f"running source is {current}; resume with the recorded source or use a fresh run.archive_root")
+
+
 def write_campaign_provenance(
     campaign: ResolvedCampaign,
     campaign_artifacts: CampaignArtifacts,
 ) -> CampaignProvenanceArtifact:
     """Write complete source/model/target provenance before worker startup.
 
-    A real campaign run requires a locally content-addressed model.  Development
-    against an unverified remote endpoint remains available through the legacy
-    launcher, but cannot accidentally use this publication-oriented interface.
+    Claude Code CLI and other remote-model profiles: remote model weights are not
+    locally hashable. Record the CLI identity and subscription method; each call
+    records the resolved model and token usage.
     """
 
     runtime_paths = campaign.runtime_paths()
-    model_path = runtime_paths.qwen_model_path
-    model_manifest = runtime_paths.qwen_model_manifest
-    if model_path is None or model_manifest is None:
-        raise ValueError(
-            "campaign run requires backends.qwen_model_path and "
-            "backends.qwen_model_manifest for run provenance"
-        )
-
     executed_source_root = Path(__file__).resolve().parents[2]
     if runtime_paths.repo_root.resolve() != executed_source_root:
         raise ValueError(
@@ -73,19 +99,10 @@ def write_campaign_provenance(
     output_path = _next_provenance_path(campaign.config.run.archive_root)
     policy = campaign.config.policy
     client_model = campaign.config.llm.model
-    served_model = (
-        client_model.removeprefix("vllm/")
-        if client_model.startswith("vllm/")
-        else client_model
-    )
     args = argparse.Namespace(
         out=str(output_path),
         source_root=str(executed_source_root),
-        model_path=str(model_path),
-        model_manifest=str(model_manifest),
-        served_model=served_model,
         llm_model=client_model,
-        llm_base_url=campaign.config.llm.base_url,
         target=campaign.target.name,
         target_id=campaign.target.target_id,
         target_pdb=str(campaign.target.pdb_path),

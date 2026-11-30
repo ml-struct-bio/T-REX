@@ -1,5 +1,6 @@
 """Synthetic chain-identity regressions; no model or design backend is run."""
 from __future__ import annotations
+from unittest.mock import patch
 
 import copy
 import json
@@ -8,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from trex.af2_chain_identity import resolve_prediction_chains
+from trex.af2_chain_identity import resolve_prediction_chains, resolve_target_residue_numbering
 from trex.clustering_cache import _cached_sequence_for_result
 from trex.foldseek_clusterer import _record_binder_chain, _write_chain_only_pdb
 from trex.output_parsers.af2_refilter import parse_af2_refilter_output
@@ -55,19 +56,23 @@ def parse(tmp_path):
 def legacy_record(prediction):
     return ResultRecord(
         result_id="legacy", parent_ids=[], target_id="synthetic",
-        backend_family="structure_refilter", runtime_bucket_id="test",
+        method_family="structure_refilter", 
         metrics={"pLDDT": 95., "iPAE": .1, "binder_scRMSD": 1.},
-        metrics_calibrated={}, route_lineage=[], gpu_h=.01, exit_status="ok",
+          gpu_h=.01, exit_status="ok",
         bins={"af2_strict_basis": "canonical", "binder_chain": "A"},
-        artifacts={"pdb_path": str(prediction), "binder_chain": "A"},
+        artifacts={"pdb_path": str(prediction)},
     )
 
 
+@pytest.mark.native_library  # unaudited AF2 parser path (native_af2): an unrecorded report keeps its raw strict keys
+@patch.dict("os.environ", {"TREX_CANONICAL_OBSERVATION_PROFILE": "native_af2",
+                           "TREX_AF2_PROTOCOL": "af2_legacy_refold"})
 def test_parser_records_prediction_identity_and_preserves_measurements(tmp_path, pair):
     rec = parse(tmp_path)
-    assert rec.artifacts["binder_chain"] == "B"
-    assert rec.artifacts["target_chains"] == "A"
+    assert rec.bins["binder_chain"] == "B"
+    assert rec.bins["target_chains"] == "A"
     assert rec.bins["af2_chain_identity"] == "verified"
+    assert {"binder_chain", "target_chains"}.isdisjoint(rec.artifacts)
     assert rec.metrics == {"pLDDT": 95., "iPAE": .1, "binder_scRMSD": 1.}
     assert is_strict_success(rec.metrics)
 
@@ -130,19 +135,44 @@ def test_identical_target_subunits_are_supported(tmp_path):
     assert mapping["target_chains"] == ["A", "B", "C"]
 
 
+@pytest.mark.native_library  # unaudited AF2 parser path (native_af2): unverified_* keys of an unrecorded report
+@patch.dict("os.environ", {"TREX_CANONICAL_OBSERVATION_PROFILE": "native_af2",
+                           "TREX_AF2_PROTOCOL": "af2_legacy_refold"})
 def test_unresolved_parser_retains_quality_evidence(tmp_path, pair):
     pair[0].unlink()
     rec = parse(tmp_path)
     assert rec.bins["af2_chain_identity"] == "unresolved"
     assert "binder_chain" not in rec.artifacts
-    assert is_strict_success(rec.metrics)
+    assert not is_strict_success(rec.metrics)
+    assert rec.metrics["unverified_pLDDT"] == 95.
     assert _record_binder_chain(rec) == ""
+
+
+def test_target_author_numbering_is_mapped_by_sequence_not_raw_pdb_number(tmp_path):
+    source, prediction = tmp_path / "input.pdb", tmp_path / "pred.pdb"
+    write_pdb(source, {"A": ["HIS", "HIS"], "B": ["ALA"]})
+    write_pdb(prediction, {"A": ["HIS", "HIS"], "B": ["ALA"]})
+    source.write_text(source.read_text().replace("A   1", "A 370").replace("A   2", "A 433"))
+    prediction.write_text(prediction.read_text().replace("A   1", "A 346").replace("A   2", "A 409"))
+    report = {"input_pdb": str(source), "target_chain": "A", "binder_chain": "B"}
+    chains = resolve_prediction_chains(report, prediction, report_dir=tmp_path)
+    numbering = resolve_target_residue_numbering(report, prediction, report_dir=tmp_path, chain_map=chains)
+    assert numbering == {"A370": "A346", "A433": "A409"}
+
+
+def test_saved_chain_map_cannot_override_missing_source(tmp_path, pair):
+    source, prediction, report = pair
+    report["prediction_chains"] = resolve_prediction_chains(report, prediction, report_dir=tmp_path)
+    source.unlink()
+    with pytest.raises(ValueError, match="Cannot read chain identity"):
+        resolve_prediction_chains(report, prediction, report_dir=tmp_path)
 
 
 def test_runner_saves_separate_prediction_map(tmp_path, pair, monkeypatch):
     import sys
     from trex import af2_refilter_runner as runner
     source, prediction, _ = pair
+
     contents = prediction.read_text()
     class FakeModel:
         _model_names = ["one"]
@@ -154,11 +184,11 @@ def test_runner_saves_separate_prediction_map(tmp_path, pair, monkeypatch):
             return {"losses": {"plddt": .05, "i_pae": .1, "rmsd": 1.}}
         def save_pdb(self, path, **kwargs):
             Path(path).write_text(contents)
-    monkeypatch.setitem(sys.modules, "colabdesign", SimpleNamespace(mk_af_model=lambda **kw: FakeModel()))
+    monkeypatch.setitem(sys.modules, "colabdesign", SimpleNamespace(mk_af_model=lambda **kw: FakeModel(), __file__=str(tmp_path / "colabdesign/__init__.py")))
     monkeypatch.setattr(runner, "_args", lambda: SimpleNamespace(
         input_pdb=source, out_dir=tmp_path, community_root=tmp_path,
         af2_data_dir=tmp_path, target_chain="B", binder_chain="A", model_names="one",
-        use_initial_guess=1, use_multimer=True, num_recycles=3, seed=0,
+        use_initial_guess=1, use_multimer=True, num_recycles=3, seed=0, protocol="af2_legacy_refold",
     ))
     runner.main()
     report = json.loads((tmp_path / "af2_refilter_result.json").read_text())
@@ -173,6 +203,7 @@ def test_unresolved_singleton_receives_no_diversity_credit(tmp_path, pair, monke
     pair[0].unlink()
     rec = legacy_record(pair[1])
     monkeypatch.setattr(structures.shutil, "which", lambda binary: "/fake/foldseek")
+    monkeypatch.setattr(structures, "_binary_sha256", lambda path: "synthetic-binary")
     def unexpected_run(*args, **kwargs):
         raise AssertionError("Unresolved structures must be excluded before clustering")
     monkeypatch.setattr(structures.subprocess, "run", unexpected_run)

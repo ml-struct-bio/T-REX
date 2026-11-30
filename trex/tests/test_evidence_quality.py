@@ -7,36 +7,53 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from trex.archive import Archive
 from trex.foldseek_clusterer import ClusteringResult
-from trex.live_tick import LiveTickConfig, run_live_tick
+from trex.live_tick import LiveTickConfig
 from trex.schemas import (
-    PanelSelection, PlannerOutput, ResultRecord, SupervisorOutput, TargetConstraint,
+    PlannerOutput, ResultRecord, SupervisorOutput, TargetConstraint,
 )
+
+
+from trex.tests.fixtures.evidence_quality import _record_evidence_tick  # noqa: F401
+
+
+# These historical evidence tests explicitly retain their own fixture snapshots.
+run_live_tick = _record_evidence_tick
 
 
 def _r(
     rid, *, fb="FS_A", pLDDT=92.0, iPAE=0.20, scRMSD=1.3,
-    panel_ready=False, exit_status="ok", target="t1",
-    extra_bins: dict[str, str] | None = None,
+     exit_status="ok", target="t1",
+    extra_bins: dict[str, str] | None = None, canonical: bool = False,
 ) -> ResultRecord:
     # Defaults match Complexa strict_success (pLDDT>=90, iPAE<=0.226, scRMSD<1.5)
     m = {"pLDDT": pLDDT, "iPAE": iPAE, "binder_scRMSD": scRMSD}
+    if canonical:
+        # A complete, primary canonical L row under structural_campaign_profile's observation:
+        # the campaign's strict/near-miss evidence (attribution.is_canonical_su_record).
+        from trex.success_criteria import is_strict_success
+        extra_bins = {"observation_profile": "canonical_af2_binder_aligned", "evaluation_status": "complete",
+                      "canonical_primary": "true", "refilter_role": "canonical_score_conversion",
+                      "canonical_evaluation_class": "strict" if is_strict_success(m) else "valid_nonstrict",
+                      **(extra_bins or {})}
     return ResultRecord(
-        result_id=rid, parent_ids=[], target_id=target, backend_family="complexa_beam",
-        runtime_bucket_id="rb1", metrics=m, metrics_calibrated=dict(m),
-        route_lineage=[], gpu_h=0.4, exit_status=exit_status,  # type: ignore[arg-type]
+        result_id=rid, parent_ids=[], target_id=target,
+        method_family="structure_refilter" if canonical else "complexa_beam",
+         metrics=m, 
+         gpu_h=0.4, exit_status=exit_status,  # type: ignore[arg-type]
         # foldseek = whole-archive bin (duplicate_fraction); foldseek_su =
         # strict-only bin (SU). Production sets both on strict records; here
         # they're equal since the test pre-clusters directly.
         bins={"foldseek": fb, "foldseek_su": fb, **(extra_bins or {})},
-        panel_ready=panel_ready,
     )
 
 
 def _stub_planner():
     return PlannerOutput(
-        valid=True, abstain=False, confidence=0.7, fail_reason=None,
+        valid=True, abstain=False,  fail_reason=None,
         cards=[], rationale="x",
         raw_text='{"cards": []}', usage={},
     )
@@ -44,21 +61,23 @@ def _stub_planner():
 
 def _stub_sup():
     return SupervisorOutput(
-        valid=True, abstain=False, confidence=0.7, fail_reason=None,
+        valid=True, abstain=False,  fail_reason=None,
         mode_mixture={"exploit": 0.5, "rescue": 0.4, "explore": 0.1},
         candidate_decisions=[], rationale="y", raw_text='{}', usage={},
     )
 
 
+@pytest.mark.usefixtures("structural_campaign_profile")
 def test_duplicate_fraction_computed_from_foldseek_bins(tmp_path: Path):
     """5 results, 3 in same bin → high duplicate_fraction."""
     arc = Archive(tmp_path / "a")
     for i in range(3):
-        arc.append(_r(f"r{i}", fb="FS_A"))
-    arc.append(_r("r3", fb="FS_B"))
-    arc.append(_r("r4", fb="FS_C"))
+        arc.append(_r(f"r{i}", fb="FS_A", canonical=True))
+    arc.append(_r("r3", fb="FS_B", canonical=True))
+    arc.append(_r("r4", fb="FS_C", canonical=True))
     target = TargetConstraint(target_id="t1", target_class="c")
-    with patch("trex.live_tick.call_planner", return_value=_stub_planner()), \
+    from trex.tests.fixtures.provided_clusters import provided_clustering
+    with patch("trex.live_tick.cluster_evidence_results", side_effect=provided_clustering), patch("trex.live_tick.call_planner", return_value=_stub_planner()),\
          patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
         summary = run_live_tick(
             arc, target, tick_id="t1", tick_id_int=1,
@@ -73,6 +92,8 @@ def test_duplicate_fraction_computed_from_foldseek_bins(tmp_path: Path):
     assert ev.duplicate_fraction == 2 / 5
     # top_bin_share: FS_A 3/5
     assert ev.top_bin_share == 3 / 5
+    assert ev.top_bin_sample_count == 5
+    assert ev.strict_su_sample_count == 5
 
 
 def test_near_miss_count_computed(tmp_path: Path):
@@ -86,7 +107,7 @@ def test_near_miss_count_computed(tmp_path: Path):
     arc.append(_r("r3", pLDDT=92, iPAE=0.20, scRMSD=1.3))  # strict pass (all axes)
     arc.append(_r("r4", pLDDT=65, iPAE=0.80, scRMSD=1.3))  # pLDDT + iPAE both fail
     target = TargetConstraint(target_id="t1", target_class="c")
-    with patch("trex.live_tick.call_planner", return_value=_stub_planner()), \
+    with patch("trex.live_tick.call_planner", return_value=_stub_planner()),\
          patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
         run_live_tick(arc, target, tick_id="t1", tick_id_int=1,
                       elapsed_wall_h=0, remaining_wall_h=48, cfg=LiveTickConfig())
@@ -97,14 +118,25 @@ def test_near_miss_count_computed(tmp_path: Path):
     assert ev.near_miss_count == 2
 
 
+@pytest.mark.usefixtures("structural_campaign_profile")
 def test_near_miss_count_structurally_deduped(tmp_path: Path):
     """Repeated observations of the same near-miss structure count once."""
     arc = Archive(tmp_path / "a2dedup")
-    arc.append(_r("r1", iPAE=0.45, fb="SAME"))
-    arc.append(_r("r2", iPAE=0.50, fb="SAME"))   # same basin
-    arc.append(_r("r3", iPAE=0.47, fb="SAME"))   # same basin
+    arc.append(_r("r1", iPAE=0.45, fb="SAME", canonical=True))
+    arc.append(_r("r2", iPAE=0.50, fb="SAME", canonical=True))   # same basin
+    arc.append(_r("r3", iPAE=0.47, fb="SAME", canonical=True))   # same basin
     target = TargetConstraint(target_id="t1", target_class="c")
-    with patch("trex.live_tick.call_planner", return_value=_stub_planner()), \
+    from dataclasses import replace
+    from trex.tests.fixtures.provided_clusters import provided_clustering
+    def same_near_miss_pool(request):
+        # This test explicitly authors three observations in one near-miss basin.
+        mapping = {"r1": "SAME", "r2": "SAME", "r3": "SAME"}
+        assert {row.result_id for row in request.results} == set(mapping)
+        for row in request.results:
+            row.bins["foldseek_near_miss"] = mapping[row.result_id]
+        return replace(provided_clustering(request), near_miss_dedup_status="ok",
+                       near_miss_dedup_coverage=1.0, near_miss_cluster_by_result_id=mapping)
+    with patch("trex.live_tick.cluster_evidence_results", side_effect=same_near_miss_pool), patch("trex.live_tick.call_planner", return_value=_stub_planner()),\
          patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
         run_live_tick(arc, target, tick_id="t1", tick_id_int=1,
                       elapsed_wall_h=0, remaining_wall_h=48, cfg=LiveTickConfig())
@@ -113,36 +145,26 @@ def test_near_miss_count_structurally_deduped(tmp_path: Path):
     assert ev.near_miss_count == 1, "3 near-misses in one basin = 1 distinct near-miss"
 
 
-def test_panel_ready_bins_covered(tmp_path: Path):
-    arc = Archive(tmp_path / "a3")
-    # Need to also have results with metrics so reducer doesn't NaN
-    for i in range(2):
-        arc.append(_r(f"x{i}", fb=f"FS_X{i}"))
-    arc.append(_r("p1", fb="FS_a", panel_ready=True, extra_bins={"sequence_su": "SEQ_a"}))
-    arc.append(_r("p2", fb="FS_b", panel_ready=True))
-    arc.append(_r("p3", fb="FS_a", panel_ready=True))  # same FS_a as p1
-    target = TargetConstraint(target_id="t1", target_class="c")
-    with patch("trex.live_tick.call_planner", return_value=_stub_planner()), \
-         patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
-        run_live_tick(arc, target, tick_id="t1", tick_id_int=1,
-                      elapsed_wall_h=0, remaining_wall_h=48, cfg=LiveTickConfig())
-    from trex.schemas import EvidenceSummary
-    ev = list(arc.iter_records(EvidenceSummary))[-1]
-    # FS_a (1 unique) + FS_b (1 unique) → 2 distinct bins across panel_ready
-    assert ev.panel_ready_bins_covered == 2
 
 
+@pytest.mark.usefixtures("structural_campaign_profile")
 def test_su_dedup_uses_foldseek_bins(tmp_path: Path):
     """5 strict-pass results, 3 in same FS bin → SU=3 (3 distinct bins),
     not naive 5."""
     arc = Archive(tmp_path / "a4")
-    arc.append(_r("s1", fb="FS_A"))  # strict
-    arc.append(_r("s2", fb="FS_A"))  # strict, same bin
-    arc.append(_r("s3", fb="FS_A"))  # strict, same bin
-    arc.append(_r("s4", fb="FS_B"))  # strict, new bin
-    arc.append(_r("s5", fb="FS_C"))  # strict, new bin
+    arc.append(_r("s1", fb="FS_A", canonical=True))  # strict
+    arc.append(_r("s2", fb="FS_A", canonical=True))  # strict, same bin
+    arc.append(_r("s3", fb="FS_A", canonical=True))  # strict, same bin
+    arc.append(_r("s4", fb="FS_B", canonical=True))  # strict, new bin
+    arc.append(_r("s5", fb="FS_C", canonical=True))  # strict, new bin
     target = TargetConstraint(target_id="t1", target_class="c")
-    with patch("trex.live_tick.call_planner", return_value=_stub_planner()), \
+    from dataclasses import replace
+    from trex.tests.fixtures.provided_clusters import provided_clustering
+    def supplied_untrusted_clusters(request):
+        # Archived labels test arithmetic, not a successful structure run.
+        return replace(provided_clustering(request), foldseek_su_status="error",
+            foldseek_su_coverage=0.0)
+    with patch("trex.live_tick.cluster_evidence_results", side_effect=supplied_untrusted_clusters), patch("trex.live_tick.call_planner", return_value=_stub_planner()),\
          patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
         summary = run_live_tick(
             arc, target, tick_id="t1", tick_id_int=1,
@@ -154,82 +176,4 @@ def test_su_dedup_uses_foldseek_bins(tmp_path: Path):
     ev = list(arc.iter_records(EvidenceSummary))[-1]
     assert ev.run_su_count_delta == 3
     # Missing trusted structural clusters prevent productive-state credit.
-    assert summary["evidence"]["state_label"] == "stalled"
-
-
-def test_live_tick_writes_production_panel_snapshot(tmp_path: Path):
-    arc = Archive(tmp_path / "panel_arc")
-    pdb = tmp_path / "binder.pdb"
-    pdb.write_text(
-        "ATOM      1  CA  ALA B   1       0.000   0.000   0.000  1.00  0.00           C\n"
-    )
-    arc.append(_r("p1", fb="FS_A", extra_bins={"sequence_su": "S_A"}))
-    arc.append(_r("p2", fb="FS_B", extra_bins={"sequence_su": "S_B"}))
-    # Re-append with structure artifacts because _r keeps artifact-less records
-    # for older metric tests.
-    recs = list(arc.iter_records(ResultRecord))
-    arc = Archive(tmp_path / "panel_arc2")
-    from dataclasses import replace
-    for r in recs:
-        arc.append(replace(r, artifacts={"pdb_path": str(pdb)}))
-    target = TargetConstraint(target_id="t1", target_class="c", panel_size_K=2)
-    def trusted_cluster(results, *, only_result_ids=None, **_kwargs):
-        ids = sorted(only_result_ids or [r.result_id for r in results])
-        bins = {rid: f"trusted_{rid}" for rid in ids}
-        return ClusteringResult(
-            cluster_by_result_id=bins,
-            n_structures=len(ids),
-            n_clusters=len(bins),
-            status="ok",
-            structure_scope="binder_chain",
-        )
-
-    with patch(
-             "trex.clustering_cache.cluster_archive_pdbs_cached",
-             side_effect=trusted_cluster,
-         ), patch("trex.live_tick.call_planner", return_value=_stub_planner()), \
-         patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
-        run_live_tick(arc, target, tick_id="t1", tick_id_int=1,
-                      elapsed_wall_h=0, remaining_wall_h=48, cfg=LiveTickConfig())
-    from trex.schemas import EvidenceSummary
-    ev = list(arc.iter_records(EvidenceSummary))[-1]
-    panels = list(arc.iter_records(PanelSelection))
-    assert ev.production_panel_status == "ok"
-    assert set(ev.production_panel_selected_ids) == {"p1", "p2"}
-    assert panels and panels[-1].selected_ids == ev.production_panel_selected_ids
-
-
-def test_live_tick_does_not_publish_panel_with_untrusted_structure_dedup(tmp_path: Path):
-    arc = Archive(tmp_path / "panel_untrusted")
-    pdb = tmp_path / "binder_untrusted.pdb"
-    pdb.write_text(
-        "ATOM      1  CA  ALA B   1       0.000   0.000   0.000  1.00  0.00           C\n"
-    )
-    from dataclasses import replace
-    arc.append(replace(
-        _r("p1", fb="legacy_bin", extra_bins={"sequence_su": "S_A"}),
-        artifacts={"pdb_path": str(pdb)},
-    ))
-    untrusted = ClusteringResult(
-        cluster_by_result_id={}, n_structures=1, n_clusters=0,
-        status="no_binary", structure_scope="binder_chain",
-    )
-
-    with patch(
-             "trex.clustering_cache.cluster_archive_pdbs_cached",
-             return_value=untrusted,
-         ), patch("trex.live_tick.call_planner", return_value=_stub_planner()), \
-         patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
-        run_live_tick(
-            arc, TargetConstraint(target_id="t1", target_class="c"),
-            tick_id="t1", tick_id_int=1, elapsed_wall_h=0,
-            remaining_wall_h=48, cfg=LiveTickConfig(),
-        )
-
-    from trex.schemas import EvidenceSummary
-    ev = list(arc.iter_records(EvidenceSummary))[-1]
-    panel = list(arc.iter_records(PanelSelection))[-1]
-    assert ev.production_panel_status == "degraded_untrusted_structure_dedup"
-    assert ev.production_panel_selected_ids == []
-    assert panel.selected_ids == []
-    assert panel.hard_gate_failures[0].startswith("untrusted_structure_dedup:")
+    assert summary["evidence"]["state_label"] is None  # Evidence-only does not invent a Planner assessment.

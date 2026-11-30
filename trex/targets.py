@@ -16,12 +16,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .document_formats import document_schema
+
 from .resource_paths import publication_data_path
 
 
-TARGET_REGISTRY_SCHEMA = "trex_target_registry.v1"
-RESOLVED_TARGET_SCHEMA_VERSION = "trex.resolved-target.v1"
-TARGET_LIST_SCHEMA_VERSION = "trex.target-list.v1"
+TARGET_REGISTRY_SCHEMA = "trex.target-registry"
+RESOLVED_TARGET_SCHEMA = "trex.resolved-target"
+TARGET_LIST_SCHEMA = "trex.target-list"
 _HOTSPOT_RE = re.compile(r".(-?\d+)[A-Za-z]?")
 
 
@@ -45,7 +47,7 @@ class ResolvedTarget:
 
     def as_json(self) -> dict[str, Any]:
         payload = asdict(self)
-        payload["schema_version"] = RESOLVED_TARGET_SCHEMA_VERSION
+        payload["schema"] = RESOLVED_TARGET_SCHEMA
         payload["config_path"] = str(self.config_path)
         payload["pdb_path"] = str(self.pdb_path)
         return payload
@@ -69,10 +71,10 @@ def load_target_registry(repo_root: Path | None = None) -> dict[str, dict[str, s
     root = (repo_root or _default_repo_root()).expanduser().resolve()
     path = publication_data_path(root, "config/targets/registry.json")
     payload = _load_json_object(path, label="target registry")
-    if payload.get("schema_version") != TARGET_REGISTRY_SCHEMA:
+    if document_schema(payload) != TARGET_REGISTRY_SCHEMA:
         raise ValueError(
             f"unsupported target registry schema in {path}: "
-            f"{payload.get('schema_version')!r}"
+            f"{document_schema(payload)!r}"
         )
     raw_targets = payload.get("targets")
     if not isinstance(raw_targets, dict):
@@ -238,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     json.dumps(
                         {
-                            "schema_version": TARGET_LIST_SCHEMA_VERSION,
+                            "schema": TARGET_LIST_SCHEMA,
                             "targets": targets,
                         },
                         indent=2,

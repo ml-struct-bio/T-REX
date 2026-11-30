@@ -1,6 +1,7 @@
 """T-REX archive: append-only JSONL, one file per record type.
 
 Layout (under archive root):
+  task_events.jsonl
   result_records.jsonl
   evidence_summaries.jsonl
   metric_calibrations.jsonl
@@ -21,16 +22,17 @@ lines that fail JSON parse).
 """
 
 from __future__ import annotations
+from .schemas import HYPOTHESIS_RECORD_TYPES, hypothesis_matches_target
 
 import copy
 import fcntl
+import hashlib
 import json
 import os
 import time
-from dataclasses import fields, is_dataclass
-from functools import lru_cache
+from dataclasses import is_dataclass, replace
 from pathlib import Path
-from typing import Any, Iterable, Iterator, get_args, get_origin, get_type_hints
+from typing import Any, Iterator, get_args, get_type_hints
 
 from .schemas import (
     ActionCandidate,
@@ -48,10 +50,27 @@ from .schemas import (
     TargetConstraint,
     to_jsonable,
 )
+from .tasks.contracts import TaskEvent
+from .identity import storage_write
+# Row reconstruction lives in the low-level trex.record_reconstruction; re-exported here.
+from .record_reconstruction import _inner_dataclass, _reconstruct, _reconstruction_plan, _wrapper_kind  # noqa: F401
+
+
+def _lines(data: bytes, start: int):
+    """Lines of ``data`` from ``start`` exactly as binary file iteration yields them (split after b"\\n")."""
+    size = len(data)
+    while start < size:
+        end = data.find(b"\n", start)
+        if end < 0:
+            yield data[start:]
+            return
+        yield data[start:end + 1]
+        start = end + 1
 
 
 # Record type to archive filename.
 RECORD_FILES: dict[type, str] = {
+    TaskEvent: "task_events.jsonl",
     ResultRecord: "result_records.jsonl",
     EvidenceSummary: "evidence_summaries.jsonl",
     MetricCalibration: "metric_calibrations.jsonl",
@@ -68,116 +87,6 @@ RECORD_FILES: dict[type, str] = {
 }
 
 
-def _inner_dataclass(ftype_str: str) -> type | None:
-    """Resolve nested schema dataclasses from string annotations.
-
-    Supports list[T], dict[str, T], T | None, and T without evaluating annotations.
-    """
-    if not isinstance(ftype_str, str):
-        return None
-    from . import schemas as _schemas
-
-    def _resolve(name: str) -> type | None:
-        cand = getattr(_schemas, name.strip(), None)
-        if isinstance(cand, type) and is_dataclass(cand):
-            return cand
-        return None
-
-    s = ftype_str.strip()
-    # strip outer Optional / "| None" wrappers
-    if "|" in s and not s.startswith("list[") and not s.startswith("dict["):
-        first = s.split("|")[0].strip()
-        res = _resolve(first)
-        if res is not None:
-            return res
-
-    if s.startswith("list[") and s.endswith("]"):
-        inner = s[len("list[") : -1].strip()
-        if "|" in inner:
-            inner = inner.split("|")[0].strip()
-        return _resolve(inner)
-
-    if s.startswith("dict[") and s.endswith("]"):
-        inner = s[len("dict[") : -1].strip()
-        # dict[K, V] — extract V (last comma at top level)
-        depth = 0
-        comma_idx = -1
-        for i, ch in enumerate(inner):
-            if ch == "[":
-                depth += 1
-            elif ch == "]":
-                depth -= 1
-            elif ch == "," and depth == 0:
-                comma_idx = i
-        if comma_idx >= 0:
-            v = inner[comma_idx + 1 :].strip()
-            if "|" in v:
-                v = v.split("|")[0].strip()
-            return _resolve(v)
-
-    # Bare dataclass name
-    return _resolve(s)
-
-
-def _wrapper_kind(ftype_str: str) -> str:
-    """Return list, dict, or single from the annotation to disambiguate empty containers."""
-    if not isinstance(ftype_str, str):
-        return "single"
-    s = ftype_str.strip()
-    if s.startswith("list["):
-        return "list"
-    if s.startswith("dict["):
-        return "dict"
-    return "single"
-
-
-@lru_cache(maxsize=None)
-def _reconstruction_plan(cls: type) -> tuple[tuple[str, type | None, str], ...]:
-    """Cached nested-dataclass metadata for hot archive reads."""
-    if not is_dataclass(cls):
-        return ()
-    return tuple(
-        (fld.name, _inner_dataclass(fld.type), _wrapper_kind(fld.type))
-        for fld in fields(cls)
-    )
-
-
-def _reconstruct(cls: type, value: Any) -> Any:
-    """Reconstruct nested dataclasses, including lists, mappings, and single instances."""
-    if value is None:
-        return None
-    if not is_dataclass(cls):
-        return value
-    if not isinstance(value, dict):
-        return value
-    kwargs: dict[str, Any] = {}
-    for field_name, inner_dc, kind in _reconstruction_plan(cls):
-        if field_name not in value:
-            continue
-        raw = value[field_name]
-        if inner_dc is not None:
-            if isinstance(raw, list):
-                kwargs[field_name] = [
-                    _reconstruct(inner_dc, item) if isinstance(item, dict) else item
-                    for item in raw
-                ]
-            elif isinstance(raw, dict):
-                # Use the annotation to distinguish an empty mapping from a single
-                # dataclass.
-                if kind == "dict":
-                    kwargs[field_name] = {
-                        k: _reconstruct(inner_dc, v) if isinstance(v, dict) else v
-                        for k, v in raw.items()
-                    }
-                else:
-                    kwargs[field_name] = _reconstruct(inner_dc, raw)
-            else:
-                kwargs[field_name] = raw
-        else:
-            kwargs[field_name] = raw
-    return cls(**kwargs)
-
-
 class Archive:
     """Append-only T-REX archive.
 
@@ -186,21 +95,85 @@ class Archive:
     but readers must defensively skip malformed lines.
     """
 
-    def __init__(self, root: Path | str) -> None:
+    def __init__(self, root: Path | str, *, target_id: str | None = None) -> None:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        self._bound_target_id: str | None = None
+        if target_id is not None:
+            self.bind_target(target_id)
         self._seen_result_ids: set[str] | None = None
         self._seen_result_offset = 0
         self._seen_result_file_id: tuple[int, int] | None = None
         self._read_skip_counts: dict[str, int] = {}
-        self._read_cache: dict[type, tuple[tuple[int, int], tuple[Any, ...]]] = {}
+        self._read_cache: dict[type, tuple[tuple[int, ...], tuple[Any, ...]]] = {}
+        # The parsed newline-terminated prefix of each record file, kept across appends (which
+        # drop ``_read_cache``) so a grown file parses only its new lines (``iter_records``).
+        self._read_prefix: dict[type, dict[str, Any]] = {}
+
+    @property
+    def hypothesis_target_id(self) -> str | None:
+        """Use the existing frozen campaign target, or the caller's explicit binding."""
+        source = self.root.parent / "target_constraint.json"
+        if source.is_file():
+            target = json.loads(source.read_text()).get("target_id")
+            if not isinstance(target, str) or not target:
+                raise ValueError("Invalid campaign target binding")
+            if self._bound_target_id is not None and target != self._bound_target_id:
+                raise ValueError("Archive target differs from the frozen campaign target")
+            return target
+        return self._bound_target_id
+
+    def bind_target(self, target_id: str) -> None:
+        if not isinstance(target_id, str) or not target_id:
+            raise ValueError("Archive target must be explicit")
+        current = self.hypothesis_target_id
+        if current is not None and current != target_id:
+            raise ValueError("Archive target binding cannot be changed")
+        self._bound_target_id = target_id
+
+    def hypothesis_matches_target(self, card: HypothesisCard, target_id: str) -> bool:
+        return hypothesis_matches_target(card, target_id, archive_target_id=self.hypothesis_target_id)
+
+    def _operator_interruption_overrides(self) -> tuple[dict[str, dict[str, Any]], tuple[int, int]]:
+        """Read an exact-ID correction without rewriting the archived cost rows."""
+        path = self.root / "operator_interruptions.json"
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return {}, (0, 0)
+        data = json.loads(path.read_text())
+        if data.get("schema") != "trex.operator-interruptions.v1":
+            raise ValueError(f"Unknown operator interruption overlay: {path}")
+        entries = data.get("entries")
+        if not isinstance(entries, list):
+            raise ValueError(f"Invalid operator interruption entries: {path}")
+        by_id: dict[str, dict[str, Any]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict) or not entry.get("result_id") or entry["result_id"] in by_id:
+                raise ValueError(f"Invalid or duplicate operator interruption ID: {path}")
+            by_id[entry["result_id"]] = entry
+        return by_id, (int(stat.st_size), int(stat.st_mtime_ns))
 
     # ---- write -----------------------------------------------------------
+
+    def record_controller_error(self, *, tick_id: str, phase: str, error: BaseException) -> None:
+        """Preserve a controller fault through the existing locked JSONL writer.
+
+        Operational evidence only; it supplies no scientific credit or retry policy.
+        """
+        import traceback
+        from .llm.auth import redact_credentials
+        row = {"schema": "trex.controller-error.v1", "recorded_at": time.time(),
+               "tick_id": tick_id, "phase": phase, "error_type": type(error).__name__,
+               "traceback": redact_credentials("".join(traceback.format_exception(error)), dict(os.environ))}
+        self._append_line(self.root / "controller_errors.jsonl", json.dumps(row) + "\n")
 
     def append(self, record: Any) -> None:
         if not is_dataclass(record):
             raise TypeError(f"archive.append expects a frozen dataclass, got {type(record)}")
-        cls = type(record)
+        cls = HypothesisCard if type(record) in HYPOTHESIS_RECORD_TYPES else type(record)
+        if cls is HypothesisCard and not self.hypothesis_target_id:
+            raise ValueError("Hypothesis requires an archive target binding")
         fname = RECORD_FILES.get(cls)
         if fname is None:
             raise ValueError(
@@ -208,36 +181,63 @@ class Archive:
                 "Add to RECORD_FILES if intentional."
             )
         path = self.root / fname
+        if cls is ResultRecord and any(k in (record.metrics or {}) for k in ('pLDDT', 'iPAE', 'binder_scRMSD')):
+            from .evaluation_policy import archive_policy, record_policy, record_definition
+            selected = archive_policy(self)
+            recorded = record_definition(record)
+            if selected is not None and (record_policy(record) != selected.values
+                                         or recorded is not None and recorded != selected):
+                raise ValueError('Result strict policy differs from this frozen archive; no implicit rescoring')
         line = json.dumps(to_jsonable(record), sort_keys=True) + "\n"
-        if cls is ResultRecord:
-            lock_path = self.root / f"{fname}.lock"
-            lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_EX)
-                # Refresh only bytes appended since this Archive instance last
-                # held the lock. This preserves process-safe duplicate checks
-                # without an O(N^2) full JSONL rescan over a long campaign.
-                self._refresh_seen_result_ids(path)
-                self._assert_new_result_id(record)
-                self._append_line(path, line)
-                assert self._seen_result_ids is not None
-                self._seen_result_ids.add(record.result_id)
-                st = path.stat()
-                self._seen_result_file_id = (st.st_dev, st.st_ino)
-                self._seen_result_offset = st.st_size
-                self._read_cache.pop(cls, None)
-            finally:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                os.close(lock_fd)
-            return
-        self._append_line(path, line)
+        with storage_write(f"archive append {fname}"):
+            if cls is ResultRecord:
+                lock_path = self.root / f"{fname}.lock"
+                lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                    # Refresh only bytes appended since this Archive instance last
+                    # held the lock. This preserves process-safe duplicate checks
+                    # without an O(N^2) full JSONL rescan over a long campaign.
+                    self._refresh_seen_result_ids(path)
+                    self._assert_new_result_id(record)
+                    self._append_line(path, line)
+                    assert self._seen_result_ids is not None
+                    self._seen_result_ids.add(record.result_id)
+                    st = path.stat()
+                    self._seen_result_file_id = (st.st_dev, st.st_ino)
+                    self._seen_result_offset = st.st_size
+                    self._read_cache.pop(cls, None)
+                finally:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    os.close(lock_fd)
+                return
+            self._append_line(path, line)
         self._read_cache.pop(cls, None)
 
     def _append_line(self, path: Path, line: str) -> None:
         # O_APPEND ensures atomic line-sized writes across processes.
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
         try:
-            os.write(fd, line.encode("utf-8"))
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            data = line.encode("utf-8")
+            original_size = os.fstat(fd).st_size
+            # A SIGKILL/power loss can bypass rollback. Preserve that tail but
+            # separate the next record, under the same inter-process lock.
+            if original_size and os.pread(fd, 1, original_size - 1) != b"\n":
+                data = b"\n" + data
+            offset = 0
+            try:
+                while offset < len(data):
+                    written = os.write(fd, data[offset:])
+                    if written <= 0:
+                        raise OSError("Archive append made no progress")
+                    offset += written
+            except OSError:
+                # All writers hold this file lock. Remove only our incomplete
+                # tail so a retry cannot concatenate two malformed JSON lines.
+                os.ftruncate(fd, original_size)
+                raise
+            os.fsync(fd)
         finally:
             os.close(fd)
 
@@ -265,12 +265,12 @@ class Archive:
             self._seen_result_file_id = file_id
             return
 
-        with path.open() as f:
+        with path.open("rb") as f:
             f.seek(self._seen_result_offset)
             for line in f:
                 try:
                     rid = json.loads(line).get("result_id")
-                except (json.JSONDecodeError, AttributeError):
+                except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
                     continue
                 if isinstance(rid, str):
                     self._seen_result_ids.add(rid)
@@ -285,10 +285,6 @@ class Archive:
                 "result IDs must be globally unique within an archive"
             )
 
-    def append_many(self, records: Iterable[Any]) -> None:
-        for r in records:
-            self.append(r)
-
     # ---- read ------------------------------------------------------------
 
     def _record_read_skip(self, cls: type, reason: str) -> None:
@@ -300,7 +296,14 @@ class Archive:
         """Return counts of JSON/schema lines skipped while reading archives."""
         return dict(self._read_skip_counts)
 
-    def iter_records(self, cls: type) -> Iterator[Any]:
+    def iter_records(self, cls: type, *, copy_records: bool = True) -> Iterator[Any]:
+        """Read archive rows, privately owned unless explicitly borrowed.
+
+        ``copy_records=False`` is for read-only consumers. Construct a separate
+        view when decorating facts; mutating consumers retain the default.
+        """
+        if cls in HYPOTHESIS_RECORD_TYPES:
+            cls = HypothesisCard
         fname = RECORD_FILES.get(cls)
         if fname is None:
             raise ValueError(f"no archive file mapping for {cls.__name__}")
@@ -309,81 +312,109 @@ class Archive:
             st = path.stat()
         except FileNotFoundError:
             return
-        cache_key = (int(st.st_size), int(st.st_mtime_ns))
+        interruptions, overlay_key = (
+            self._operator_interruption_overrides() if cls is ResultRecord else ({}, (0, 0))
+        )
+        cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, *overlay_key)
         cached = self._read_cache.get(cls)
         if cached is not None and cached[0] == cache_key:
             for rec in cached[1]:
                 # Return a fresh object so live clustering/parser code can add
                 # transient bins without mutating the cache snapshot.
-                yield copy.deepcopy(rec)
+                yield copy.deepcopy(rec) if copy_records else rec
             return
 
-        records: list[Any] = []
-        with path.open() as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
+        with path.open("rb") as f:
+            file_stat = os.fstat(f.fileno())
+            data = f.read()
+        # Incremental read: when the same file has grown and the bytes of the previously parsed
+        # newline-terminated prefix are unchanged (digest), its records are reused and only the
+        # new lines are parsed. Records, their order, the errors and the skip counters are those
+        # of a full parse. A file with an operator-interruption overlay is always parsed in full.
+        prefix = self._read_prefix.get(cls)
+        start, records, skips, line_number = 0, [], 0, 0
+        if (prefix is not None and overlay_key == (0, 0) and not interruptions
+                and prefix["file_id"] == (file_stat.st_dev, file_stat.st_ino)
+                and len(data) >= prefix["offset"]
+                and hashlib.blake2b(data[:prefix["offset"]]).digest() == prefix["digest"]):
+            start, records, skips, line_number = (prefix["offset"], list(prefix["records"]),
+                                                  prefix["skips"], prefix["lines"])
+            for _ in range(skips):
+                self._record_read_skip(cls, "json_decode")
+        consumed = start
+        terminated = (start, len(records), skips, line_number)
+        for raw in _lines(data, start):
+            line_number += 1
+            consumed += len(raw)
+            line = raw.strip()
+            if line:
                 try:
                     d = json.loads(line)
-                except json.JSONDecodeError:
+                    decoded = True
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     # partial / corrupt line — skip rather than crash
                     self._record_read_skip(cls, "json_decode")
-                    continue
-                try:
-                    records.append(_reconstruct(cls, d))
-                except (TypeError, KeyError, ValueError):
-                    self._record_read_skip(cls, "schema_drift")
-                    continue
-        # Cache an immutable snapshot that is isolated from the objects yielded
-        # below; callers are allowed to mutate returned dataclass dict fields.
-        self._read_cache[cls] = (cache_key, tuple(copy.deepcopy(records)))
+                    skips += 1
+                    decoded = False
+                if decoded:
+                    records.append(self._parsed_record(cls, d, path, line_number, interruptions))
+            if raw.endswith(b"\n"):
+                # Only complete lines join the reusable prefix; a partial last line is read again.
+                terminated = (consumed, len(records), skips, line_number)
+        if interruptions:
+            raise ValueError(f"Operator interruption IDs missing from archive: {sorted(interruptions)}")
+        if overlay_key == (0, 0):
+            offset, count, prefix_skips, prefix_lines = terminated
+            self._read_prefix[cls] = {
+                "file_id": (file_stat.st_dev, file_stat.st_ino), "offset": offset,
+                "digest": hashlib.blake2b(data[:offset]).digest(), "records": tuple(records[:count]),
+                "skips": prefix_skips, "lines": prefix_lines}
+        else:
+            self._read_prefix.pop(cls, None)
+        # The cache owns parsed rows. Default readers get private mutable rows;
+        # audited read-only consumers can borrow without copying the archive.
+        self._read_cache[cls] = (cache_key, tuple(records))
         for rec in records:
-            yield rec
+            yield copy.deepcopy(rec) if copy_records else rec
+
+    def _parsed_record(self, cls: type, d: Any, path: Path, line_number: int, interruptions: dict) -> Any:
+        """One decoded line as a record (the reconstruction and overlay rules of ``iter_records``)."""
+        if not isinstance(d, dict):
+            raise ValueError(f"Invalid {cls.__name__} record at {path}:{line_number}: expected an object")
+        try:
+            record = _reconstruct(cls, d)
+        except (TypeError, KeyError, ValueError) as exc:
+            raise ValueError(f"Invalid {cls.__name__} record at {path}:{line_number}: {exc}") from exc
+        if cls is ResultRecord and record.result_id in interruptions:
+            entry = interruptions.pop(record.result_id)
+            bins = record.bins or {}
+            if (record.exit_status != "timeout" or bins.get("failure_category") != "timeout"
+                    or bins.get("worker_launch_key") != entry.get("worker_launch_key")
+                    or abs(float(record.gpu_h) - float(entry.get("gpu_h", -1))) > 1e-8):
+                raise ValueError(f"Operator interruption overlay does not match {record.result_id}")
+            record = replace(record, exit_status="interrupted", bins={
+                **bins, "archived_exit_status": record.exit_status,
+                "archived_failure_category": bins["failure_category"],
+                "failure_category": "operator_interrupt",
+                "failure_certainty": "audited_controller_signal",
+                "failure_phase": "campaign_shutdown",
+                "failure_excerpt": "Operator-requested campaign rollover; backend runtime ceiling was not reached",
+                "operator_stop_source_job_id": str(entry.get("source_job_id", "")),
+            })
+        return record
 
     def count(self, cls: type) -> int:
-        return sum(1 for _ in self.iter_records(cls))
+        return sum(1 for _ in self.iter_records(cls, copy_records=False))
 
     # ---- convenience -----------------------------------------------------
 
-    def retrieve_active_hypotheses(
-        self, *, target_id: str | None = None, limit: int | None = 8,
-        include_terminal: bool = True,
-    ) -> list[HypothesisCard]:
-        """Return latest non-retired rows, active first and then newest.
-
-        Supported/contradicted outcomes are included by default for prompt memory.
-        Lifecycle maintenance passes ``include_terminal=False, limit=None`` so
-        terminal memory cannot hide an older active card from TTL evaluation.
-        """
-        latest: dict[str, tuple[int, HypothesisCard]] = {}
-        for idx, h in enumerate(self.iter_records(HypothesisCard)):
-            if target_id and h.target_id != target_id:
-                continue
-            # Archive is append-only; later rows with the same hypothesis_id are
-            # lifecycle updates and must replace earlier copies.
-            latest[h.hypothesis_id] = (idx, h)
-        allowed = {"active", "supported", "contradicted"} if include_terminal else {"active"}
-        out = [h for _, h in latest.values() if h.status in allowed]
-        # Active work must not be displaced from bounded Planner memory by a
-        # burst of terminal outcomes. Within each group, keep newest first.
-        out.sort(
-            key=lambda h: (
-                h.status == "active",
-                latest[h.hypothesis_id][0],
-                h.tick_created,
-            ),
-            reverse=True,
-        )
-        return out if limit is None else out[:limit]
-
     def latest_evidence(self, target_id: str | None = None) -> EvidenceSummary | None:
         latest = None
-        for e in self.iter_records(EvidenceSummary):
+        for e in self.iter_records(EvidenceSummary, copy_records=False):
             if target_id and e.target_id != target_id:
                 continue
             latest = e
-        return latest
+        return copy.deepcopy(latest)
 
     # ---- introspection ---------------------------------------------------
 
@@ -392,21 +423,3 @@ class Archive:
 
     def __repr__(self) -> str:
         return f"Archive(root={self.root!r})"
-
-
-# ---- shadow-mode helpers ----------------------------------------------------
-
-
-def open_archive(root: Path | str) -> Archive:
-    return Archive(root)
-
-
-def new_run_archive(
-    base: Path | str | None = None,
-    run_label: str | None = None,
-) -> Archive:
-    if base is None:
-        base = os.environ.get("TREX_ARCHIVE_BASE", str(Path.cwd() / "runs"))
-    base = Path(base).expanduser()
-    label = run_label or time.strftime("v7_run_%Y%m%dT%H%M%SZ", time.gmtime())
-    return Archive(base / label)

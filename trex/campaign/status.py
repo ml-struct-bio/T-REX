@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import time
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from ..document_formats import document_schema
 
 from ..archive import Archive
 from ..dispatch_outcomes import count_dispatch_outcomes
 from ..schemas import DispatchRecord, EvidenceSummary, LaunchDecision, ResultRecord
 
 
-STATUS_SCHEMA_VERSION = "trex.campaign-status.v2"
+STATUS_SCHEMA = "trex.campaign-status"
 
 
 @dataclass(frozen=True)
@@ -30,10 +33,12 @@ class CampaignStatus:
     provenance_files: tuple[str, ...]
     skipped_records: dict[str, int]
     warnings: tuple[str, ...]
+    runtime_checkpoint: dict[str, Any] | None = None
+    operational_health: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": STATUS_SCHEMA_VERSION,
+            "schema": STATUS_SCHEMA,
             "archive_root": str(self.archive_root),
             "campaign": self.campaign_input,
             "input_artifact_status": self.input_artifact_status,
@@ -45,6 +50,8 @@ class CampaignStatus:
                 "result_exit_status": self.result_counts,
             },
             "latest_evidence": self.latest_evidence,
+            "runtime_checkpoint": self.runtime_checkpoint,
+            "operational_health": self.operational_health,
             "provenance": {
                 "present": bool(self.provenance_files),
                 "files": list(self.provenance_files),
@@ -72,6 +79,21 @@ def _latest_resolved_input(
         return None, f"{candidates[-1].name}: invalid resolved input: {exc}"
     if not isinstance(payload, dict):
         return None, f"{candidates[-1].name}: resolved input must be a JSON object"
+    try:
+        schema = document_schema(payload)
+    except ValueError as exc:
+        return None, f"{candidates[-1].name}: {exc}"
+    if schema == "trex.paired-job":
+        if not payload.get("target_id"):
+            return None, f"{candidates[-1].name}: paired input has no target_id"
+        return {"name": payload.get("name"), "target": payload.get("target"),
+                "target_id": payload["target_id"], "source_sha256": payload.get("source_sha256"),
+                "max_wall_hours": payload.get("max_wall_h", payload.get("max_wall_hours")),
+                "worker_gpus": payload.get("worker_gpus"),
+                "enabled_families": payload.get("enabled_families"),
+                "input_schema": schema}, None
+    if schema not in (None, "trex.resolved-campaign") or not any(k in payload for k in ("campaign", "target", "run")):
+        return None, f"{candidates[-1].name}: unsupported or empty resolved input schema {schema!r}"
     sections: dict[str, dict[str, Any]] = {}
     for section_name in ("campaign", "target", "run"):
         section = payload.get(section_name)
@@ -111,13 +133,13 @@ def _compact_evidence(evidence: EvidenceSummary | None) -> dict[str, Any] | None
         "run_su_count",
         "elapsed_wall_h",
         "remaining_wall_h",
-        "worker_gpu_h_total",
+        "recorded_gpu_h_total",
         "worker_wall_gpu_count",
-        "worker_wall_gpu_h_total",
-        "run_su_per_worker_wall_gpu_h_total",
+        "allocated_worker_gpu_h_total",
+        "run_su_per_allocated_worker_gpu_h_total",
         "gpu_h_since_last_su",
-        "production_panel_status",
-        "production_panel_value",
+        "foldseek_su_status",
+        "foldseek_su_coverage",
     )
     return {
         name: getattr(evidence, name)
@@ -164,6 +186,9 @@ def collect_campaign_status(archive_root: Path | str) -> CampaignStatus:
     root = Path(archive_root).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f"campaign archive does not exist: {root}")
+    # The same run-or-archive resolution as ``trex report`` (RUN_DIR -> RUN_DIR/archive).
+    from ..reporting.cli import archive_from_run
+    root = archive_from_run(root, required=False)
     archive = Archive(root)
     record_counts = archive.summary()
     dispatch_records = tuple(archive.iter_records(DispatchRecord))
@@ -197,10 +222,33 @@ def collect_campaign_status(archive_root: Path | str) -> CampaignStatus:
             warnings.append("no campaign_resolved*.json input artifact")
     else:
         input_artifact_status = "campaign_resolved"
+    if campaign_input is None and provenance_files:
+        provenance_input, provenance_warning = _provenance_input_summary(root)
+        if provenance_input and provenance_input.get("target_id"):
+            campaign_input = provenance_input
+            input_artifact_status = "provenance_fallback"
+        if provenance_warning:
+            warnings.append(provenance_warning)
+    checkpoint = None
+    checkpoint_path = root / "controller_checkpoint.json"
+    if checkpoint_path.exists():
+        try:
+            raw = json.loads(checkpoint_path.read_text())
+            target_id = (campaign_input or {}).get("target_id") or getattr(evidence, "target_id", None)
+            if (not isinstance(raw, dict) or document_schema(raw) != "trex.controller-checkpoint"
+                    or (target_id and raw.get("target_id") != target_id)):
+                raise ValueError("checkpoint schema or target mismatch")
+            checkpoint = {key: raw.get(key) for key in
+                          ("target_id", "tick_id", "elapsed_wall_h", "remaining_wall_h", "updated_at_unix")}
+            checkpoint["age_seconds"] = max(0, time.time() - float(raw["updated_at_unix"]))
+            checkpoint["scope"] = "runtime clock; scientific SU remains at latest_evidence cutoff"
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            warnings.append(f"invalid runtime checkpoint: {exc}")
     if not provenance_files:
         warnings.append("no run_provenance*.json reproducibility artifact")
     if skipped_records:
         warnings.append("one or more malformed/truncated archive records were skipped")
+    from ..reporting.health import read_operational_health
     return CampaignStatus(
         archive_root=root,
         campaign_input=campaign_input,
@@ -214,4 +262,6 @@ def collect_campaign_status(archive_root: Path | str) -> CampaignStatus:
         provenance_files=provenance_files,
         skipped_records=skipped_records,
         warnings=tuple(warnings),
+        runtime_checkpoint=checkpoint,
+        operational_health=read_operational_health(root),
     )

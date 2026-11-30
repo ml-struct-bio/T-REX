@@ -7,18 +7,32 @@ records remain unchanged.
 """
 
 from __future__ import annotations
+from .output_identity import structure_file
 
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .af2_chain_identity import resolve_prediction_chains, validate_prediction_chains
 from .schemas import ResultRecord
+from .execution.deadline import PlanningDeadlineReached, check_planning_work, planning_work_seconds
 from .output_identity import MAP_KEY, STATUS_KEY, validate_output_chains
+
+
+def _binary_sha256(path: Path) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            check_planning_work()
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -32,13 +46,7 @@ class ClusteringResult:
     stderr_tail: str = ""
     structure_scope: str = "full_complex"
     n_scope_fallback: int = 0
-
-
-def _safe_stem(value: str) -> str:
-    """Return an ASCII filesystem-safe stem."""
-    return "".join(
-        ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in value
-    ).strip("_")[:80]
+    provenance: dict = field(default_factory=dict)
 
 
 def _link_or_copy(src: Path, dest: Path) -> None:
@@ -66,8 +74,8 @@ def _pdb_chain_ids(path: Path) -> set[str]:
 def _record_binder_chain(r: ResultRecord, default: str = "B") -> str:
     """Return the artifact's binder chain, or empty for unresolved AF2 identity.
 
-    AF2 can rename input chains. For legacy records, recover output identity
-    from the adjacent AF2 report and structures without rewriting the archive.
+    AF2 can rename input chains. For records without a stored output chain map, recover
+    output identity from the adjacent AF2 report and structures without rewriting the archive.
     Empty means exclude; it must never trigger a guessed-chain fallback.
     Other backends retain their explicit per-record multichain metadata.
     """
@@ -106,18 +114,14 @@ def _record_binder_chain(r: ResultRecord, default: str = "B") -> str:
             return mapping["binder_chain"]
         except (OSError, ValueError, TypeError):
             return ""
-    for mapping in (
-        getattr(r, "artifacts", None) or {},
-        getattr(r, "bins", None) or {},
-    ):
-        for key in ("binder_chain", "binder_chain_id"):
-            value = str(mapping.get(key, "") or "").strip()
-            if value:
-                return value.split(",")[0].strip() or default
+    for key in ("binder_chain", "binder_chain_id"):
+        value = str(bins.get(key, "") or "").strip()
+        if value:
+            return value.split(",")[0].strip() or default
     # Complexa can relabel its input target. Missing output metadata cannot
     # be recovered from a campaign-level chain label. Archive-aware callers
     # prepare verified output maps before reaching this helper.
-    if r.backend_family.startswith("complexa"):
+    if r.method_family.startswith("complexa"):
         return ""
     return default
 
@@ -169,28 +173,81 @@ def _write_chain_only_pdb(
         return False, None
 
 
-def _pdb_for_result(r: ResultRecord) -> Path | None:
-    """Locate a usable binder structure file for a ResultRecord.
+# Chain-only binder structures, kept for the controller process by design content:
+# an unchanged design is not copied, re-hashed or re-extracted on every clustering
+# pass. A design's bytes are read once, hashed, and its chain-only PDB is written from
+# those same bytes, so the receipt hash and the clustered content always match.
+import threading as _threading
 
-    T-REX result parsers store the structure at `artifacts["pdb_path"]`
-    (BindCraft, Complexa) or under `artifacts["pdb_dir"]` (some refilter
-    paths). Mirrors `controller._resolve_parent_artifact`'s
-    discovery logic.
-    """
-    art = getattr(r, "artifacts", None) or {}
-    p = art.get("pdb_path")
-    if p:
-        path = Path(p)
-        if path.is_file() and path.suffix.lower() in {".pdb", ".cif", ".mmcif"}:
-            return path
-    d = art.get("pdb_dir")
-    if d:
-        d_path = Path(d)
-        if d_path.is_dir():
-            for ext in (".pdb", ".cif", ".mmcif"):
-                hits = sorted(d_path.glob(f"*{ext}"))
-                if hits:
-                    return hits[0]
+_CHAIN_STORE_LOCK = _threading.Lock()
+_CHAIN_STORE: dict[tuple[str, str], Path | None] = {}
+_CHAIN_STORE_DIR: list[Path] = []
+
+
+def _chain_store_dir() -> Path:
+    with _CHAIN_STORE_LOCK:
+        if not _CHAIN_STORE_DIR:
+            import atexit
+            directory = Path(tempfile.mkdtemp(prefix="trex_chain_store_"))
+            atexit.register(shutil.rmtree, directory, True)
+            _CHAIN_STORE_DIR.append(directory)
+        return _CHAIN_STORE_DIR[0]
+
+
+def clear_chain_store() -> None:
+    """Testing hook: forget stored chain-only structures (files are removed at exit)."""
+    with _CHAIN_STORE_LOCK:
+        _CHAIN_STORE.clear()
+
+
+def _file_bytes_sha256(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _stored_binder_structure(path: Path, chain: str) -> tuple[str, Path | None]:
+    """``(sha256 of the design bytes, chain-only PDB or None)`` for one clustering input.
+
+    ``None`` means the binder chain cannot be extracted (counted as a scope fallback). The
+    digest is memoized by exact file identity (``trex.file_memo``); a changed file is read
+    and hashed again."""
+    import hashlib
+    from .file_memo import sha256 as identity_sha256
+    path = Path(path)
+    if not chain or path.suffix.lower() != ".pdb":
+        return identity_sha256(path, _file_bytes_sha256), None
+    known = identity_sha256(path, _file_bytes_sha256)
+    with _CHAIN_STORE_LOCK:
+        hit = _CHAIN_STORE.get((known, chain), False)
+    if hit is None or (hit is not False and hit.exists()):
+        return known, hit
+    data = path.read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    directory = _chain_store_dir()
+    safe_chain = "".join(c if c.isalnum() else "_" for c in chain)
+    source = Path(tempfile.mkstemp(dir=directory, suffix=".pdb")[1])
+    try:
+        source.write_bytes(data)
+        partial = Path(tempfile.mkstemp(dir=directory, suffix=".pdb")[1])
+        ok, _ = _write_chain_only_pdb(source, partial, preferred_chain=chain)
+        value = None
+        if ok:
+            value = directory / f"{actual}_{safe_chain}.pdb"
+            os.replace(partial, value)
+        else:
+            partial.unlink(missing_ok=True)
+    finally:
+        source.unlink(missing_ok=True)
+    with _CHAIN_STORE_LOCK:
+        _CHAIN_STORE[(actual, chain)] = value
+    return actual, value
+
+
+def _pdb_for_result(r: ResultRecord) -> Path | None:
+    """Use the explicitly recorded structure for this result."""
+    path = structure_file(r.artifacts or {})
+    if path is not None and path.suffix.lower() in {".pdb", ".cif", ".mmcif"}:
+        return path
     return None
 
 
@@ -258,6 +315,49 @@ def _scored_pdb_path(r: ResultRecord) -> Path | None:
     return _pdb_for_result(r)
 
 
+#: Foldseek threads of the live controller's clustering pools (capped by available CPUs).
+LIVE_POOL_FOLDSEEK_THREADS = 16
+
+
+def live_pool_foldseek_threads() -> int:
+    """Foldseek threads for the live controller's pools: 16, or fewer CPUs.
+
+    On recorded per-tick evidence pools (all scored, canonical strict, near miss), 1, 4, 8
+    and 16 threads gave identical partitions; three pools of 608/728/140 structures took
+    119.5 s on one thread, 25.2 s on eight and 24.5 s on sixteen.
+    The campaign's final SU readout re-clusters offline with its own settings."""
+    import os
+    return max(1, min(LIVE_POOL_FOLDSEEK_THREADS, len(os.sched_getaffinity(0))))
+
+
+def easy_cluster_options(min_tm_score: float, alignment_type: int | None = 1, threads: int = 1) -> list[str]:
+    """Frozen easy-cluster options shared by every T-REX clustering pool."""
+    # Sorted inputs keep greedy representative selection stable; 1 and 8 threads gave
+    # identical clusters on the live pools (see live_pool_foldseek_threads).
+    # Avoid --shuffle because it is unavailable in some supported Foldseek builds.
+    # The live controller's pools (structural roots and the per-tick evidence pools)
+    # use live_pool_foldseek_threads(); export and post-hoc passes keep one thread.
+    if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
+        raise ValueError("Foldseek threads must be a positive integer")
+    options = [
+        # Cluster binder structures at the caller's TM threshold.
+        # The live SU threshold is the run profile's (``tm_score_0_6``: 0.6);
+        # diagnostic and post-hoc passes
+        # can request different thresholds.
+        "--tmscore-threshold",
+        str(min_tm_score),
+        "--min-seq-id",
+        "0.0",
+        "--cov-mode",
+        "0",
+        "--threads",
+        str(threads),
+    ]
+    if alignment_type is not None:
+        options.extend(["--alignment-type", str(alignment_type)])
+    return options
+
+
 def cluster_archive_pdbs(
     results: list[ResultRecord],
     *,
@@ -269,6 +369,7 @@ def cluster_archive_pdbs(
     structure_scope: str = "binder_chain",
     binder_chain_id: str = "B",
     alignment_type: int | None = 1,
+    threads: int = 1,
 ) -> ClusteringResult:
     """Cluster eligible binder structures, optionally restricted to selected result IDs.
 
@@ -276,9 +377,10 @@ def cluster_archive_pdbs(
     merge otherwise distinct qualified clusters. Missing Foldseek returns an empty
     mapping with no_binary status; no per-result SU fallback is allowed.
     """
-    pdbs: dict[str, Path] = {}
-    rec_by_rid: dict = {}  # rid -> its OWN ResultRecord (for per-record binder chain)
+    structures: dict[str, tuple[Path, str]] = {}
+    metadata: dict[str, dict] = {}
     for r in results:
+        check_planning_work()
         if r.target_id != target_id:
             continue
         if only_result_ids is not None and r.result_id not in only_result_ids:
@@ -287,11 +389,120 @@ def cluster_archive_pdbs(
         path = _scored_pdb_path(r)
         if path is None:
             continue
-        pdbs[r.result_id] = path
-        rec_by_rid[r.result_id] = r
+        # A duplicate local result ID in one clustering view raises (pools are
+        # namespaced before joining). Resolve the binder identity separately for each result.
+        if r.result_id in structures:
+            raise ValueError("Duplicate local result ID in clustering view; namespace before joining")
+        structures[r.result_id] = (path, _record_binder_chain(r, binder_chain_id))
+        metadata[r.result_id] = {"archive_id": (r.bins or {}).get("archive_id"),
+                                 "evaluator_profile": (r.bins or {}).get("scoring_protocol_sha256")}
+    return cluster_structure_files(
+        structures, target_id=target_id, foldseek_binary=foldseek_binary,
+        min_tm_score=min_tm_score, timeout_seconds=timeout_seconds,
+        structure_scope=structure_scope, alignment_type=alignment_type, metadata=metadata,
+        **({"threads": threads} if threads != 1 else {}))
 
+
+def cluster_structure_files(structures: dict[str, tuple[Path, str]], **options) -> ClusteringResult:
+    """Cluster explicit ``{result_id: (structure_path, binder_chain)}`` inputs.
+
+    Binder-chain pools read each design once per content (``_stored_binder_structure``):
+    the receipt hash and the chain-only structure Foldseek clusters come from the same
+    bytes. Other scopes copy each input once into a private directory, so the receipt hash
+    and the clusters are read from that copy even if the original is rewritten meanwhile.
+    """
+    check_planning_work()
+    if options.get("structure_scope", "binder_chain") == "binder_chain":
+        prepared = {}
+        for rid, (path, binder_chain) in sorted(structures.items()):
+            check_planning_work()
+            prepared[rid] = _stored_binder_structure(Path(path), binder_chain)
+        return _cluster_pinned_structure_files(structures, prepared=prepared, **options)
+    with tempfile.TemporaryDirectory(prefix="trex_foldseek_inputs_") as raw:
+        pinned = {}
+        for idx, (rid, (path, binder_chain)) in enumerate(sorted(structures.items())):
+            check_planning_work()
+            copy = Path(raw) / f"r_{idx:05d}{Path(path).suffix.lower() or '.pdb'}"
+            shutil.copyfile(path, copy)
+            pinned[rid] = (copy, binder_chain)
+        return _cluster_pinned_structure_files(pinned, **options)
+
+
+def _run_foldseek(cmd, timeout_seconds):
+    # Readout and offline clustering use the plain subprocess timeout. Only the
+    # decision owner can cancel planning; recheck for shortened deadlines too.
+    if planning_work_seconds() is None:
+        return subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout_seconds)
+    expires = time.monotonic() + timeout_seconds
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, start_new_session=True) as proc:
+        try:
+            while True:
+                remaining = expires - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd, timeout_seconds)
+                wait = min(.2, remaining, planning_work_seconds())
+                try:
+                    stdout, stderr = proc.communicate(timeout=wait)
+                    check_planning_work()
+                    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+                except subprocess.TimeoutExpired:
+                    pass
+        except BaseException:
+            # A child may still hold pipes even if the session leader exited.
+            # Own and reap the whole Foldseek session before freeing its inputs.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            raise
+
+
+def _cluster_pinned_structure_files(
+    structures: dict[str, tuple[Path, str]],
+    *,
+    target_id: str,
+    foldseek_binary: str = "foldseek",
+    min_tm_score: float = 0.60,
+    timeout_seconds: int = 600,
+    structure_scope: str = "binder_chain",
+    alignment_type: int | None = 1,
+    metadata: dict[str, dict] | None = None,
+    threads: int = 1,
+    prepared: dict[str, tuple[str, Path | None]] | None = None,
+) -> ClusteringResult:
+    """Cluster explicit ``{result_id: (structure_path, binder_chain)}`` inputs.
+
+    Inputs are sorted by result ID; an empty binder chain is excluded (never a
+    guessed chain). The receipt records binary, command, options and input hashes.
+    ``prepared`` (binder-chain scope): ``{result_id: (design sha256, chain-only PDB or None)}``
+    already extracted from the same bytes; it replaces re-reading and re-extracting.
+    """
+    import hashlib
+    metadata = metadata or {}
+    receipt = {"schema": "trex.foldseek-receipt.v1", "target_id": target_id,
+               "threshold": min_tm_score, "structure_scope": structure_scope,
+               "alignment_type": alignment_type, "input_order": [], "inputs": {}, "command": None,
+               "options": easy_cluster_options(min_tm_score, alignment_type, threads)}
+    def outcome(**values):
+        return ClusteringResult(**values, provenance=receipt)
+    pdbs: dict[str, Path] = {}
+    chain_by_rid: dict[str, str] = {}
+    for rid, (path, binder_chain) in structures.items():
+        check_planning_work()
+        receipt["inputs"][rid] = {
+            **{k: metadata.get(rid, {}).get(k) for k in ("archive_id", "evaluator_profile")},
+            **{k: v for k, v in metadata.get(rid, {}).items() if k not in {"archive_id", "evaluator_profile"}},
+            "structure_sha256": (prepared[rid][0] if prepared is not None
+                                 else hashlib.sha256(Path(path).read_bytes()).hexdigest()),
+            "binder_chain": binder_chain}
+        pdbs[rid] = Path(path)
+        chain_by_rid[rid] = binder_chain
+
+    receipt["input_order"] = sorted(pdbs)
     if not pdbs:
-        return ClusteringResult(
+        return outcome(
             cluster_by_result_id={},
             n_structures=0,
             n_clusters=0,
@@ -301,7 +512,7 @@ def cluster_archive_pdbs(
 
     binary = shutil.which(foldseek_binary)
     if binary is None:
-        return ClusteringResult(
+        return outcome(
             cluster_by_result_id={},
             n_structures=len(pdbs),
             n_clusters=0,
@@ -309,25 +520,34 @@ def cluster_archive_pdbs(
             structure_scope=structure_scope,
         )
 
+    receipt["binary"] = str(Path(binary).resolve())
     try:
-        with tempfile.TemporaryDirectory(prefix="v7_foldseek_") as raw_tmp:
+        receipt["binary_sha256"] = _binary_sha256(Path(binary))
+        with tempfile.TemporaryDirectory(prefix="trex_foldseek_") as raw_tmp:
             tmp = Path(raw_tmp)
             input_dir = tmp / "structures"
             input_dir.mkdir()
             name_to_rid: dict[str, str] = {}
             n_scope_fallback = 0
             for idx, (rid, path) in enumerate(sorted(pdbs.items())):
-                stem = _safe_stem(rid) or f"r_{idx:05d}"
+                check_planning_work()
+                stem = f"r_{idx:05d}"  # Distinct result IDs can share a sanitised stem
                 if structure_scope == "binder_chain":
                     dest = input_dir / f"{stem}.pdb"
-                    # Resolve the binder identity separately for each result.
-                    ok, _chain = _write_chain_only_pdb(
-                        path,
-                        dest,
-                        preferred_chain=_record_binder_chain(
-                            rec_by_rid[rid], binder_chain_id
-                        ),
-                    )
+                    if prepared is not None:
+                        stored = prepared[rid][1]
+                        ok = stored is not None
+                        if ok:
+                            try:
+                                os.link(stored, dest)
+                            except OSError:
+                                shutil.copyfile(stored, dest)
+                    else:
+                        ok, _chain = _write_chain_only_pdb(
+                            path,
+                            dest,
+                            preferred_chain=chain_by_rid[rid],
+                        )
                     if not ok:
                         # Skip unresolved binder chains. Mixing whole complexes with
                         # binder-only structures would create invalid clusters and
@@ -339,10 +559,11 @@ def cluster_archive_pdbs(
                     _link_or_copy(path, dest)
                 name_to_rid[dest.stem] = rid
 
+            check_planning_work()
             # Validate binder extraction before the singleton shortcut; file
             # existence alone does not establish a clusterable structure.
             if not name_to_rid:
-                return ClusteringResult(
+                return outcome(
                     cluster_by_result_id={},
                     n_structures=len(pdbs),
                     n_clusters=0,
@@ -352,7 +573,7 @@ def cluster_archive_pdbs(
                 )
             if len(name_to_rid) == 1:
                 rid = next(iter(name_to_rid.values()))
-                return ClusteringResult(
+                return outcome(
                     cluster_by_result_id={rid: f"foldseek:{rid}"},
                     n_structures=len(pdbs),
                     n_clusters=1,
@@ -363,48 +584,31 @@ def cluster_archive_pdbs(
 
             out_prefix = tmp / "clusters"
             work_dir = tmp / "work"
-            # Use one thread and sorted inputs to make greedy representative selection stable.
-            # Avoid --shuffle because it is unavailable in some supported Foldseek builds.
             cmd = [
                 binary,
                 "easy-cluster",
                 str(input_dir),
                 str(out_prefix),
                 str(work_dir),
-                # Cluster binder structures at the caller's TM threshold.
-                # The live SU threshold is 0.6; diagnostic and post-hoc passes
-                # can request different thresholds.
-                "--tmscore-threshold",
-                str(min_tm_score),
-                "--min-seq-id",
-                "0.0",
-                "--cov-mode",
-                "0",
-                "--threads",
-                "1",
+                *easy_cluster_options(min_tm_score, alignment_type, threads),
             ]
-            if alignment_type is not None:
-                cmd.extend(["--alignment-type", str(alignment_type)])
-            proc = subprocess.run(
-                cmd,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-            )
+            # The per-call temporary directory is not provenance; a stable placeholder
+            # keeps receipts (and their hashes) reproducible for identical inputs.
+            receipt["command"] = [str(part).replace(raw_tmp, "<tmp>") for part in cmd]
+            proc = _run_foldseek(cmd, timeout_seconds)
             if proc.returncode != 0:
-                return ClusteringResult(
+                return outcome(
                     cluster_by_result_id={},
                     n_structures=len(pdbs),
                     n_clusters=0,
                     status="failed",
                     structure_scope=structure_scope,
                     n_scope_fallback=n_scope_fallback,
-                    stderr_tail=(proc.stderr or proc.stdout or "")[-500:],
+                    stderr_tail=(proc.stderr or proc.stdout or "").replace(raw_tmp, "<tmp>")[-500:],
                 )
             cluster_map = _parse_cluster_tsv(tmp, name_to_rid)
             if not cluster_map:
-                return ClusteringResult(
+                return outcome(
                     cluster_by_result_id={},
                     n_structures=len(pdbs),
                     n_clusters=0,
@@ -413,7 +617,7 @@ def cluster_archive_pdbs(
                     n_scope_fallback=n_scope_fallback,
                 )
             n_clusters = len(set(cluster_map.values()))
-            return ClusteringResult(
+            return outcome(
                 cluster_by_result_id=cluster_map,
                 n_structures=len(pdbs),
                 n_clusters=n_clusters,
@@ -421,8 +625,10 @@ def cluster_archive_pdbs(
                 structure_scope=structure_scope,
                 n_scope_fallback=n_scope_fallback,
             )
+    except PlanningDeadlineReached:
+        raise  # Do not cache or report an incomplete pass as a measured result.
     except Exception as exc:  # noqa: BLE001
-        return ClusteringResult(
+        return outcome(
             cluster_by_result_id={},
             n_structures=len(pdbs),
             n_clusters=0,

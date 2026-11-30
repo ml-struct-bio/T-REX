@@ -1,0 +1,174 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "complexa_mcts",
+  "variants": {
+    "target_frame": {
+      "method_family": "complexa_mcts",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "target structure and design conditions",
+      "outputs": "tree-selected final complexes and search work",
+      "mechanism": "Search branches of flow-generation trajectories with a tree-search procedure.",
+      "interpretation_limit": "Simulation counts are work units; use measured cost and final L, not search reward as experimental binding.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "8f402c98fe127da8f0df44f281160ddfe3ac942526b99928dd632df0f09e255b"
+    },
+    "structural": {
+      "method_family": "complexa_mcts",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "target structure and design conditions",
+      "outputs": "tree-selected final complexes and search work",
+      "mechanism": "Search branches of flow-generation trajectories with a tree-search procedure.",
+      "interpretation_limit": "Simulation counts are work units; use measured cost and final L, not search reward as experimental binding. sc_scale_noise changes backbone noise only; latent_noise_scale changes local-latent noise independently (native default 0.1). Search-work proxies exclude some refinement costs; use measured GPU-h.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "method_search_v1",
+      "card_sha256": "ee2a904a59df432c4db249ff103f93dd937d3244725657ab40e32d513c01ebbd"
+    }
+  },
+  "controller_domains": {
+    "base": {
+      "n_simulations": {
+        "range": [
+          5.0,
+          80.0
+        ]
+      },
+      "exploration_prob": {
+        "range": [
+          0.1,
+          0.8
+        ]
+      },
+      "exploration_constant": {
+        "range": [
+          0.5,
+          2.0
+        ]
+      },
+      "nsteps": {
+        "range": [
+          100.0,
+          500.0
+        ]
+      },
+      "nsamples": {
+        "range": [
+          1.0,
+          8.0
+        ]
+      },
+      "batch_size": {
+        "range": [
+          1.0,
+          16.0
+        ]
+      },
+      "sc_scale_noise": {
+        "range": [
+          0.05,
+          0.5
+        ]
+      },
+      "refinement_algorithm": {
+        "choices": [
+          "",
+          "sequence_hallucination"
+        ]
+      },
+      "n_greedy_iters": {
+        "range": [
+          0.0,
+          30.0
+        ]
+      },
+      "enable_greedy_optimization": {
+        "choices": [
+          true,
+          false
+        ]
+      },
+      "greedy_percentage": {
+        "range": [
+          1.0,
+          10.0
+        ]
+      },
+      "filter_samples_limit": {
+        "range": [
+          1.0,
+          1000.0
+        ]
+      },
+      "reward_i_pae_weight": {
+        "range": [
+          -2.0,
+          0.0
+        ]
+      },
+      "reward_plddt_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_min_ipae_weight": {
+        "range": [
+          -2.0,
+          0.0
+        ]
+      },
+      "reward_min_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_avg_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_max_ipsae_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "reward_i_con_weight": {
+        "range": [
+          -2.0,
+          2.0
+        ]
+      },
+      "reward_i_ptm_weight": {
+        "range": [
+          0.0,
+          2.0
+        ]
+      },
+      "latent_noise_scale": {
+        "choices": [
+          0.05,
+          0.1,
+          0.2
+        ]
+      }
+    }
+  },
+  "controller_budget": {
+    "cap": 131072,
+    "defaults": {
+      "nsteps": 400,
+      "nsamples": 4,
+      "n_simulations": 20
+    },
+    "display_formula": "nsteps * nsamples * n_simulations"
+  }
+}

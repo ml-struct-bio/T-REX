@@ -12,12 +12,21 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def fake_binary_provenance(monkeypatch):
+    # These subprocess fixtures use /fake/foldseek; its provenance is synthetic.
+    # Actual executable hashing/command recording is qualified by the live smoke.
+    from trex import foldseek_clusterer
+    original = foldseek_clusterer._binary_sha256
+    monkeypatch.setattr(foldseek_clusterer, "_binary_sha256",
+        lambda path: "synthetic-binary" if str(path) == "/fake/foldseek" else original(path))
+
 from trex.foldseek_clusterer import (
     ClusteringResult,
     _parse_cluster_tsv,
     _pdb_for_result,
     _resolve_stem,
-    _safe_stem,
     _write_chain_only_pdb,
     apply_clusters_to_bins,
     cluster_archive_pdbs,
@@ -95,25 +104,18 @@ def _result(
         artifacts["pdb_dir"] = pdb_dir
     return ResultRecord(
         result_id=rid, parent_ids=[], target_id=target,
-        backend_family="bindcraft", runtime_bucket_id="rb_v7",
+        method_family="proteinmpnn_redesign", 
         metrics=dict(_PASS_METRICS),
-        metrics_calibrated={},
-        route_lineage=[], gpu_h=1.0, exit_status=exit_status,  # type: ignore[arg-type]
+        
+         gpu_h=1.0, exit_status=exit_status,  # type: ignore[arg-type]
         bins=bins if bins is not None else {"design": "d1"},
-        artifacts=artifacts, panel_ready=False,
+        artifacts=artifacts, 
     )
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def test_safe_stem_strips_special_chars():
-    assert _safe_stem("a/b c.d") == "a_b_c_d"
-    assert _safe_stem("__abc__") == "abc"
-    assert _safe_stem("a" * 200) == "a" * 80
-    assert _safe_stem("...") == ""
 
 
 def test_pdb_for_result_uses_pdb_path(tmp_path: Path):
@@ -123,15 +125,12 @@ def test_pdb_for_result_uses_pdb_path(tmp_path: Path):
     assert _pdb_for_result(r) == pdb
 
 
-def test_pdb_for_result_falls_back_to_pdb_dir(tmp_path: Path):
+def test_pdb_for_result_does_not_search_a_directory(tmp_path: Path):
     d = tmp_path / "binder_dir"
     d.mkdir()
-    p1 = d / "design_001.pdb"
-    _make_pdb(p1)
+    _make_pdb(d / "design_001.pdb")
     r = _result("r1", pdb_dir=str(d))
-    out = _pdb_for_result(r)
-    assert out is not None
-    assert out.suffix == ".pdb"
+    assert _pdb_for_result(r) is None
 
 
 def test_pdb_for_result_none_when_missing(tmp_path: Path):
@@ -241,8 +240,8 @@ def test_cluster_single_structure_requires_valid_binder_scope(
 ):
     """A singleton only earns a trusted SU after binder-scope preparation.
 
-    The old pre-processing shortcut minted a Foldseek bin for an empty PDB or
-    unsupported CIF even though no structure could have reached Foldseek.
+    An empty PDB or an unsupported CIF gets no Foldseek bin, because no structure could
+    have reached Foldseek.
     """
     structure = tmp_path / f"invalid{suffix}"
     structure.write_text(content)
@@ -293,7 +292,7 @@ def test_cluster_subprocess_failure_returns_empty_map(tmp_path: Path):
     ]
     fake = MagicMock(returncode=1, stderr="fake error", stdout="")
     with patch("trex.foldseek_clusterer.shutil.which",
-                 return_value="/fake/foldseek"), \
+                 return_value="/fake/foldseek"),\
          patch("trex.foldseek_clusterer.subprocess.run",
                  return_value=fake):
         cl = cluster_archive_pdbs(results, target_id="t1")
@@ -384,7 +383,7 @@ def test_binder_chain_extraction_failure_is_excluded_not_minted(tmp_path: Path):
         _result("ridbadcif", pdb_path=str(bad)),
     ]
     with patch("trex.foldseek_clusterer.shutil.which",
-               return_value="/fake/foldseek"), \
+               return_value="/fake/foldseek"),\
          patch("trex.foldseek_clusterer.subprocess.run",
                side_effect=_fake_singleton_cluster):
         cl = cluster_archive_pdbs(
@@ -399,3 +398,22 @@ def test_binder_chain_extraction_failure_is_excluded_not_minted(tmp_path: Path):
     # n_structures still reports all scored inputs (coverage = 2/3 < 1.0 downstream
     # → su_dedup_trusted=False, the degraded-Foldseek contract).
     assert cl.n_structures == 3
+
+
+def test_receipt_records_no_per_call_temporary_paths(tmp_path):
+    """Identical inputs give identical receipts; the temporary directory is a placeholder."""
+    from trex.foldseek_clusterer import cluster_structure_files
+    fake = tmp_path / "foldseek"
+    fake.write_text('#!/bin/bash\n# easy-cluster IN OUT_PREFIX WORK ...: every structure its own cluster\n'
+                    'for f in "$2"/*.pdb; do n=$(basename "$f" .pdb); printf "%s\\t%s\\n" "$n" "$n"; done'
+                    ' > "$3_cluster.tsv"\n')
+    fake.chmod(0o755)
+    structures = {}
+    for rid in ("r1", "r2"):
+        _make_pdb(tmp_path / f"{rid}.pdb", chain="B")
+        structures[rid] = (tmp_path / f"{rid}.pdb", "B")
+    first = cluster_structure_files(structures, target_id="t", foldseek_binary=str(fake))
+    second = cluster_structure_files(structures, target_id="t", foldseek_binary=str(fake))
+    assert first.status == second.status == "ok" and first.n_clusters == 2
+    assert first.provenance == second.provenance
+    assert first.provenance["command"][2:5] == ["<tmp>/structures", "<tmp>/clusters", "<tmp>/work"]

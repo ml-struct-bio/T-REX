@@ -1,0 +1,186 @@
+{
+  "claims": [
+    {
+      "goal_ids": [
+        "ph_selectivity",
+        "mouse_cross_reactivity",
+        "human_affinity"
+      ],
+      "id": "assay_endpoints",
+      "legacy_priority_clauses": [
+        " Ranking: pH-selective binding (bind 7.4, no detectable binding 6.0) > mouse cross-reactivity > human affinity."
+      ],
+      "scope": "official_specification",
+      "source_ids": [
+        "challenge_page"
+      ],
+      "text": "Synthetic fixture text for a homotrimer target."
+    },
+    {
+      "id": "construct",
+      "scope": "official_specification",
+      "source_ids": [
+        "challenge_page",
+        "uniprot_human",
+        "uniprot_mouse"
+      ],
+      "text": "Human soluble trimer P01375 77-233 (157 aa x3, tag-free); mouse soluble trimer P06804 80-235 (156 aa x3, His-tagged reagent); 124/156 aligned residues identical."
+    },
+    {
+      "id": "model_scope",
+      "scope": "model_scope",
+      "source_ids": [
+        "Synthetic fixture text for a homotrimer target.",
+        "d143_2019"
+      ],
+      "text": "Synthetic fixture text for a homotrimer target."
+    },
+    {
+      "id": "region_i",
+      "scope": "published_reference",
+      "source_ids": [
+        "region_i_2025"
+      ],
+      "text": "Synthetic fixture text for a homotrimer target."
+    },
+    {
+      "id": "hotspot_profile",
+      "legacy_priority_clauses": [
+        ", so the rank-2 mouse criterion is preserved"
+      ],
+      "scope": "campaign_configuration",
+      "source_ids": [
+        "Synthetic fixture text for a homotrimer target.",
+        "uniprot_human",
+        "uniprot_mouse"
+      ],
+      "text": "Synthetic fixture text for a homotrimer target."
+    },
+    {
+      "goal_ids": [
+        "ph_selectivity"
+      ],
+      "id": "ph_mechanism_caution",
+      "scope": "hypothesis",
+      "source_ids": [
+        "Synthetic fixture text for a homotrimer target.",
+        "uniprot_mouse"
+      ],
+      "text": "Target H73 is Y in mouse and H78 is buried, so target histidines are not a reliable shared switch. Binder-side titratable interface residues are pH hypotheses only; histidine count, contacts or confidence do not establish 7.4-ON/6.0-OFF behaviour."
+    }
+  ],
+  "diagnostics": {
+    "histidine_positions": [
+      91,
+      149,
+      154
+    ],
+    "mouse_sequence": "SDKPVAHVVANHQVEEQLEWLSQRANALLANGMDLKDNQLVVPADGLYLVYSQVLFKGQGCPDYVLLTHTVSRFAISYQEKVNLLSAVKSPCPKDTPEGAELKPWYEPIYLGGVFQLEKGDQLSAEVNLPKYLDFAESGQVYFGVIAL",
+    "mouse_sequence_sha256": "76f357cdf618ca44155d46b3e20eda366ea915ebcb3903ac58dae2d84830be05",
+    "ph_values": [
+      6.0,
+      7.4
+    ]
+  },
+  "objectives": {
+    "allocation": {
+      "profile": "su_worker_wall_v1"
+    },
+    "constraints": [
+      "Retain the frozen trimer target, chain set and configured hotspot profile.",
+      "Design de novo binders only; never start from a known binder sequence or pose.",
+      "Use only registered methods/settings; no target mutations or new loss terms."
+    ],
+    "execution_scope": {
+      "post_only_methods": [],
+      "post_only_observations": []
+    },
+    "panel_review": [
+      "Synthetic fixture text for a homotrimer target.",
+      "Synthetic fixture text for a homotrimer target.",
+      "Synthetic fixture text for a homotrimer target.",
+      "diversity across independent structural roots and pH hypotheses"
+    ],
+    "secondary_goals": [
+      {
+        "description": "Synthetic fixture text for a homotrimer target.",
+        "diagnostic_groups": [
+          "ph_geometry"
+        ],
+        "id": "ph_selectivity",
+        "required_evidence": "Same-sequence binding assays at both pH conditions; Proton conditional-state energies are computational hypotheses, not measured pH-dependent binding.",
+        "required_for_biological_success": true
+      },
+      {
+        "description": "Synthetic fixture text for a homotrimer target.",
+        "diagnostic_groups": [
+          "mouse_conservation"
+        ],
+        "id": "mouse_cross_reactivity",
+        "required_evidence": "Mouse binding assay; mouse AF2 structure and residue conservation are advisory predictions.",
+        "required_for_biological_success": true
+      },
+      {
+        "description": "Synthetic fixture text for a homotrimer target.",
+        "diagnostic_groups": [],
+        "id": "human_affinity",
+        "required_evidence": "Experimental human affinity measurement; structural confidence and native optimization scores are not measured Kd.",
+        "required_for_biological_success": false
+      }
+    ]
+  },
+  "schema": "trex.target-context.v1",
+  "sources": {
+    "challenge_page": {
+      "retrieval_note": "Saved copy retrieved 2026-10-05 (HTTP 200, SHA256 34a9dc313fe2220e6244f057a334d35c5ae1a17c650f17855c55d1b231eef134).",
+      "reviewed_at": "2026-10-06",
+      "title": "Synthetic fixture text for a homotrimer target."
+    },
+    "d143_2019": {
+      "reviewed_at": "2026-10-05",
+      "title": "Synthetic fixture text for a homotrimer target.",
+      "url": "https://www.nature.com/articles/s41467-019-13616-1"
+    },
+    "pdb_source_a": {
+      "retrieval_note": "Synthetic fixture text for a homotrimer target.",
+      "title": "Synthetic fixture text for a homotrimer target.",
+      "url": "Synthetic fixture text for a homotrimer target."
+    },
+    "pdb_source_b": {
+      "title": "Synthetic fixture text for a homotrimer target.",
+      "url": "Synthetic fixture text for a homotrimer target."
+    },
+    "region_i_2025": {
+      "reviewed_at": "2026-10-05",
+      "title": "Synthetic fixture text for a homotrimer target.",
+      "url": "https://www.nature.com/articles/s42003-025-09030-7"
+    },
+    "uniprot_human": {
+      "title": "Synthetic fixture text for a homotrimer target.",
+      "url": "https://www.uniprot.org/uniprotkb/P01375/entry"
+    },
+    "uniprot_mouse": {
+      "title": "Synthetic fixture text for a homotrimer target.",
+      "url": "https://www.uniprot.org/uniprotkb/P06804/entry"
+    }
+  },
+  "target": {
+    "chain_ids": [
+      "A",
+      "B",
+      "C"
+    ],
+    "copies": 3,
+    "name": "Synthetic fixture text for a homotrimer target.",
+    "numbering": {
+      "legend": "prepared = mature - 5 = UniProt - 81",
+      "mature": "residue names in claim and site description text (this site: A:R32/A:A33/C:Y87/C:K90/C:V91)",
+      "prepared": "configured hotspots and the frozen target structure's residue numbers (this site: A27/A28/C82/C85/C86)",
+      "uniprot": "target.residue_start, diagnostics.histidine_positions and metric/contact residue labels (e.g. h91/h149/h154)"
+    },
+    "residue_start": 82,
+    "sequence": "RTPSDKPVAHVVANPQAEGQLQWLNRRANALLANGVELRDNQLVVPSEGLYLIYSQVLFKGQGCPSTHVLLTHTISRIAVSYQTKVNLLSAIKSPCQRETPEGAEAKPWYEPIYLGGVFQLEKGDRLSAEINRPDYLDFAESGQVYFGIIAL",
+    "sequence_sha256": "dfe96fadd7b685f6322861f1bcfcbf221f672c4a039532f0ce6c26d130ec85ff",
+    "uniprot": "P01375"
+  }
+}

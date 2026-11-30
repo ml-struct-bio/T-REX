@@ -1,0 +1,22 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "esmfold2_design",
+  "variants": {
+    "structural": {
+      "method_family": "esmfold2_design",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "Frozen target chain sequences and sequence-local hotspots; coordinate conditioning is not supported.",
+      "outputs": "designed binder sequences and complexes with native critic diagnostics",
+      "mechanism": "Sequence-conditioned de novo design with inversion models scored by internal ESMFold2 critics; conditioning is on sequence, not target coordinates.",
+      "interpretation_limit": "Internal critic scores are native diagnostics, not canonical L; every final requires the selected canonical evaluator.",
+      "source_refs": [
+        "esmfold2_design",
+        "campaign_scope_amendment"
+      ],
+      "card_revision": "structural_campaign",
+      "source_card_sha256": "679ecc537b87a1429e88445c45caceb4214266d961f8d11eaa3b8793209f50d1",
+      "card_sha256": "bc79d213eb27fa5db5ee22ed49cd836b84922fd97540761b9f153e09acf7d092"
+    }
+  }
+}

@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..evidence.attribution import is_canonical_su_record
-from ..schemas import ActionCandidate, EvidenceSummary, ResultRecord, TargetConstraint
+# _fallback_binder_chain_id lives in evidence.attribution; re-exported here.
+from ..evidence.attribution import _fallback_binder_chain_id, is_canonical_su_record, is_near_miss_credit
+from ..schemas import ActionCandidate, ResultRecord, TargetConstraint
 from ..success_criteria import is_near_miss
+from ..sequence_clusterer import STRICT_SEQUENCE_CLUSTER_KEY
+from ..diversity_profile import active_profile, thresholds as profile_thresholds, tm06_only
 from .config import FoldseekConfig, SequenceDedupConfig
 
 
@@ -23,11 +26,10 @@ class ResultClusteringRequest:
     results: list[ResultRecord]
     target: TargetConstraint
     spawning_actions: dict[str, ActionCandidate]
-    previous_evidence: EvidenceSummary | None
-    tick_id_int: int
     window_size: int
     foldseek_config: FoldseekConfig
     sequence_config: SequenceDedupConfig
+    recent_result_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -47,16 +49,7 @@ class ResultClusteringResult:
     near_miss_dedup_status: str = "disabled"
     near_miss_dedup_coverage: float | None = None
     near_miss_cluster_by_result_id: dict[str, str] = field(default_factory=dict)
-    strict_su_tm08_status: str = "disabled"
-    strict_su_tm08_coverage: float | None = None
-    strict_su_tm08_recent_count: int | None = None
-    strict_su_live_recent_count: int | None = None
-    strict_su_tm08_delta_vs_live: int | None = None
-    strict_su_tm08_live_split_ratio: float | None = None
-    strict_su_tm05_recent_count: int | None = None
-    strict_su_tm08_delta_vs_tm05: int | None = None
-    strict_su_tm08_split_ratio: float | None = None
-    strict_su_tm08_result_scope: str = "disabled"
+    clustering_receipts: dict = field(default_factory=dict)
     sequence_dedup_status: str = "disabled"
     sequence_dedup_coverage: float | None = None
     seq_unique_strict_count: int | None = None
@@ -66,22 +59,10 @@ class ResultClusteringResult:
     top_seq_bin_share: float | None = None
 
 
-def _fallback_binder_chain_id(
-    target: TargetConstraint,
-    default: str = "B",
-) -> str:
-    target_chains = {
-        str(chain).strip()
-        for chain in (target.chain_ids or [])
-        if str(chain).strip()
-    }
-    if default and default not in target_chains:
-        return default
-    for code in range(ord("A"), ord("Z") + 1):
-        chain = chr(code)
-        if chain not in target_chains:
-            return chain
-    return default or "B"
+def pool_cluster_ids(cluster_by_result_id: dict[str, str], pool_scope: str) -> dict[str, str]:
+    """Namespace cluster IDs by pool so equal Foldseek representatives in different
+    pools (all-scored, strict, near-miss, root) can never be joined."""
+    return {rid: f"{pool_scope}/{cid}" for rid, cid in cluster_by_result_id.items()}
 
 
 def cluster_evidence_results(
@@ -93,15 +74,35 @@ def cluster_evidence_results(
     target = request.target
     foldseek = request.foldseek_config
     sequence = request.sequence_config
+    # Derived sequence assignments belong to this refresh, including disabled/failed runs.
+    for result in results:
+        result.bins.pop(STRICT_SEQUENCE_CLUSTER_KEY, None)
+    # The active single-threshold profile declares one Foldseek TM per pool;
+    # the configured SU and collapse thresholds must equal it. ``tm06`` is a fixed
+    # name: it means "single-threshold feedback", whatever the profile's value.
+    tm06 = tm06_only()
+    profile = active_profile() if tm06 else None
+    declared = profile_thresholds(profile) if tm06 else {}
+    if tm06 and (foldseek.min_tm_score != declared["su"] or foldseek.collapse_tm_score != declared["collapse"]):
+        raise ValueError(f"{profile} requires the declared thresholds su={declared['su']} and "
+                         f"collapse={declared['collapse']} (got {foldseek.min_tm_score}, {foldseek.collapse_tm_score})")
+    near_miss_tm_score = declared["near_miss_pool"] if tm06 else foldseek.collapse_tm_score
+    if tm06:
+        # Derived cache bins are not immutable raw observations. A failed refresh
+        # must not expose a prior profile's assignments as current observations.
+        for result in results:
+            for key in list(result.bins):
+                if key in {"foldseek", "foldseek_su", "foldseek_near_miss"} or "tm08" in key or "tm05" in key:
+                    result.bins.pop(key)
     strict_result_ids = {
         result.result_id
         for result in results
-        if is_canonical_su_record(result, request.spawning_actions)
+        if result.target_id == target.target_id and is_canonical_su_record(result, request.spawning_actions)
     }
     near_miss_result_ids = {
         result.result_id
         for result in results
-        if result.exit_status == "ok" and is_near_miss(result.metrics)
+        if result.target_id == target.target_id and is_near_miss_credit(result)
     }
 
     foldseek_su_status = "disabled"
@@ -116,21 +117,14 @@ def cluster_evidence_results(
     near_miss_dedup_status = "disabled"
     near_miss_dedup_coverage: float | None = None
     near_miss_cluster_by_result_id: dict[str, str] = {}
-    strict_su_tm08_status = "disabled"
-    strict_su_tm08_coverage: float | None = None
-    strict_su_tm08_recent_count: int | None = None
-    strict_su_live_recent_count: int | None = None
-    strict_su_tm08_delta_vs_live: int | None = None
-    strict_su_tm08_live_split_ratio: float | None = None
-    strict_su_tm05_recent_count: int | None = None
-    strict_su_tm08_delta_vs_tm05: int | None = None
-    strict_su_tm08_split_ratio: float | None = None
-    strict_su_tm08_result_scope = "disabled"
+    clustering_receipts = {}
 
     foldseek_binder_chain_id = _fallback_binder_chain_id(target)
     if foldseek.enabled and results:
         from ..clustering_cache import cluster_archive_pdbs_cached
         from ..foldseek_clusterer import _scored_pdb_path, apply_clusters_to_bins
+        from ..foldseek_clusterer import live_pool_foldseek_threads
+        foldseek_threads = live_pool_foldseek_threads()
 
         archive_window = max(foldseek.whole_archive_window, request.window_size)
         recent_scored_result_ids = [
@@ -139,6 +133,10 @@ def cluster_evidence_results(
             if result.target_id == target.target_id
             and _scored_pdb_path(result) is not None
         ][-archive_window:]
+        if request.recent_result_ids is not None:
+            recent_scored_result_ids = list(dict.fromkeys([*recent_scored_result_ids,
+                *(r.result_id for r in results if r.result_id in request.recent_result_ids
+                  and r.target_id == target.target_id and _scored_pdb_path(r) is not None)]))
         archive_clusters = cluster_archive_pdbs_cached(
             results,
             target_id=target.target_id,
@@ -147,12 +145,17 @@ def cluster_evidence_results(
             timeout_seconds=foldseek.timeout_seconds,
             only_result_ids=set(recent_scored_result_ids),
             binder_chain_id=foldseek_binder_chain_id,
+            **({"pool_scope": f"{profile}:all_scored"} if tm06 else {}),
+            threads=foldseek_threads,
         )
         updated_count = apply_clusters_to_bins(
             results,
-            archive_clusters.cluster_by_result_id,
+            pool_cluster_ids(archive_clusters.cluster_by_result_id, f"{profile}:all_scored")
+            if tm06 else archive_clusters.cluster_by_result_id,
         )
         foldseek_archive_status = archive_clusters.status
+        if tm06:
+            clustering_receipts["all_scored"] = archive_clusters.provenance
         foldseek_archive_coverage = (
             updated_count / archive_clusters.n_structures
             if archive_clusters.n_structures > 0
@@ -189,13 +192,19 @@ def cluster_evidence_results(
                 timeout_seconds=foldseek.timeout_seconds,
                 only_result_ids=strict_result_ids,
                 binder_chain_id=foldseek_binder_chain_id,
+                **({"pool_scope": f"{profile}:canonical_strict"} if tm06 else {}),
+                threads=foldseek_threads,
             )
+            strict_map = (pool_cluster_ids(strict_clusters.cluster_by_result_id, f"{profile}:canonical_strict")
+                          if tm06 else dict(strict_clusters.cluster_by_result_id))
             strict_updated_count = apply_clusters_to_bins(
                 results,
-                strict_clusters.cluster_by_result_id,
+                strict_map,
                 bin_key="foldseek_su",
             )
             foldseek_su_status = strict_clusters.status
+            if tm06:
+                clustering_receipts["canonical_strict"] = strict_clusters.provenance
             foldseek_su_coverage = len(
                 strict_result_ids & set(strict_clusters.cluster_by_result_id)
             ) / len(strict_result_ids)
@@ -212,149 +221,6 @@ def cluster_evidence_results(
                 flush=True,
             )
 
-            recent_strict_result_ids = [
-                result.result_id
-                for result in results
-                if result.result_id in strict_result_ids
-                and result.target_id == target.target_id
-            ][-max(1, int(foldseek.fine_strict_window)):]
-            recent_strict_set = set(recent_strict_result_ids)
-            fine_every = max(1, int(foldseek.fine_refresh_every_ticks))
-            previous_tm08_status = (
-                getattr(
-                    request.previous_evidence,
-                    "strict_su_tm08_status",
-                    "disabled",
-                )
-                if request.previous_evidence
-                else "disabled"
-            )
-            fine_due = (
-                request.previous_evidence is None
-                or request.tick_id_int <= 2
-                or request.tick_id_int % fine_every == 0
-                or previous_tm08_status
-                in {"disabled", "too_few_strict", "no_strict"}
-            )
-            if not foldseek.strict_tm08_diagnostic_enabled:
-                strict_su_tm08_status = "disabled"
-                strict_su_tm08_result_scope = "disabled"
-            elif len(recent_strict_set) >= foldseek.fine_min_strict and fine_due:
-                fine_clusters = cluster_archive_pdbs_cached(
-                    results,
-                    target_id=target.target_id,
-                    foldseek_binary=foldseek.binary,
-                    min_tm_score=foldseek.fine_tm_score,
-                    timeout_seconds=foldseek.timeout_seconds,
-                    only_result_ids=recent_strict_set,
-                    binder_chain_id=foldseek_binder_chain_id,
-                )
-                fine_updated_count = apply_clusters_to_bins(
-                    results,
-                    fine_clusters.cluster_by_result_id,
-                    bin_key="foldseek_su_tm08_recent",
-                )
-                strict_su_tm08_status = fine_clusters.status
-                strict_su_tm08_coverage = (
-                    len(recent_strict_set & set(fine_clusters.cluster_by_result_id))
-                    / len(recent_strict_set)
-                    if recent_strict_set
-                    else None
-                )
-                live_recent_bins = {
-                    (result.bins or {}).get("foldseek_su")
-                    for result in results
-                    if result.result_id in recent_strict_set
-                    and (result.bins or {}).get("foldseek_su")
-                }
-                tm08_recent_bins = {
-                    cluster_id
-                    for result_id, cluster_id in fine_clusters.cluster_by_result_id.items()
-                    if result_id in recent_strict_set
-                }
-                strict_su_tm05_recent_count = len(live_recent_bins)
-                strict_su_live_recent_count = strict_su_tm05_recent_count
-                strict_su_tm08_recent_count = len(tm08_recent_bins)
-                if strict_su_tm05_recent_count:
-                    strict_su_tm08_delta_vs_tm05 = (
-                        strict_su_tm08_recent_count - strict_su_tm05_recent_count
-                    )
-                    strict_su_tm08_split_ratio = (
-                        strict_su_tm08_recent_count / strict_su_tm05_recent_count
-                    )
-                    strict_su_tm08_delta_vs_live = strict_su_tm08_delta_vs_tm05
-                    strict_su_tm08_live_split_ratio = strict_su_tm08_split_ratio
-                strict_su_tm08_result_scope = (
-                    f"recent_strict_window_{len(recent_strict_set)}"
-                )
-                print(
-                    f"  [foldseek:SU_TM08_recent] "
-                    f"strict_structures={fine_clusters.n_structures} "
-                    f"tm08_clusters={fine_clusters.n_clusters} "
-                    f"status={fine_clusters.status} "
-                    f"n_updated={fine_updated_count} "
-                    f"coverage={strict_su_tm08_coverage:.2f} "
-                    f"live_clusters={strict_su_tm05_recent_count} "
-                    f"split_ratio={strict_su_tm08_split_ratio}",
-                    flush=True,
-                )
-            elif (
-                len(recent_strict_set) >= foldseek.fine_min_strict
-                and request.previous_evidence is not None
-            ):
-                previous = request.previous_evidence
-                strict_su_tm08_status = (
-                    "cached_ok"
-                    if previous_tm08_status in {"ok", "cached_ok"}
-                    else f"cached_{previous_tm08_status}"
-                )
-                strict_su_tm08_coverage = getattr(
-                    previous, "strict_su_tm08_coverage", None
-                )
-                strict_su_tm05_recent_count = getattr(
-                    previous, "strict_su_tm05_recent_count", None
-                )
-                strict_su_live_recent_count = getattr(
-                    previous,
-                    "strict_su_live_recent_count",
-                    strict_su_tm05_recent_count,
-                )
-                strict_su_tm08_recent_count = getattr(
-                    previous, "strict_su_tm08_recent_count", None
-                )
-                strict_su_tm08_delta_vs_tm05 = getattr(
-                    previous, "strict_su_tm08_delta_vs_tm05", None
-                )
-                strict_su_tm08_delta_vs_live = getattr(
-                    previous,
-                    "strict_su_tm08_delta_vs_live",
-                    strict_su_tm08_delta_vs_tm05,
-                )
-                strict_su_tm08_split_ratio = getattr(
-                    previous, "strict_su_tm08_split_ratio", None
-                )
-                strict_su_tm08_live_split_ratio = getattr(
-                    previous,
-                    "strict_su_tm08_live_split_ratio",
-                    strict_su_tm08_split_ratio,
-                )
-                strict_su_tm08_result_scope = "cached:" + str(
-                    getattr(previous, "strict_su_tm08_result_scope", "unknown")
-                )
-                print(
-                    f"  [foldseek:SU_TM08_recent] "
-                    f"cached status={strict_su_tm08_status} "
-                    f"tm08_clusters={strict_su_tm08_recent_count} "
-                    f"live_clusters={strict_su_tm05_recent_count} "
-                    f"split_ratio={strict_su_tm08_split_ratio}",
-                    flush=True,
-                )
-            else:
-                strict_su_tm08_status = "too_few_strict"
-                strict_su_tm08_coverage = 1.0
-                strict_su_tm08_result_scope = (
-                    f"recent_strict_window_{len(recent_strict_set)}"
-                )
         else:
             foldseek_su_status = "no_strict"
             structure_dedup_scope = whole_archive_structure_dedup_scope
@@ -367,13 +233,16 @@ def cluster_evidence_results(
                 results,
                 target_id=target.target_id,
                 foldseek_binary=foldseek.binary,
-                min_tm_score=foldseek.collapse_tm_score,
+                min_tm_score=near_miss_tm_score,
                 timeout_seconds=foldseek.timeout_seconds,
                 only_result_ids=near_miss_result_ids,
                 binder_chain_id=foldseek_binder_chain_id,
+                **({"pool_scope": f"{profile}:near_miss"} if tm06 else {}),
+                threads=foldseek_threads,
             )
-            near_miss_cluster_by_result_id = dict(
-                near_miss_clusters.cluster_by_result_id
+            near_miss_cluster_by_result_id = (
+                pool_cluster_ids(near_miss_clusters.cluster_by_result_id, f"{profile}:near_miss")
+                if tm06 else dict(near_miss_clusters.cluster_by_result_id)
             )
             near_miss_updated_count = apply_clusters_to_bins(
                 results,
@@ -381,6 +250,8 @@ def cluster_evidence_results(
                 bin_key="foldseek_near_miss",
             )
             near_miss_dedup_status = near_miss_clusters.status
+            if tm06:
+                clustering_receipts["near_miss"] = near_miss_clusters.provenance
             near_miss_dedup_coverage = len(
                 near_miss_result_ids & set(near_miss_cluster_by_result_id)
             ) / len(near_miss_result_ids)
@@ -427,14 +298,13 @@ def cluster_evidence_results(
             sequence_updated_count = apply_sequence_clusters_to_bins(
                 results,
                 sequence_clusters.cluster_by_result_id,
-                bin_key="sequence_su",
             )
             sequence_dedup_status = sequence_clusters.status
             sequence_dedup_coverage = len(
                 strict_result_ids & set(sequence_clusters.cluster_by_result_id)
             ) / len(strict_result_ids)
             print(
-                f"  [mmseqs:sequence_su] "
+                f"  [mmseqs:{STRICT_SEQUENCE_CLUSTER_KEY}] "
                 f"strict_sequences={sequence_clusters.n_sequences} "
                 f"seq_clusters={sequence_clusters.n_clusters} "
                 f"status={sequence_clusters.status} "
@@ -474,16 +344,7 @@ def cluster_evidence_results(
         near_miss_dedup_status=near_miss_dedup_status,
         near_miss_dedup_coverage=near_miss_dedup_coverage,
         near_miss_cluster_by_result_id=near_miss_cluster_by_result_id,
-        strict_su_tm08_status=strict_su_tm08_status,
-        strict_su_tm08_coverage=strict_su_tm08_coverage,
-        strict_su_tm08_recent_count=strict_su_tm08_recent_count,
-        strict_su_live_recent_count=strict_su_live_recent_count,
-        strict_su_tm08_delta_vs_live=strict_su_tm08_delta_vs_live,
-        strict_su_tm08_live_split_ratio=strict_su_tm08_live_split_ratio,
-        strict_su_tm05_recent_count=strict_su_tm05_recent_count,
-        strict_su_tm08_delta_vs_tm05=strict_su_tm08_delta_vs_tm05,
-        strict_su_tm08_split_ratio=strict_su_tm08_split_ratio,
-        strict_su_tm08_result_scope=strict_su_tm08_result_scope,
+        clustering_receipts=clustering_receipts,
         sequence_dedup_status=sequence_dedup_status,
         sequence_dedup_coverage=sequence_dedup_coverage,
         seq_unique_strict_count=seq_unique_strict_count,

@@ -1,0 +1,43 @@
+[
+  {
+    "hypothesis_id": "part1-narrative",
+    "tick_created": 1,
+    "claim": "Compare a new native sampling setting with the measured parent",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "recommended_action_families": [
+      "proteinmpnn_redesign"
+    ],
+    "ttl_ticks": 10,
+    "status": "active",
+    "support_points": 0.0,
+    "contradiction_points": 0.0,
+    "descendants_evaluated": 0,
+    "last_evaluated_tick": null,
+    "config_delta_suggestions": {},
+    "reasoning_trace": {
+      "observed_signal": "The previous generation produced few distinct strict designs",
+      "inference": "Sampling diversity may be limiting the route",
+      "action_implication": "Compare a declared alternative setting under the shared budget"
+    },
+    "intent": "structural_improvement",
+    "decision_question": "Does the alternative setting improve the observed yield?",
+    "expected_information": "Choose whether to allocate the next tranche to this route",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "execution_parent_ref": null,
+    "no_comparison_reason": "",
+    "requested_observations": [],
+    "outcomes": {
+      "supportive": "Additional strict designs at useful cost",
+      "unfavorable": "No useful yield",
+      "inconclusive": "Incomplete comparison"
+    },
+    "question_status": "unobserved",
+    "assessment_history": []
+  }
+]

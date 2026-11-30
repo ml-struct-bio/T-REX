@@ -1,0 +1,52 @@
+# Field edits for optional secondary goals and tools; not a standalone campaign.
+# Merge the fields you need into your own campaign. These assay values and paths
+# are illustrations, not recommendations for any particular target.
+target:
+  ph:
+    on_pH: 7.4
+    off_pH: 6.0
+  # Optional ortholog inputs: needed only when mouse_af2_refold is selected.
+  # The "mouse" key and protocol name also accept other species via `species`.
+  mouse:
+    pdb: ortholog.pdb
+    correspondence: ortholog_pairs.json
+    chain_map: {A: X}
+    scope: my_ortholog_construct
+    species: mouse
+    reference_species: human
+    endpoint_pH: 7.4
+    max_superposition_rmsd_A: null  # No numerical fit veto unless explicitly supplied.
+
+variant:
+  selected: target_goals
+  target_goals:
+    diagnostics:
+      enabled_groups: [ph_geometry, mouse_conservation]
+    secondary_goals:
+      - id: ph_selectivity
+        description: Preserve binding at target.ph.on_pH and weaken it at target.ph.off_pH for the same binder sequence.
+        criteria: {min_off_on_KD_ratio: 10}
+        tools: [proton_pottsmpnn_redesign, arcrefine]
+      - id: cross_species_binding
+        description: Retain binding to both reference and specified ortholog constructs for the same binder sequence.
+        criteria: {max_KD_nM_each_species: 100}
+        tools: [mouse_af2_refold]
+
+execution:
+  # Admission to Proton only; this does not change canonical strict success or SU.
+  proton_parent_criteria:
+    plddt_min: 90.0
+    ipae_max_A: 7.0
+    binder_ca_rmsd_max_A: 1.5  # Strictly less than this RMSD.
+  # {} selects the pinned official runnable example. Native max_mutations=20,
+  # samples_per_site=2, lambda=0.3, and one [H,D,E] composition are its defaults.
+  proton_design: {}
+  # Explicit native choices, if justified for the study, can replace {}:
+  # proton_design:
+  #   native_parameters: {max_mutations: 0}  # Native 0 means unlimited neighbor edits.
+  #   center_compositions: [[H, D, E], [H, H]]
+  arcrefine:
+    native_parameters: {}  # Official defaults, including num_samples=4.
+    # If a measured memory limit requires it, explicitly choose:
+    # native_parameters: {num_samples: 1}
+    # num_samples counts internal gradient samples, not output sequences.

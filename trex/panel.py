@@ -1,17 +1,15 @@
-"""Greedy Pareto panel selection and PanelValue@K.
-
-eps_quality_lift controls the minimum quality gain for partial credit within a redundant
-bin.
-"""
+"""Strict candidate panel selection, quality and diversity reporting."""
 
 from __future__ import annotations
+from .output_identity import structure_file
+from .evaluation_policy import record_policy
 
-import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
 from .schemas import PanelSelection, ResultRecord
+from .sequence_clusterer import STRICT_SEQUENCE_CLUSTER_KEY, strict_sequence_cluster_id
 from .success_criteria import (
     NEAR_PASS_MARGINS,
     STRICT_SUCCESS,
@@ -21,88 +19,35 @@ from .success_criteria import (
 
 
 @dataclass(frozen=True)
-class PanelConfig:
-    K: int = 8
-    eps_quality_lift: float = 0.05
-    eps_quality_component: float = 0.01
-    bin_keys: tuple[str, ...] = ("foldseek", "contact", "epitope", "sequence")
-
-
-@dataclass(frozen=True)
 class ProductionPanelConfig:
-    """Archive-level selector for a real wet-lab top-N panel.
-
-    Unlike ``PanelConfig`` / ``select_panel`` this does not require parser-set
-    ``panel_ready`` flags. Production parsers intentionally leave those false
-    because the calibrated panel rubric is derived here from strict Complexa
-    gates, dedup bins, and secondary panel-quality evidence.
-    """
+    """Archive-level selector from verified strict measurements and deduplication."""
 
     K: int = 8
     near_miss_K: int = 4
     require_structure_artifact: bool = True
     require_trusted_structure_bin: bool = True
     allow_structural_duplicates_when_underfilled: bool = False
-    calibration_ref: str = "complexa_strict_v7_panel_selector"
+    calibration_ref: str = "complexa_strict_panel_selector"
     bin_keys: tuple[str, ...] = (
         "structure",
-        "sequence",
+        STRICT_SEQUENCE_CLUSTER_KEY,
         "contact",
         "epitope",
         "family",
     )
 
 
-def geometric_mean(values: list[float], eps: float = 0.01) -> float:
-    if not values:
-        return 0.0
-    floored = [max(eps, v) for v in values]
-    log_sum = sum(math.log(v) for v in floored)
-    return math.exp(log_sum / len(floored))
-
-
-def quality(
-    candidate: ResultRecord,
-    *,
-    components: tuple[str, ...] = (
-        "calibrated_structure_confidence",
-        "calibrated_interface_confidence",
-        "hotspot_contact_satisfaction",
-        "clash_developability_score",
-        "multi_verifier_agreement",
-    ),
-    eps: float = 0.01,
-) -> float:
-    if not candidate.panel_ready:
-        return 0.0
-    raw = candidate.metrics_calibrated
-    values = [raw[k] for k in components if k in raw and raw[k] is not None]
-    if not values:
-        return 0.0
-    return geometric_mean(values, eps=eps)
-
-
 def _has_structure_artifact(candidate: ResultRecord) -> bool:
-    art = candidate.artifacts or {}
-    p = art.get("pdb_path")
-    if p and Path(p).is_file():
-        return True
-    d = art.get("pdb_dir")
-    if d and Path(d).is_dir():
-        d_path = Path(d)
-        return (
-            any(d_path.glob("*.pdb"))
-            or any(d_path.glob("*.cif"))
-            or any(d_path.glob("*.mmcif"))
-        )
-    return False
+    return structure_file(candidate.artifacts or {}) is not None
 
 
 def strict_margin_units(candidate: ResultRecord) -> dict[str, float]:
     """Positive strict-pass margin in near-pass units; missing axes score 0."""
     m = candidate.metrics or {}
+    from .evaluation_policy import thresholds
+    strict = thresholds(record_policy(candidate))
     out: dict[str, float] = {}
-    for axis, (thr, direction) in STRICT_SUCCESS.items():
+    for axis, (thr, direction) in strict.items():
         v = m.get(axis)
         if not isinstance(v, (int, float)):
             out[axis] = 0.0
@@ -132,12 +77,11 @@ def production_quality(candidate: ResultRecord) -> float:
     # clamped to min(v,3.0)); hardcoding /9.0 silently mis-normalizes if a 4th
     # strict axis is ever added to success_criteria.STRICT_SUCCESS.
     base = strict_margin_quality(candidate)
-    calibrated = candidate.metrics_calibrated or {}
     metrics = candidate.metrics or {}
 
     def _optional_score(*keys: str) -> float | None:
         for key in keys:
-            v = calibrated.get(key, metrics.get(key))
+            v = metrics.get(key)
             if isinstance(v, (int, float)):
                 return max(0.0, min(1.0, float(v)))
         return None
@@ -167,11 +111,11 @@ def production_bins(candidate: ResultRecord) -> dict[str, str]:
             b.get("foldseek_su") or b.get("refilter_source") or candidate.result_id
         ),
         # Resolve the generating family so evaluation records preserve family diversity.
-        "family": b.get("refilter_source_family") or candidate.backend_family,
+        "family": b.get("refilter_source_family") or candidate.method_family,
     }
-    seq_bin = b.get("sequence_su") or b.get("sequence") or b.get("seq")
+    seq_bin = strict_sequence_cluster_id(candidate)
     if seq_bin:
-        out["sequence"] = seq_bin
+        out[STRICT_SEQUENCE_CLUSTER_KEY] = seq_bin
     for key in ("contact", "epitope"):
         if b.get(key):
             out[key] = b[key]
@@ -185,7 +129,7 @@ def _hard_gate_failure(
         return f"exit_status:{candidate.exit_status}"
     if candidate.bins.get("output_chain_identity") == "unresolved":
         return "unresolved_output_chain_identity"
-    if not is_strict_success(candidate.metrics):
+    if not is_strict_success(candidate.metrics, policy=record_policy(candidate)):
         return "not_strict_success"
     if cfg.require_structure_artifact and not _has_structure_artifact(candidate):
         return "missing_structure_artifact"
@@ -281,7 +225,7 @@ def select_production_panel(
                 "dweight": best_dweight,
                 "new_bins_covered": _new_bin_count(best, selected[:-1], cfg.bin_keys),
                 "bins": production_bins(best),
-                "backend_family": best.backend_family,
+                "method_family": best.method_family,
             }
         )
         eligible = [r for r in eligible if r.result_id != best.result_id]
@@ -317,7 +261,7 @@ def best_near_miss_backups(
         r
         for r in pool
         if r.exit_status == "ok"
-        and is_near_miss(r.metrics)
+        and is_near_miss(r.metrics, policy=record_policy(r))
         and r.bins.get("output_chain_identity") != "unresolved"
         and (not require_structure_artifact or _has_structure_artifact(r))
     ]
@@ -333,135 +277,3 @@ def best_near_miss_backups(
         if len(out) >= K:
             break
     return out
-
-
-def candidate_bins(candidate: ResultRecord, keys: tuple[str, ...]) -> dict[str, str]:
-    return {k: candidate.bins[k] for k in keys if k in candidate.bins}
-
-
-def new_bins_covered(
-    candidate: ResultRecord, selected: list[ResultRecord], keys: tuple[str, ...]
-) -> int:
-    """Return how many bin-types this candidate uniquely covers."""
-    if not selected:
-        return sum(1 for k in keys if k in candidate.bins)
-    seen: dict[str, set[str]] = {k: set() for k in keys}
-    for s in selected:
-        for k in keys:
-            if k in s.bins:
-                seen[k].add(s.bins[k])
-    covered = 0
-    for k in keys:
-        if k in candidate.bins and candidate.bins[k] not in seen[k]:
-            covered += 1
-    return covered
-
-
-def improves_best_in_existing_bin(
-    candidate: ResultRecord,
-    selected: list[ResultRecord],
-    keys: tuple[str, ...],
-    eps_quality_lift: float,
-) -> bool:
-    if not selected:
-        return False
-    cq = quality(candidate)
-    for k in keys:
-        if k not in candidate.bins:
-            continue
-        bin_val = candidate.bins[k]
-        bucket = [s for s in selected if s.bins.get(k) == bin_val]
-        if not bucket:
-            continue
-        best = max(quality(s) for s in bucket)
-        if cq > best * (1.0 + eps_quality_lift):
-            return True
-    return False
-
-
-def select_panel(
-    pool: list[ResultRecord],
-    *,
-    cfg: PanelConfig | None = None,
-    calibration_ref: str = "v6_3_replay",
-    panel_id: str = "panel_0001",
-) -> PanelSelection:
-    cfg = cfg or PanelConfig()
-    pool = [c for c in pool if c.panel_ready]
-    # Deterministic ordering for tie-break stability
-    pool = sorted(pool, key=lambda r: r.result_id)
-    selected: list[ResultRecord] = []
-    history: list[tuple[str, float, float]] = []  # (id, dweight, quality)
-    pareto_audit: list[dict] = []
-
-    while len(selected) < cfg.K and pool:
-        best = None
-        best_score = -1.0
-        best_dweight = 0.0
-        best_quality = 0.0
-        for c in pool:
-            cov = new_bins_covered(c, selected, cfg.bin_keys)
-            if cov > 0:
-                dw = 1.0
-            elif improves_best_in_existing_bin(
-                c, selected, cfg.bin_keys, cfg.eps_quality_lift
-            ):
-                dw = 0.3
-            else:
-                dw = 0.0
-            q = quality(c, eps=cfg.eps_quality_component)
-            score = q * dw
-            if score > best_score:
-                best = c
-                best_score = score
-                best_dweight = dw
-                best_quality = q
-        if best is None or best_score <= 0:
-            break
-        selected.append(best)
-        history.append((best.result_id, best_dweight, best_quality))
-        pareto_audit.append(
-            {
-                "step": len(selected),
-                "candidate_id": best.result_id,
-                "quality": best_quality,
-                "dweight": best_dweight,
-                "new_bins_covered": new_bins_covered(best, selected[:-1], cfg.bin_keys),
-                "bins": candidate_bins(best, cfg.bin_keys),
-            }
-        )
-        pool = [c for c in pool if c.result_id != best.result_id]
-
-    panel_value = sum(q * w for (_, w, q) in history)
-    diversity_bins = {
-        k: len({s.bins[k] for s in selected if k in s.bins}) for k in cfg.bin_keys
-    }
-    return PanelSelection(
-        panel_id=panel_id,
-        K=cfg.K,
-        selected_ids=[s.result_id for s in selected],
-        pareto_audit=pareto_audit,
-        diversity_bins=diversity_bins,
-        hard_gate_failures=[],
-        calibration_ref=calibration_ref,
-        panel_value=panel_value,
-    )
-
-
-def diversity_at_K(
-    panel: PanelSelection, available_bins_per_type: dict[str, int]
-) -> float:
-    """Mean of normalized unique bin counts across bin types.
-
-    Each component: unique_count / min(K, available_bins_per_type[t]).
-    """
-    keys = list(panel.diversity_bins.keys())
-    if not keys:
-        return 0.0
-    components = []
-    for k in keys:
-        denom = min(panel.K, available_bins_per_type.get(k, panel.K))
-        if denom <= 0:
-            continue
-        components.append(panel.diversity_bins[k] / denom)
-    return sum(components) / len(components) if components else 0.0

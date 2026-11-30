@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "overlays": {
+    "proteina_complexa": {
+      "base_commit": "5ae24b055d828918296f2aad63616b1f4cc0e491",
+      "patch": "proteina_complexa-runtime-v1.patch",
+      "patch_sha256": "0c872a662eb2011f027064d9d2c21bf401961c214ca8e2f7784d4afdc2740dd4",
+      "files": {
+        "src/proteinfoundation/rewards/base_reward.py": {
+          "before_sha256": "4eff56e8aa93e5a044b771154f120b26708cce372d3ea2ccfbe776cfece0a5dc",
+          "after_sha256": "b31b3156182b7a7912f2c549478ba13a453917626bf8f016ac851f93f0285550"
+        },
+        "src/proteinfoundation/rewards/evaluation_events.py": {
+          "before_sha256": null,
+          "after_sha256": "241703cc07898a5a518b6c6f9fabb94a09ed3873b77d9dad842dcaa3835179d4"
+        },
+        "src/proteinfoundation/rewards/alphafold2_reward.py": {
+          "before_sha256": "32c611c2c7c4cb849bd3432d2ae0f71854415139cd4b007878b9574241582294",
+          "after_sha256": "d6166cc052d7cca93812f55a815c400ce8129b9444f60c0a07f2a1ae607c0dd5"
+        },
+        "src/proteinfoundation/search/sequence_hallucination.py": {
+          "before_sha256": "0b7a991a79fe32ebcc48d49036a9d52850ddda20eda348ddfcabdec8fdc3880b",
+          "after_sha256": "090d7e65a0879c21e4d0386a5f889d9e2cf7d31ca035c9ba7ca228be0e30bf6f"
+        },
+        "src/proteinfoundation/rewards/refinement_checkpoints.py": {
+          "before_sha256": null,
+          "after_sha256": "7f681c64ec606e0d5c9ea3b537ea74cf868591af1acc0e3366174ea0bae0d23f"
+        },
+        "src/proteinfoundation/proteina.py": {
+          "before_sha256": "3860f99b97cc82464db9b044451a1248afbbb494ad486540b79a06d4e1c25942",
+          "after_sha256": "b293ed6ad078c7d1f63adc86ba36f16bd9441f3dbe6a5432b30fc2fe479a48d2"
+        },
+        "src/proteinfoundation/rewards/reward_utils.py": {
+          "before_sha256": "fe4cd1722947f1e797ba66636b80e62f5c6ff24e2e42f916401df556bc4d5a24",
+          "after_sha256": "f23e760e67bae565bb131eb4f2a1893dbad12ea4433b6549087ff5a1da2ab370"
+        },
+        "src/proteinfoundation/rewards/native_final_checkpoints.py": {
+          "before_sha256": null,
+          "after_sha256": "eb3c400f478340270ec785333a6dc195959bb97fb77466c69dec646ccbe58976"
+        }
+      }
+    },
+    "pxdesignbench_gpu": {
+      "base_commit": "f6d0d72496c23ca1374df5943754f3454ae8c549",
+      "patch": "pxdesignbench-gpu-binding-v1.patch",
+      "patch_sha256": "33c34e86e63776366b321c66fd05a41fc985eb508fb239d2aa357573b9c59485",
+      "files": {
+        "pxdbench/tools/base.py": {
+          "before_sha256": "2d5cef0d74f5f5d9f3e77fe7bedce12a630650fefbb3637c218439e806088e67",
+          "after_sha256": "a78df26de39632b5961010b605687654c2e6b52d5e5aabc7f1755e8f8bc78f2e"
+        },
+        "pxdbench/tools/protmpnn/vanilla_mpnn_predictor.py": {
+          "before_sha256": "b38086d706966911c70bfe1f34c2aa6b4cfd4042a7e580f5690c0f3ec155376d",
+          "after_sha256": "f72005de1ec3fe1659cce5414c43c9e374a0e05df7484aa8052983961c198183"
+        }
+      }
+    }
+  }
+}

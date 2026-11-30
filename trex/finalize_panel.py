@@ -1,9 +1,8 @@
 """Finalize a production wet-lab panel from a T-REX archive.
 
-This is the end-of-run counterpart to the per-tick panel snapshot in
-``live_tick``. It reruns strict-only Foldseek and MMseqs2 in memory before
-selection because derived bins are not rewritten onto historical
-``ResultRecord`` rows.
+Panel selection runs only when explicitly requested, including on a paused
+campaign. It reruns strict-only Foldseek and MMseqs2 in memory before selection
+because derived bins are not rewritten onto archived ``ResultRecord`` rows.
 """
 
 from __future__ import annotations
@@ -24,13 +23,13 @@ from .panel import (
 )
 from .schemas import PanelSelection, ResultRecord, to_jsonable
 from .sequence_clusterer import (
+    STRICT_SEQUENCE_CLUSTER_KEY,
     apply_sequence_clusters_to_bins,
     cluster_archive_sequences,
 )
-from .success_criteria import is_strict_success
 
 
-FINAL_PANEL_OUTPUT_SCHEMA_VERSION = "trex.final-panel.v1"
+FINAL_PANEL_OUTPUT_SCHEMA = "trex.final-panel"
 
 
 def finalize_panel(
@@ -43,15 +42,31 @@ def finalize_panel(
     mmseqs_binary: str = "mmseqs",
     run_dedup: bool = True,
     require_structure_artifact: bool = True,
-    su_tm_score: float = 0.60,
+    su_tm_score: float | None = None,
     collapse_tm_score: float = 0.80,
     sequence_identity: float = 0.90,
     sequence_coverage: float = 0.80,
 ) -> tuple[PanelSelection, dict]:
+    """``su_tm_score`` None uses the run's recorded SU TM (``export_best_n.run_settings``), else 0.60."""
+    from types import SimpleNamespace
+    from .campaign.environment import applied_environment
+    from .evidence.attribution import is_canonical_su_record
+    from .export_best_n import DEFAULT_SU_TM_SCORE, run_settings
+    from .final_su import archive_observation_profile
+    from .schemas import ActionCandidate
+    from .tick.archive_snapshot import index_actions_by_spawned_result
+    from .tick.evidence_clustering import _fallback_binder_chain_id
     if panel_size < 1:
         raise ValueError("panel_size must be positive")
     if not target_id.strip():
         raise ValueError("target_id must be non-empty")
+    settings = run_settings(archive.root)
+    tm_source = ("explicit" if su_tm_score is not None else
+                 "run_provenance" if settings["su_tm_score"] is not None else "default_no_run_provenance")
+    if su_tm_score is None:
+        su_tm_score = settings["su_tm_score"] if settings["su_tm_score"] is not None else DEFAULT_SU_TM_SCORE
+    # The live SU fallback binder chain for the run's target chains ("B" without a config).
+    binder_chain = _fallback_binder_chain_id(SimpleNamespace(chain_ids=settings["target_chains"] or []))
     for name, value in (
         ("su_tm_score", su_tm_score),
         ("collapse_tm_score", collapse_tm_score),
@@ -63,11 +78,15 @@ def finalize_panel(
     results = prepare_archive_results(
         (r for r in archive.iter_records(ResultRecord) if r.target_id == target_id), archive.root,
     )
-    strict_rids = {
-        r.result_id
-        for r in results
-        if r.exit_status == "ok" and is_strict_success(r.metrics)
-    }
+    # Archived derived assignments do not survive a disabled or failed refresh.
+    for result in results:
+        result.bins.pop(STRICT_SEQUENCE_CLUSTER_KEY, None)
+    spawning = index_actions_by_spawned_result(list(archive.iter_records(ActionCandidate)), results)
+    # The live evidence's canonical-SU rule under the run's own observation profile, resolved from
+    # the archive as final_su resolves it (never the ambient shell).
+    profile, _ = archive_observation_profile(archive.root)
+    with applied_environment({"TREX_CANONICAL_OBSERVATION_PROFILE": profile}):
+        strict_rids = {r.result_id for r in results if is_canonical_su_record(r, spawning)}
     diagnostics: dict = {
         "target_id": target_id,
         "n_results": len(results),
@@ -87,6 +106,7 @@ def finalize_panel(
             # separately from the live controller and the strict-only SU pass.
             # A different diagnostic threshold requires an explicit override.
             min_tm_score=collapse_tm_score,
+            binder_chain_id=binder_chain,
         )
         apply_clusters_to_bins(results, whole.cluster_by_result_id)
         diagnostics.update(
@@ -108,6 +128,7 @@ def finalize_panel(
                 foldseek_binary=foldseek_binary,
                 only_result_ids=strict_rids,
                 min_tm_score=su_tm_score,  # match the live SU objective
+                binder_chain_id=binder_chain,
             )
             n_su = apply_clusters_to_bins(
                 results, strict_struct.cluster_by_result_id, bin_key="foldseek_su"
@@ -127,9 +148,10 @@ def finalize_panel(
                 only_result_ids=strict_rids,
                 min_seq_id=sequence_identity,
                 coverage=sequence_coverage,
+                binder_chain_id=binder_chain,
             )
             n_seq = apply_sequence_clusters_to_bins(
-                results, seq.cluster_by_result_id, bin_key="sequence_su"
+                results, seq.cluster_by_result_id
             )
             diagnostics.update(
                 {
@@ -147,7 +169,11 @@ def finalize_panel(
         "panel_size": panel_size,
         "run_dedup": run_dedup,
         "require_structure_artifact": require_structure_artifact,
+        "eligibility": "trex.evidence.attribution.is_canonical_su_record",
+        "observation_profile": profile,
         "su_tm_score": su_tm_score,
+        "su_tm_score_source": tm_source,
+        "fallback_binder_chain": binder_chain,
         "collapse_tm_score": collapse_tm_score,
         "sequence_identity": sequence_identity,
         "sequence_coverage": sequence_coverage,
@@ -211,9 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--su-tm-score",
         type=float,
-        default=0.60,
-        help="Strict-SU Foldseek TM (T-REX live objective 0.60; "
-        "pass the run's FOLDSEEK_SU_TM_SCORE to match the live SU).",
+        default=None,
+        help="Strict-SU Foldseek TM (default: the run's recorded SU TM from "
+        "run_provenance.json, else the T-REX live objective 0.60).",
     )
     p.add_argument(
         "--collapse-tm-score",
@@ -256,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             json.dumps(
                 {
-                    "schema_version": FINAL_PANEL_OUTPUT_SCHEMA_VERSION,
+                    "schema": FINAL_PANEL_OUTPUT_SCHEMA,
                     "archive_root": str(archive_root),
                     "appended": args.append,
                     "panel": to_jsonable(panel),

@@ -1,23 +1,27 @@
 # External backends
 
-Third-party repositories are intentionally not vendored here; only the tested
-patch is tracked in Git. Place local checkouts here or point the `TREX_*`
-environment variables at installations elsewhere.
+Third-party repositories are not vendored here; only the T-REX patches to them
+are tracked in `patches/`. `trex setup` places the pinned checkouts here, or point
+the installation profile's `TREX_*` paths at installations elsewhere.
 
-Expected default layout:
+Default layout after `trex setup`:
 
 ```text
 external/
-  Proteina-Complexa/
-  BindCraft/
-  BoltzGen/
+  Proteina-Complexa/   # generation, ColabDesign (AF2) and ProteinMPNN source; .venv
+  BindCraft/           # source of the DSSP and DAlphaBall executables Complexa uses; no environment
+  Foldseek/            # build tree; binary installed into Proteina-Complexa/.venv
+  MMseqs2/             # build tree; binary installed into Proteina-Complexa/.venv
   patches/
 ```
 
-Backend repositories, environments, model weights, and target assets are not
-redistributed by T-REX and retain their own licenses.
+Plugin backends (BindCraft2, RFD4-Proteina, PXDesign, ESMFold2, Protenix) are
+installed separately as described in each plugin README. BindCraft2 is the
+supported BindCraft integration; the original BindCraft (v1) is not built in and
+can be added as a plugin ([adding methods](../docs/adding_methods.md)).
 
-See [installation](../docs/installation.md) for the recorded revisions,
-checkpoint locations and configuration variables.
-The pinned public Complexa checkout also supplies the study's ColabDesign and
-ProteinMPNN source; a second community checkout is not required.
+Backend repositories, environments, model weights and target assets keep their
+own licences. The patches modify upstream files; see the
+[modification notice](../README.md#third-party-tools-and-licences). Recorded
+revisions, checkpoint locations and configuration variables are in
+[installation](../docs/installation.md).

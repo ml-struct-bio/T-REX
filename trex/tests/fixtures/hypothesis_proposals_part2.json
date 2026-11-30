@@ -1,0 +1,119 @@
+[
+  {
+    "hypothesis_id": "part2-proposal-history",
+    "tick_created": 1,
+    "claim": "Compare a new native sampling setting with the measured parent",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "recommended_action_families": [
+      "proteinmpnn_redesign"
+    ],
+    "ttl_ticks": 10,
+    "status": "active",
+    "support_points": 0.0,
+    "contradiction_points": 0.0,
+    "descendants_evaluated": 0,
+    "last_evaluated_tick": null,
+    "config_delta_suggestions": {},
+    "intent": "structural_improvement",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "execution_parent_ref": {
+      "archive_id": "old",
+      "kind": "result",
+      "local_id": "parent",
+      "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "no_comparison_reason": "",
+    "requested_observations": [],
+    "question_status": "unobserved",
+    "assessment_history": [],
+    "rationale": "The prior route suggests comparing another declared configuration; use observed results to revise the allocation."
+  },
+  {
+    "hypothesis_id": "part2-alias",
+    "tick_created": 1,
+    "claim": "Compare a new native sampling setting with the measured parent",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "recommended_action_families": [
+      "proteinmpnn_redesign"
+    ],
+    "ttl_ticks": 10,
+    "status": "active",
+    "support_points": 0.0,
+    "contradiction_points": 0.0,
+    "descendants_evaluated": 0,
+    "last_evaluated_tick": null,
+    "config_delta_suggestions": {},
+    "intent": "structural_improvement",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "execution_parent_ref": {
+      "archive_id": "old",
+      "kind": "result",
+      "local_id": "parent",
+      "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "no_comparison_reason": "",
+    "requested_observations": [],
+    "question_status": "unobserved",
+    "assessment_history": [],
+    "rationale": "The prior route suggests comparing another declared configuration; use observed results to revise the allocation.",
+    "reference_origin": {
+      "reference_view_id": "old-view",
+      "bindings": {
+        "R1": {
+          "archive_id": "old",
+          "kind": "result",
+          "local_id": "parent",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  },
+  {
+    "hypothesis_id": "part2-empty-alias",
+    "tick_created": 1,
+    "claim": "Compare a new native sampling setting with the measured parent",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "recommended_action_families": [
+      "proteinmpnn_redesign"
+    ],
+    "ttl_ticks": 10,
+    "status": "active",
+    "support_points": 0.0,
+    "contradiction_points": 0.0,
+    "descendants_evaluated": 0,
+    "last_evaluated_tick": null,
+    "config_delta_suggestions": {},
+    "intent": "structural_improvement",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "execution_parent_ref": {
+      "archive_id": "old",
+      "kind": "result",
+      "local_id": "parent",
+      "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "no_comparison_reason": "",
+    "requested_observations": [],
+    "question_status": "unobserved",
+    "assessment_history": [],
+    "rationale": "The prior route suggests comparing another declared configuration; use observed results to revise the allocation.",
+    "reference_origin": {}
+  }
+]

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Callable, Sequence
 from ..archive import Archive
 from ..campaign.runtime import WorkerSlot
 from ..schemas import ActionCandidate, EvidenceSummary, TargetConstraint
+from .worker_accounting import inflight_gpu_h
 
 if TYPE_CHECKING:
     from ..tick.config import LiveTickConfig
@@ -24,7 +25,7 @@ CONTROLLER_CHECKPOINT_FILE = "controller_checkpoint.json"
 
 
 def read_controller_checkpoint(archive: Archive) -> dict[str, Any] | None:
-    """Read a valid atomic progress checkpoint, tolerating legacy archives."""
+    """Read a valid atomic progress checkpoint; None when it is absent or invalid."""
 
     path = archive.root / CONTROLLER_CHECKPOINT_FILE
     try:
@@ -55,17 +56,23 @@ def write_controller_checkpoint(
     elapsed_wall_h: float,
     remaining_wall_h: float,
     evidence: dict[str, Any],
+    elapsed_basis: str = "periodic",
 ) -> Path:
-    """Atomically persist wall-budget and evidence progress outside JSONL history."""
+    """Atomically persist wall-budget and evidence progress outside JSONL history.
+
+    ``elapsed_basis``: ``periodic`` (a progress estimate, a lower bound of the campaign's
+    elapsed time) or ``campaign_stop`` (the cutoff at the stop decision).
+    """
 
     payload = {
-        "schema_version": "v7_controller_checkpoint_v1",
+        "schema": "trex.controller-checkpoint",
         "target_id": str(target_id),
         "round_id": max(0, int(round_id)),
-        "tick_id": f"v7checkpoint{max(0, int(round_id)):03d}",
+        "tick_id": f"checkpoint{max(0, int(round_id)):03d}",
         "elapsed_wall_h": max(0.0, float(elapsed_wall_h)),
         "remaining_wall_h": max(0.0, float(remaining_wall_h)),
         "updated_at_unix": time.time(),
+        "elapsed_basis": elapsed_basis,
         "evidence": dict(evidence or {}),
     }
     path = archive.root / CONTROLLER_CHECKPOINT_FILE
@@ -138,17 +145,44 @@ def build_cheap_checkpoint_evidence(
         "charged_gpu_count": charged_gpu_count or None,
         "charged_gpu_h_total": charged_gpu_hours,
         "worker_wall_gpu_count": worker_wall_gpu_count or None,
-        "worker_wall_gpu_h_total": worker_wall_gpu_hours,
+        "allocated_worker_gpu_h_total": worker_wall_gpu_hours,
     }
     if charged_gpu_hours and charged_gpu_hours > 0.0:
         evidence["run_su_per_charged_gpu_h_total"] = (
             run_su_count / charged_gpu_hours
         )
     if worker_wall_gpu_hours and worker_wall_gpu_hours > 0.0:
-        evidence["run_su_per_worker_wall_gpu_h_total"] = (
+        evidence["run_su_per_allocated_worker_gpu_h_total"] = (
             run_su_count / worker_wall_gpu_hours
         )
     return evidence
+
+
+def write_stop_checkpoint(
+    archive: Archive,
+    *,
+    target_id: str,
+    round_id: int,
+    elapsed_wall_h: float,
+    maximum_wall_hours: float,
+    worker_gpu_count: float,
+    latest_state: str | None,
+) -> Path:
+    """Record the campaign's elapsed time at the stop decision, written once.
+
+    Called before the exit settlement and drain, with the elapsed time measured at that moment;
+    nothing is re-measured and no evidence is recomputed (the cheap builder over the latest
+    summary). Resume continues from it and ``final_su`` divides by its worker-wall GPU-h.
+    """
+    summaries = list(archive.iter_records(EvidenceSummary))
+    remaining = max(0.0, maximum_wall_hours - elapsed_wall_h)
+    evidence = build_cheap_checkpoint_evidence(
+        summaries[-1] if summaries else None, latest_state=latest_state, elapsed_wall_h=elapsed_wall_h,
+        remaining_wall_h=remaining, charged_gpu_count=resolve_charged_gpu_count(),
+        worker_wall_gpu_count=worker_gpu_count)
+    return write_controller_checkpoint(archive, target_id=target_id, round_id=round_id,
+                                       elapsed_wall_h=elapsed_wall_h, remaining_wall_h=remaining,
+                                       evidence=evidence, elapsed_basis="campaign_stop")
 
 
 @dataclass(frozen=True)
@@ -169,6 +203,10 @@ class ProgressCheckpointRequest:
     latest_state: str | None
     last_checkpoint_at: float
     interval_seconds: float = 60.0
+    # Detached finished workers awaiting settlement (the controller's ``unsettled``);
+    # their GPU-h counts in flight as planning and review count it. Not running work: absent from
+    # the per-family load and the busy-slot counts.
+    unsettled_slots: Sequence[WorkerSlot] = ()
 
 
 @dataclass(frozen=True)
@@ -178,7 +216,7 @@ class ProgressCheckpointDependencies:
     score_conversion_feedback_inflight: Callable[
         [Archive, Sequence[WorkerSlot]], bool
     ]
-    summarize_pending_family_load: Callable[
+    capture_current_work: Callable[
         [Sequence[WorkerSlot], Sequence[str], dict[str, ActionCandidate]],
         dict[str, Any],
     ]
@@ -227,6 +265,10 @@ def refresh_progress_checkpoint(
             wrote_checkpoint=False,
         )
 
+    # One elapsed value for the evidence and the written checkpoint.
+    checkpoint_elapsed_hours = request.elapsed_offset_hours + (
+        monotonic_clock() - request.controller_started_monotonic
+    ) / 3600.0
     try:
         conversion_feedback_inflight = (
             dependencies.score_conversion_feedback_inflight(
@@ -234,16 +276,13 @@ def refresh_progress_checkpoint(
             )
         )
         if conversion_feedback_inflight:
-            inflight_gpu_hours = sum(
-                max(0.0, (checkpoint_started_at - slot.launched_at) / 3600.0)
-                for slot in request.worker_slots
-                if slot.busy and slot.launched_at > 0
-            )
+            inflight_gpu_hours = inflight_gpu_h([*request.worker_slots, *request.unsettled_slots],
+                                                checkpoint_started_at)
             candidates_by_id = {
                 candidate.candidate_id: candidate
                 for candidate in request.archive.iter_records(ActionCandidate)
             }
-            pending_family_load = dependencies.summarize_pending_family_load(
+            current_work = dependencies.capture_current_work(
                 request.worker_slots,
                 request.pending_candidate_ids,
                 candidates_by_id,
@@ -251,12 +290,12 @@ def refresh_progress_checkpoint(
             checkpoint_summary = dependencies.run_live_tick(
                 request.archive,
                 request.target,
-                tick_id=f"v7checkpoint{max(request.round_id, 1):03d}",
+                tick_id=f"checkpoint{max(request.round_id, 1):03d}",
                 tick_id_int=max(request.round_id, 1),
-                elapsed_wall_h=request.elapsed_wall_hours,
+                elapsed_wall_h=checkpoint_elapsed_hours,
                 remaining_wall_h=max(
                     0.0,
-                    request.maximum_wall_hours - request.elapsed_wall_hours,
+                    request.maximum_wall_hours - checkpoint_elapsed_hours,
                 ),
                 pending_children=sum(
                     1 for slot in request.worker_slots if slot.busy
@@ -267,28 +306,24 @@ def refresh_progress_checkpoint(
                     sum(1 for slot in request.worker_slots if not slot.busy),
                 ),
                 inflight_gpu_h=inflight_gpu_hours,
-                pending_family_load=pending_family_load,
+                current_work=current_work,
                 evidence_only=True,
             )
             evidence = dict(checkpoint_summary.get("evidence", {}))
         else:
-            summaries = list(request.archive.iter_records(EvidenceSummary))
-            latest_summary = summaries[-1] if summaries else None
+            latest_summary = request.archive.latest_evidence()
             evidence = dependencies.build_cheap_evidence(
                 latest_summary,
                 latest_state=request.latest_state,
-                elapsed_wall_h=request.elapsed_wall_hours,
+                elapsed_wall_h=checkpoint_elapsed_hours,
                 remaining_wall_h=max(
                     0.0,
-                    request.maximum_wall_hours - request.elapsed_wall_hours,
+                    request.maximum_wall_hours - checkpoint_elapsed_hours,
                 ),
                 charged_gpu_count=dependencies.charged_gpu_count(),
                 worker_wall_gpu_count=request.worker_gpu_count,
             )
 
-        checkpoint_elapsed_hours = request.elapsed_offset_hours + (
-            monotonic_clock() - request.controller_started_monotonic
-        ) / 3600.0
         dependencies.write_checkpoint(
             request.archive,
             target_id=request.target.target_id,

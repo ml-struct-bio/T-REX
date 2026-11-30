@@ -1,2 +1,3 @@
 # Preserve third-party patch bytes exactly; their SHA256 is part of provenance.
 external/patches/*.patch -whitespace
+trex/data/external/patches/*.patch -whitespace

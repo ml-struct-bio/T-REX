@@ -1,10 +1,11 @@
 """Run CPU regression tests and deterministic policy checks on synthetic evidence.
 
-Write a JSON report covering state classification, hypothesis lifecycle, and
-panel diversity. No LLM or GPU is required.
+Write a JSON report covering current assessment replay and panel selection. No LLM or GPU is required.
 
 Usage:
-  python -m trex.tests.policy_contracts --out report.json
+  python -m trex.tests.policy_contracts --out report.json [--skip-pytest]
+
+``--skip-pytest`` omits the full-suite rerun when the caller has just run it.
 """
 
 from __future__ import annotations
@@ -18,308 +19,92 @@ import time
 from pathlib import Path
 from typing import Any
 
-from trex import SCHEMA_VERSION
 from trex.evidence_reducer import (
     ReducerConfig,
-    StateClassifierConfig,
-    classify_state,
 )
-from trex.lifecycle import (
-    LifecycleConfig,
-    default_axis_thresholds,
-    update_hypothesis,
-)
-from trex.panel import PanelConfig, diversity_at_K, select_panel
-from trex.schemas import (
-    AxisStat,
-    HypothesisCard,
-    PredictedChange,
-    PreserveConstraint,
-    ResultRecord,
-)
+from trex.panel import ProductionPanelConfig, select_production_panel
+from trex.schemas import AxisStat, HypothesisCard, ResultRecord
 
 
 def _axis(p: int, np: int, f: int, md: float | None) -> AxisStat:
-    return AxisStat(p, np, f, None, None, md, "provisional", p + np + f)
+    return AxisStat(p, np, f, None, md, "provisional", p + np + f)
 
 
-def s2_state_classifier_cases() -> list[dict[str, Any]]:
-    cfg = StateClassifierConfig()
-    cases = [
-        {
-            "name": "CD45-like productive",
-            "expected": "productive",
-            "args": dict(
-                worker_gpu_h_last_3_ticks=15.0,
-                completed_children_window=6,
-                run_su_count_delta=2,
-                duplicate_fraction=0.35,
-                near_miss_count=3,
-                axis_stats={
-                    "pLDDT": _axis(20, 4, 2, 1.0),
-                    "iPAE": _axis(18, 4, 4, 0.05),
-                    "binder_scRMSD": _axis(15, 8, 3, 0.3),
-                },
-                top_bin_share=0.40,
-            ),
-        },
-        {
-            "name": "BetV1-like rescue_rich",
-            "expected": "rescue_rich",
-            "args": dict(
-                worker_gpu_h_last_3_ticks=10.0,
-                completed_children_window=5,
-                run_su_count_delta=0,
-                duplicate_fraction=0.40,
-                near_miss_count=6,
-                axis_stats={
-                    "pLDDT": _axis(20, 2, 3, 0.5),
-                    "iPAE": _axis(2, 5, 18, 5.0),  # dominant iPAE deficit
-                    "binder_scRMSD": _axis(20, 4, 1, 0.2),
-                },
-                top_bin_share=0.50,
-            ),
-        },
-        {
-            "name": "SC2RBD-like stalled",
-            "expected": "stalled",
-            "args": dict(
-                worker_gpu_h_last_3_ticks=14.0,
-                completed_children_window=5,
-                run_su_count_delta=0,
-                duplicate_fraction=0.60,
-                near_miss_count=1,
-                axis_stats={
-                    "pLDDT": _axis(4, 4, 14, 8.0),
-                    "iPAE": _axis(4, 4, 14, 0.30),
-                    "binder_scRMSD": _axis(10, 6, 6, 0.5),
-                },
-                top_bin_share=0.55,
-            ),
-        },
-        {
-            "name": "CbAgo-like low_evidence (early)",
-            "expected": "low_evidence",
-            "args": dict(
-                worker_gpu_h_last_3_ticks=1.5,  # below min_window_gpu_h
-                completed_children_window=2,
-                run_su_count_delta=0,
-                duplicate_fraction=None,
-                near_miss_count=0,
-                axis_stats={
-                    "pLDDT": _axis(0, 0, 0, None),
-                    "iPAE": _axis(0, 0, 0, None),
-                    "binder_scRMSD": _axis(0, 0, 0, None),
-                },
-                top_bin_share=None,
-            ),
-        },
-        {
-            # A productive but structurally repetitive route retains its
-            # productive-duplicate state.
-            "name": "top-bin-share collapse while still producing",
-            "expected": "productive_duplicate",
-            "args": dict(
-                worker_gpu_h_last_3_ticks=12.0,
-                completed_children_window=5,
-                run_su_count_delta=1,
-                duplicate_fraction=0.65,  # high dup -> not `productive`, but producing
-                near_miss_count=2,
-                axis_stats={
-                    "pLDDT": _axis(10, 2, 2, 0.5),
-                    "iPAE": _axis(10, 2, 2, 0.05),
-                    "binder_scRMSD": _axis(10, 4, 1, 0.2),
-                },
-                top_bin_share=0.85,
-            ),
-        },
-        {
-            # Severe collapse with NO new SU (dSU==0) still abandons -> stalled.
-            "name": "top-bin-share collapse, dry (no new SU)",
-            "expected": "stalled",
-            "args": dict(
-                worker_gpu_h_last_3_ticks=12.0,
-                completed_children_window=5,
-                run_su_count_delta=0,
-                duplicate_fraction=0.65,
-                near_miss_count=2,
-                axis_stats={
-                    "pLDDT": _axis(10, 2, 2, 0.5),
-                    "iPAE": _axis(10, 2, 2, 0.05),
-                    "binder_scRMSD": _axis(10, 4, 1, 0.2),
-                },
-                top_bin_share=0.85,
-            ),
-        },
+def s6_assessment_replay() -> list[dict[str, Any]]:
+    """Actual current call-owned assessments keep exact source and replay identity."""
+    from copy import deepcopy
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from trex.assessment_memory import COMMITTED_UPDATES, commit_updates, history_index
+    from trex.identity import RecordRef, digest
+    from trex.schemas import to_jsonable
+    origin='11111111-1111-4111-8111-111111111111'
+    foreign='22222222-2222-4222-8222-222222222222'
+    hypothesis=HypothesisCard('question',1,'Compare the measured interface.',[])
+    original=to_jsonable(hypothesis)
+    scope=RecordRef(origin,'hypothesis',hypothesis.hypothesis_id,digest(original)).to_dict()
+    update={'question_id':'question','assessment':'supported','scope_ref':scope,'evidence_refs':[],
+            'reason':'The measured result supports this interpretation.','supersedes_assessment_id':None,
+            'next_discriminator':'Measure another same-sequence state.','contrary_evidence_refs':[]}
+    _, committed=commit_updates([update],[hypothesis],author_call_id='planner-call',created_at='now',archive_id=origin)
+    call=SimpleNamespace(role='planner',parse_status='ok',call_id='planner-call',provider_usage={COMMITTED_UPDATES:committed})
+    _, replay=commit_updates([update],[hypothesis],author_call_id='planner-call',created_at='later',calls=[call],archive_id=origin)
+    histories=history_index([hypothesis],[call],archive_id=origin)
+    wrong_scope=deepcopy(update);wrong_scope['scope_ref']['archive_id']=foreign
+    scope_rejections=[]
+    _, wrong=commit_updates([wrong_scope],[hypothesis],author_call_id='foreign-call',created_at='now',archive_id=origin,rejections=scope_rejections)
+    revision_rejections=[]
+    _, stale=commit_updates([update],[replace(hypothesis,description='Revised question.')],author_call_id='stale-call',created_at='now',archive_id=origin,rejections=revision_rejections)
+    forged=deepcopy(committed)
+    if forged:forged[0]['assessment_id']='f'*64
+    forged_call=SimpleNamespace(role='planner',parse_status='ok',call_id='planner-call',provider_usage={COMMITTED_UPDATES:forged})
+    checks=[
+      ('current call owns exactly one assessment',len(committed)==1 and histories['question']==committed),
+      ('same author/update replay is idempotent',replay==[]),
+      ('foreign archive cannot update local question',wrong==[] and scope_rejections==[{'question_id':'question','reason':'archive_question_scope_changed'}]),
+      ('changed question rejects stale assessment',stale==[] and revision_rejections==[{'question_id':'question','reason':'archive_question_revision_changed'}]),
+      ('forged assessment hash is excluded',history_index([hypothesis],[forged_call],archive_id=origin)=={'question':[]}),
+      ('question stays stateless and unchanged',to_jsonable(hypothesis)==original and not hasattr(hypothesis,'assessment_history')),
     ]
-    results = []
-    for c in cases:
-        got = classify_state(cfg=cfg, **c["args"])
-        ok = got == c["expected"]
-        results.append({"name": c["name"], "expected": c["expected"], "got": got, "ok": ok})
-    return results
-
-
-def s6_lifecycle_replay() -> list[dict[str, Any]]:
-    """Replay several known transitions and confirm determinism + correctness."""
-    cfg = LifecycleConfig()
-    thr = default_axis_thresholds()
-    out: list[dict[str, Any]] = []
-
-    def _r(rid: str, **m) -> ResultRecord:
-        panel_ready = bool(m.pop("panel_ready", False))
-        return ResultRecord(
-            result_id=rid,
-            parent_ids=[],
-            target_id="t",
-            backend_family="complexa_beam",
-            runtime_bucket_id="rb1",
-            metrics=m,
-            metrics_calibrated=dict(m),
-            route_lineage=[],
-            gpu_h=1.0,
-            exit_status="ok",
-            panel_ready=panel_ready,
-        )
-
-    hyp = HypothesisCard(
-        hypothesis_id="h_replay",
-        target_id="t",
-        tick_created=10,
-        claim="iPAE improves with MPNN",
-        mode_affinity={"exploit": 0.1, "rescue": 0.8, "explore": 0.1},
-        evidence_refs=["e1"],
-        predicted_metric_changes=[
-            PredictedChange("iPAE", "decrease", ["b"], 0.20, None),
-        ],
-        preserve_constraints=[
-            PreserveConstraint("pLDDT", 0.05),
-        ],
-        recommended_action_families=["proteinmpnn_redesign"],
-    )
-    # Complexa thresholds (pLDDT>=90, iPAE<=0.226): keep pLDDT passing in
-    # baseline + descendants so preserve_constraint(pLDDT) holds while iPAE
-    # improves materially.
-    baseline = _r("b", pLDDT=92.0, iPAE=0.7)
-
-    # Test 1: 2 supporting → supported
-    h1 = update_hypothesis(
-        hyp,
-        healthy_descendants=[
-            (_r("d1", pLDDT=92.0, iPAE=0.50), baseline),
-            (_r("d2", pLDDT=91.0, iPAE=0.45), baseline),
-        ],
-        current_tick=11,
-        axis_thresholds=thr,
-        cfg=cfg,
-    )
-    out.append(
-        {
-            "name": "two supporters → supported",
-            "expected_status": "supported",
-            "got_status": h1.status,
-            "ok": h1.status == "supported",
-        }
-    )
-
-    # Test 2: 3 contradicting → contradicted
-    h2 = update_hypothesis(
-        hyp,
-        healthy_descendants=[
-            (_r("d1", pLDDT=84.0, iPAE=0.695), baseline),  # RDR ~3%, contradicts
-            (_r("d2", pLDDT=84.0, iPAE=0.69), baseline),
-            (_r("d3", pLDDT=84.0, iPAE=0.691), baseline),
-        ],
-        current_tick=11,
-        axis_thresholds=thr,
-        cfg=cfg,
-    )
-    out.append(
-        {
-            "name": "three contradictors → contradicted",
-            "expected_status": "contradicted",
-            "got_status": h2.status,
-            "ok": h2.status == "contradicted",
-        }
-    )
-
-    # A card created at tick 10 with a lifetime of 10 ticks is expired at tick 21.
-    h3 = update_hypothesis(
-        hyp,
-        healthy_descendants=[],
-        current_tick=21,
-        axis_thresholds=thr,
-        cfg=cfg,
-    )
-    out.append(
-        {
-            "name": "TTL expire → retired",
-            "expected_status": "retired",
-            "got_status": h3.status,
-            "ok": h3.status == "retired",
-        }
-    )
-
-    # Test 4: a supporting panel-ready result receives the calibrated bonus.
-    h4 = update_hypothesis(
-        hyp,
-        healthy_descendants=[(_r("d1", pLDDT=92.0, iPAE=0.50, panel_ready=True), baseline)],
-        current_tick=11,
-        axis_thresholds=thr,
-        cfg=cfg,
-    )
-    out.append(
-        {
-            "name": "panel-ready bonus → supported",
-            "expected_status": "supported",
-            "got_status": h4.status,
-            "ok": h4.status == "supported",
-        }
-    )
-
-    return out
+    return [{'name':name,'ok':ok} for name,ok in checks]
 
 
 def s7_panel_selection() -> dict[str, Any]:
+    from tempfile import TemporaryDirectory
+    temporary = TemporaryDirectory()
+    from pathlib import Path
+    pdb = Path(temporary.name) / 'complex.pdb'
+    pdb.write_text('ATOM      1  CA  ALA B   1       0.000   0.000   0.000  1.00  0.00           C\n')
     def _c(rid, foldseek="FS_a", contact="C_a", epitope="E_a", sequence="S_a", q=0.7) -> ResultRecord:
         return ResultRecord(
             result_id=rid,
             parent_ids=[],
             target_id="t",
-            backend_family="complexa_beam",
-            runtime_bucket_id="rb1",
-            metrics={"pLDDT": 85, "iPAE": 0.3},
-            metrics_calibrated={
-                "calibrated_structure_confidence": q,
-                "calibrated_interface_confidence": q,
-                "hotspot_contact_satisfaction": q,
-                "clash_developability_score": q,
-            },
-            route_lineage=[],
+            method_family="complexa_beam",
+            
+            metrics={"pLDDT": 95, "iPAE": 0.18, "binder_scRMSD": 1.1, "calibrated_structure_confidence": q, "calibrated_interface_confidence": q, "hotspot_contact_satisfaction": q, "clash_developability_score": q},
+            
+            
             gpu_h=1.0,
             exit_status="ok",
-            bins={"foldseek": foldseek, "contact": contact, "epitope": epitope, "sequence": sequence},
-            panel_ready=True,
+            artifacts={"pdb_path": str(pdb)},
+            bins={"foldseek_su": foldseek, "contact": contact, "epitope": epitope, "strict_sequence_cluster_id": sequence},
         )
 
     a = _c("a", foldseek="FS_a")
     b = _c("b", foldseek="FS_b")
     c_dup = _c("c", foldseek="FS_a", q=0.9)  # redundant FS but higher q
 
-    p1 = select_panel([a, b, c_dup], cfg=PanelConfig(K=3))
-    p2 = select_panel([c_dup, b, a], cfg=PanelConfig(K=3))  # input reorder
+    p1 = select_production_panel([a, b, c_dup], cfg=ProductionPanelConfig(K=3))
+    p2 = select_production_panel([c_dup, b, a], cfg=ProductionPanelConfig(K=3))  # input reorder
 
     same = p1.selected_ids == p2.selected_ids
     pv_positive = p1.panel_value > 0
-    div = diversity_at_K(p1, {"foldseek": 4, "contact": 4, "epitope": 4, "sequence": 4})
-    div_in_range = 0.0 < div <= 1.0
 
     return {
         "deterministic_replay": same,
         "panel_value_positive": pv_positive,
-        "diversity_in_range": div_in_range,
         "panel_value": p1.panel_value,
-        "diversity_at_K": div,
         "selected_ids_p1": p1.selected_ids,
         "selected_ids_p2": p2.selected_ids,
     }
@@ -352,30 +137,31 @@ def main():
         type=Path,
         default=Path(__file__).resolve().parents[2],
     )
+    p.add_argument(
+        "--skip-pytest",
+        action="store_true",
+        help="do not rerun the full pytest suite (the caller has just run it)",
+    )
     args = p.parse_args()
 
     started = time.time()
-    s2 = s2_state_classifier_cases()
-    s6 = s6_lifecycle_replay()
+    s6 = s6_assessment_replay()
     s7 = s7_panel_selection()
-    pytest_report = run_pytest_full(args.repo_root)
+    pytest_report = ({"returncode": None, "skipped": "--skip-pytest: the caller ran the suite"}
+                     if args.skip_pytest else run_pytest_full(args.repo_root))
 
     summary = {
-        "schema_version": SCHEMA_VERSION,
-        "s2_state_classifier_pass": sum(1 for r in s2 if r["ok"]),
-        "s2_state_classifier_total": len(s2),
-        "s6_lifecycle_pass": sum(1 for r in s6 if r["ok"]),
-        "s6_lifecycle_total": len(s6),
+        "schema": "trex.policy-contracts",
+        "s6_assessment_pass": sum(1 for r in s6 if r["ok"]),
+        "s6_assessment_total": len(s6),
         "s7_panel_deterministic": s7["deterministic_replay"],
         "s7_panel_value_positive": s7["panel_value_positive"],
-        "s7_diversity_in_range": s7["diversity_in_range"],
         "pytest_returncode": pytest_report["returncode"],
         "wall_clock_s": round(time.time() - started, 2),
     }
 
     report = {
         "summary": summary,
-        "s2": s2,
         "s6": s6,
         "s7": s7,
         "pytest": pytest_report,
@@ -385,12 +171,10 @@ def main():
     print(json.dumps(summary, indent=2, sort_keys=True))
 
     overall_ok = (
-        summary["s2_state_classifier_pass"] == summary["s2_state_classifier_total"]
-        and summary["s6_lifecycle_pass"] == summary["s6_lifecycle_total"]
+        summary["s6_assessment_pass"] == summary["s6_assessment_total"]
         and summary["s7_panel_deterministic"]
         and summary["s7_panel_value_positive"]
-        and summary["s7_diversity_in_range"]
-        and summary["pytest_returncode"] == 0
+        and (args.skip_pytest or summary["pytest_returncode"] == 0)
     )
     if not overall_ok:
         print("[trex_deterministic_smoke] FAILED", file=sys.stderr)

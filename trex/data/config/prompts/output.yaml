@@ -1,0 +1,19 @@
+schema: trex.campaign-prompt-blocks.v1
+blocks:
+  output_compaction.planner_prompt.7: |2
+
+    Output profile explicit_explanation: give each card one self-contained description string.
+    It states the strategy or question, explains its evidence and when useful how observations
+    could change the next choice. Do not split it into separate claim/rationale fields.
+    Retain proposals (method/configuration/optional parent), comparison entries
+    {ref:<exact typed ref>,primary:<optional boolean>} and observation choices
+    required by the intent. Put expectations and preservation intentions in this prose;
+    do not emit hypothesis lifetime, belief scores or stored completion status.
+    The adapter does not invent model choices or explanations. Existing approved execution-policy
+    defaults still apply and are not model choices. Use top-level rationale for a distinct global tradeoff or
+    abstention; an empty string is valid when it would repeat the cards.
+  output.supervisor_text: |2
+
+    Output profile ${profile}: use the current decision contract's single-string reasoning_trace.
+    Keep candidate choices, CandidateDecision.evidence_refs, global_rank
+    and every typed action/resource approval explicit.

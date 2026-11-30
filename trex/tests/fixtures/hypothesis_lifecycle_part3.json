@@ -1,0 +1,191 @@
+[
+  {
+    "hypothesis_id": "part3-lifecycle-history",
+    "tick_created": 1,
+    "claim": "Compare declared method alternatives",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "ttl_ticks": 19,
+    "status": "contradicted",
+    "support_points": 1.25,
+    "contradiction_points": 3.5,
+    "descendants_evaluated": 7,
+    "last_evaluated_tick": 13,
+    "intent": "structural_improvement",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "requested_observations": [],
+    "question_status": "partially_observed",
+    "assessment_history": [
+      {
+        "assessment_id": "prior-accepted",
+        "author_call_id": "prior-call",
+        "interpretation": "Recorded interpretation",
+        "evidence_refs": [
+          "old-measurement"
+        ]
+      }
+    ],
+    "rationale": "Measured feedback motivates a wider sampling setting and a parent redesign.",
+    "proposals": [
+      {
+        "method_family": "rfd4_proteina",
+        "config_delta": {
+          "backbone_tsr_k": 8
+        }
+      },
+      {
+        "method_family": "rfd4_proteina",
+        "config_delta": {
+          "backbone_tsr_k": 32
+        }
+      },
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 8
+        },
+        "execution_parent_ref": {
+          "archive_id": "run",
+          "kind": "result",
+          "local_id": "parent",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  },
+  {
+    "hypothesis_id": "part3-alias",
+    "tick_created": 1,
+    "claim": "Compare declared method alternatives",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "ttl_ticks": 19,
+    "status": "contradicted",
+    "support_points": 1.25,
+    "contradiction_points": 3.5,
+    "descendants_evaluated": 7,
+    "last_evaluated_tick": 13,
+    "intent": "structural_improvement",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "requested_observations": [],
+    "question_status": "partially_observed",
+    "assessment_history": [
+      {
+        "assessment_id": "prior-accepted",
+        "author_call_id": "prior-call",
+        "interpretation": "Recorded interpretation",
+        "evidence_refs": [
+          "old-measurement"
+        ]
+      }
+    ],
+    "rationale": "Measured feedback motivates a wider sampling setting and a parent redesign.",
+    "proposals": [
+      {
+        "method_family": "rfd4_proteina",
+        "config_delta": {
+          "backbone_tsr_k": 8
+        }
+      },
+      {
+        "method_family": "rfd4_proteina",
+        "config_delta": {
+          "backbone_tsr_k": 32
+        }
+      },
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 8
+        },
+        "execution_parent_ref": {
+          "archive_id": "run",
+          "kind": "result",
+          "local_id": "parent",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "reference_origin": {
+      "reference_view_id": "old-view",
+      "bindings": {
+        "R1": {
+          "archive_id": "run",
+          "kind": "result",
+          "local_id": "parent",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  },
+  {
+    "hypothesis_id": "part3-empty-alias",
+    "tick_created": 1,
+    "claim": "Compare declared method alternatives",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "ttl_ticks": 19,
+    "status": "contradicted",
+    "support_points": 1.25,
+    "contradiction_points": 3.5,
+    "descendants_evaluated": 7,
+    "last_evaluated_tick": 13,
+    "intent": "structural_improvement",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "requested_observations": [],
+    "question_status": "partially_observed",
+    "assessment_history": [
+      {
+        "assessment_id": "prior-accepted",
+        "author_call_id": "prior-call",
+        "interpretation": "Recorded interpretation",
+        "evidence_refs": [
+          "old-measurement"
+        ]
+      }
+    ],
+    "rationale": "Measured feedback motivates a wider sampling setting and a parent redesign.",
+    "proposals": [
+      {
+        "method_family": "rfd4_proteina",
+        "config_delta": {
+          "backbone_tsr_k": 8
+        }
+      },
+      {
+        "method_family": "rfd4_proteina",
+        "config_delta": {
+          "backbone_tsr_k": 32
+        }
+      },
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 8
+        },
+        "execution_parent_ref": {
+          "archive_id": "run",
+          "kind": "result",
+          "local_id": "parent",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "reference_origin": {}
+  }
+]

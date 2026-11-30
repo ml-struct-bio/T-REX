@@ -1,0 +1,20 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "rfd4_proteina",
+  "variants": {
+    "structural": {
+      "method_family": "rfd4_proteina",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "mapped target structure and hotspot conditions",
+      "outputs": "generated all-atom complexes with the model's own co-designed binder sequences",
+      "mechanism": "Generate binder structure and sequence together, conditioned on the target backbone geometry (free pose), target sequence and hotspot atoms; no ProteinMPNN step.",
+      "interpretation_limit": "Preserve target identity; native geometry is not confidence or affinity and requires canonical L.",
+      "source_refs": [
+        "rfd4_proteina"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "6540f173235ff31ce721a47ca9bf9649fe59e44b1b47bea1cd4a484c3d7fb75d"
+    }
+  }
+}

@@ -15,13 +15,7 @@ from trex.execution.progress_checkpoint import (
 from trex.schemas import ActionCandidate, EvidenceSummary
 
 
-class FakeArchive:
-    root = Path("/unused")
-
-    def iter_records(self, record_type: type):
-        if record_type in (ActionCandidate, EvidenceSummary):
-            return iter(())
-        raise AssertionError(f"unexpected archive record type: {record_type}")
+from trex.tests.fixtures.progress_checkpoint import FakeArchive, _dependencies  # noqa: F401
 
 
 def _request(**overrides) -> ProgressCheckpointRequest:
@@ -43,19 +37,6 @@ def _request(**overrides) -> ProgressCheckpointRequest:
     }
     values.update(overrides)
     return ProgressCheckpointRequest(**values)
-
-
-def _dependencies(**overrides) -> ProgressCheckpointDependencies:
-    values = {
-        "score_conversion_feedback_inflight": MagicMock(return_value=False),
-        "summarize_pending_family_load": MagicMock(return_value={}),
-        "run_live_tick": MagicMock(return_value={"evidence": {}}),
-        "charged_gpu_count": MagicMock(return_value=4.0),
-        "build_cheap_evidence": build_cheap_checkpoint_evidence,
-        "write_checkpoint": MagicMock(return_value=Path("checkpoint.json")),
-    }
-    values.update(overrides)
-    return ProgressCheckpointDependencies(**values)
 
 
 def test_checkpoint_skips_work_until_interval_is_due() -> None:
@@ -92,21 +73,23 @@ def test_cheap_checkpoint_updates_wall_accounting_and_completion_cadence() -> No
     assert result.last_checkpoint_at == 160.0
     assert result.latest_state == "stalled"
     assert result.evidence is not None
-    assert result.evidence["charged_gpu_h_total"] == 6.0
-    assert result.evidence["worker_wall_gpu_h_total"] == 4.5
+    # The evidence uses the written elapsed time (2.0 h), not the
+    # request's earlier reading (1.5 h): 2.0 x 4 charged GPUs, 2.0 x 3 worker GPUs.
+    assert result.evidence["charged_gpu_h_total"] == 8.0
+    assert result.evidence["allocated_worker_gpu_h_total"] == 6.0
     assert write_checkpoint.call_args.kwargs["elapsed_wall_h"] == 2.0
     assert write_checkpoint.call_args.kwargs["remaining_wall_h"] == 2.0
 
 
 def test_score_conversion_checkpoint_refreshes_evidence_without_llm_tick() -> None:
     worker_slot = SimpleNamespace(busy=True, launched_at=100.0)
-    summarize_pending_load = MagicMock(return_value={"by_family": {}})
+    capture_work = MagicMock(return_value={"observed_at": 100., "items": {}})
     run_live_tick = MagicMock(return_value={
         "evidence": {"state_label": "productive", "run_su_count": 3}
     })
     dependencies = _dependencies(
         score_conversion_feedback_inflight=MagicMock(return_value=True),
-        summarize_pending_family_load=summarize_pending_load,
+        capture_current_work=capture_work,
         run_live_tick=run_live_tick,
     )
     wall_times = iter((3_700.0, 3_760.0))
@@ -120,9 +103,9 @@ def test_score_conversion_checkpoint_refreshes_evidence_without_llm_tick() -> No
 
     assert result.wrote_checkpoint
     assert result.latest_state == "productive"
-    summarize_pending_load.assert_called_once()
+    capture_work.assert_called_once()
     tick_arguments = run_live_tick.call_args.kwargs
-    assert tick_arguments["tick_id"] == "v7checkpoint002"
+    assert tick_arguments["tick_id"] == "checkpoint002"
     assert tick_arguments["evidence_only"] is True
     assert tick_arguments["pending_children"] == 1
     assert tick_arguments["available_slots_override"] == 1

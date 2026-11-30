@@ -21,11 +21,11 @@ def test_controller_args_expose_worker_and_llm_identity(tmp_path: Path) -> None:
     args = parse_controller_args([
         *_required(tmp_path),
         "--worker-gpus", "2,4",
-        "--llm-model", "served/test-model",
+        "--llm-model", "claude-cli/claude-opus-5",
     ])
 
     assert args.worker_gpus == "2,4"
-    assert args.llm_model == "served/test-model"
+    assert args.llm_model == "claude-cli/claude-opus-5"
     assert args.archive_root == tmp_path / "archive"
 
 

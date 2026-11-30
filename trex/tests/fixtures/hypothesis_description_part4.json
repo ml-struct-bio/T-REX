@@ -1,0 +1,223 @@
+[
+  {
+    "hypothesis_id": "part4-description-history",
+    "tick_created": 12,
+    "claim": "Recorded claim, exact wording.",
+    "intent": "structural_improvement",
+    "comparison_refs": [
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "first",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "second",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "primary_comparison_ref": {
+      "archive_id": "11111111-1111-4111-8111-111111111111",
+      "kind": "result",
+      "local_id": "second",
+      "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "requested_observations": [],
+    "evidence_refs": [
+      "evidence"
+    ],
+    "rationale": "Recorded rationale with\\na second line; preserve all text.",
+    "proposals": [
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 2
+        },
+        "execution_parent_ref": {
+          "archive_id": "11111111-1111-4111-8111-111111111111",
+          "kind": "result",
+          "local_id": "first",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  },
+  {
+    "hypothesis_id": "part4-unmarked",
+    "tick_created": 12,
+    "claim": "Recorded claim, exact wording.",
+    "intent": "structural_improvement",
+    "comparison_refs": [
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "first",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "second",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "primary_comparison_ref": null,
+    "requested_observations": [],
+    "evidence_refs": [
+      "evidence"
+    ],
+    "rationale": "Recorded rationale with\\na second line; preserve all text.",
+    "proposals": [
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 2
+        },
+        "execution_parent_ref": {
+          "archive_id": "11111111-1111-4111-8111-111111111111",
+          "kind": "result",
+          "local_id": "first",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  },
+  {
+    "hypothesis_id": "part4-sole",
+    "tick_created": 12,
+    "claim": "Recorded claim, exact wording.",
+    "intent": "structural_improvement",
+    "comparison_refs": [
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "first",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "primary_comparison_ref": null,
+    "requested_observations": [],
+    "evidence_refs": [
+      "evidence"
+    ],
+    "rationale": "Recorded rationale with\\na second line; preserve all text.",
+    "proposals": [
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 2
+        },
+        "execution_parent_ref": {
+          "archive_id": "11111111-1111-4111-8111-111111111111",
+          "kind": "result",
+          "local_id": "first",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  },
+  {
+    "hypothesis_id": "part4-alias",
+    "tick_created": 12,
+    "claim": "Recorded claim, exact wording.",
+    "intent": "structural_improvement",
+    "comparison_refs": [
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "first",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "second",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "primary_comparison_ref": {
+      "archive_id": "11111111-1111-4111-8111-111111111111",
+      "kind": "result",
+      "local_id": "second",
+      "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "requested_observations": [],
+    "evidence_refs": [
+      "evidence"
+    ],
+    "rationale": "Recorded rationale with\\na second line; preserve all text.",
+    "proposals": [
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 2
+        },
+        "execution_parent_ref": {
+          "archive_id": "11111111-1111-4111-8111-111111111111",
+          "kind": "result",
+          "local_id": "first",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "reference_origin": {
+      "reference_view_id": "prior-view",
+      "bindings": {
+        "R1": {
+          "archive_id": "11111111-1111-4111-8111-111111111111",
+          "kind": "result",
+          "local_id": "first",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    }
+  },
+  {
+    "hypothesis_id": "part4-empty-alias",
+    "tick_created": 12,
+    "claim": "Recorded claim, exact wording.",
+    "intent": "structural_improvement",
+    "comparison_refs": [
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "first",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "archive_id": "11111111-1111-4111-8111-111111111111",
+        "kind": "result",
+        "local_id": "second",
+        "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "primary_comparison_ref": {
+      "archive_id": "11111111-1111-4111-8111-111111111111",
+      "kind": "result",
+      "local_id": "second",
+      "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "requested_observations": [],
+    "evidence_refs": [
+      "evidence"
+    ],
+    "rationale": "Recorded rationale with\\na second line; preserve all text.",
+    "proposals": [
+      {
+        "method_family": "proteinmpnn_redesign",
+        "config_delta": {
+          "num_sequences": 2
+        },
+        "execution_parent_ref": {
+          "archive_id": "11111111-1111-4111-8111-111111111111",
+          "kind": "result",
+          "local_id": "first",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "reference_origin": {}
+  }
+]

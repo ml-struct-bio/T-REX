@@ -14,21 +14,26 @@ import math
 import re
 import sys
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, get_args, get_type_hints
 
 from .archive import Archive, RECORD_FILES
+from .evidence.diagnostic_summary import format_diagnostic_summary
 from .archive_schema import archive_layout
-from .dispatch_outcomes import classify_dispatch_outcome, count_dispatch_outcomes
+from .document_formats import document_schema
+from .candidate_comparisons import local_baseline_id
+from .schemas import launch_mode, DispatchRecord, LaunchDecision, launch_status_is_selected, hypothesis_record_type, AliasedHypothesisCard
+from .dispatch_outcomes import (classify_dispatch_outcome, count_dispatch_outcomes,
+                                unambiguous_launch_index, dispatch_mode)
 from .provenance import (
     PROVENANCE_SCHEMA,
     SUPPORTED_PROVENANCE_SCHEMAS,
 )
 
 
-SUMMARY_SCHEMA_VERSION = "trex.analysis-summary.v1"
-VALIDATION_SCHEMA_VERSION = "trex.archive-validation.v1"
-TRACE_ENTRY_SCHEMA_VERSION = "trex.decision-trace-entry.v1"
-TRACE_OUTPUT_SCHEMA_VERSION = "trex.decision-trace.v1"
+SUMMARY_SCHEMA = "trex.analysis-summary"
+VALIDATION_SCHEMA = "trex.archive-validation"
+TRACE_ENTRY_SCHEMA = "trex.decision-trace-entry"
+TRACE_OUTPUT_SCHEMA = "trex.decision-trace"
 
 # These values identify deterministic system-origin candidates rather than
 # archived HypothesisCard rows. Keep the vocabulary explicit so a typo or a
@@ -143,6 +148,16 @@ def _matches_json_field_shape(value: Any, declared_type: str) -> bool:
     return True
 
 
+def _token_accounting(rows):
+    return {
+        "tokens_in": sum(int(row.get("tokens_in") or 0) for row in rows),
+        "tokens_out": sum(int(row.get("tokens_out") or 0) for row in rows),
+        "unknown_input_token_calls": sum(row.get("tokens_in") is None for row in rows),
+        "unknown_output_token_calls": sum(row.get("tokens_out") is None for row in rows),
+        "token_total_scope": "Sum of recorded counts only; missing counts are unknown, not free calls.",
+    }
+
+
 def campaign_summary(root: Path) -> dict[str, Any]:
     root = _require_archive_root(root)
     results = _records(root, "result_records.jsonl")
@@ -158,14 +173,14 @@ def campaign_summary(root: Path) -> dict[str, Any]:
     for role, rows in _group_by(calls, "role").items():
         by_role[role] = {
             "calls": len(rows),
-            "tokens_in": sum(int(row.get("tokens_in") or 0) for row in rows),
-            "tokens_out": sum(int(row.get("tokens_out") or 0) for row in rows),
+            **_token_accounting(rows),
             "latency_s": sum(float(row.get("latency_s") or 0.0) for row in rows),
             "parse_status": _counter(rows, "parse_status"),
             "fallback_calls": sum(bool(row.get("fallback_triggered")) for row in rows),
         }
 
     started = [row for row in dispatches if row.get("status") == "started"]
+    launch_index = unambiguous_launch_index(launches)
     target_ids = sorted(
         {
             str(row.get("target_id"))
@@ -173,30 +188,34 @@ def campaign_summary(root: Path) -> dict[str, Any]:
             if row.get("target_id") is not None
         }
     )
-    worker_wall = _finite(latest.get("worker_wall_gpu_h_total"))
+    worker_wall = _finite(latest.get("allocated_worker_gpu_h_total"))
     su_count = latest.get("run_su_count")
-    su_rate = _finite(latest.get("run_su_per_worker_wall_gpu_h_total"))
+    su_rate = _finite(latest.get("run_su_per_allocated_worker_gpu_h_total"))
     if su_rate is None and worker_wall and su_count is not None and worker_wall > 0:
         su_rate = float(su_count) / worker_wall
     provenance_files = sorted(path.name for path in root.glob("run_provenance*.json"))
+    # Values are reported unchanged with a scope label; a drained run's final SU is final_su.json.
+    live_scope = "live (not final): the latest evidence tick; the final SU of a drained run is final_su.json"
 
     return {
-        "schema_version": SUMMARY_SCHEMA_VERSION,
+        "schema": SUMMARY_SCHEMA,
         "archive_root": str(root.resolve()),
         "target_ids": target_ids,
         "latest_tick": latest.get("tick_id"),
         "state_label": latest.get("state_label"),
         "budget": {
+            "scope": live_scope,
             "elapsed_wall_h": _finite(latest.get("elapsed_wall_h")),
             "remaining_wall_h": _finite(latest.get("remaining_wall_h")),
             "worker_wall_gpu_count": _finite(latest.get("worker_wall_gpu_count")),
-            "worker_wall_gpu_h": worker_wall,
-            "completed_result_gpu_h": _finite(latest.get("worker_gpu_h_total")),
+            "allocated_worker_gpu_h_total": worker_wall,
+            "recorded_gpu_h_total": _finite(latest.get("recorded_gpu_h_total")),
         },
         "endpoint": {
+            "scope": live_scope,
             "strict_count": latest.get("strict_count"),
             "structure_unique_successes_tm_live": su_count,
-            "su_per_worker_wall_gpu_h": su_rate,
+            "run_su_per_allocated_worker_gpu_h_total": su_rate,
             "foldseek_su_status": latest.get("foldseek_su_status"),
             "foldseek_su_coverage": _finite(latest.get("foldseek_su_coverage")),
             "structure_dedup_scope": latest.get("structure_dedup_scope"),
@@ -212,17 +231,17 @@ def campaign_summary(root: Path) -> dict[str, Any]:
             "dispatch_records": len(dispatches),
             "panel_selections": len(panels),
         },
-        "results_by_family": _counter(results, "backend_family"),
+        "results_by_family": _counter(results, "method_family"),
         "result_exit_status": _counter(results, "exit_status"),
         "launch_status": _counter(launches, "status"),
         "dispatch_status": _counter(dispatches, "status"),
         "dispatch_outcome": count_dispatch_outcomes(dispatches),
         "started_by_family": _counter(started, "method_family"),
-        "started_by_mode": _counter(started, "supervisor_mode"),
+        "started_by_mode": dict(sorted(collections.Counter(
+            dispatch_mode(row, launch_index) or "unknown" for row in started).items())),
         "llm_usage": {
             "calls": len(calls),
-            "tokens_in": sum(int(row.get("tokens_in") or 0) for row in calls),
-            "tokens_out": sum(int(row.get("tokens_out") or 0) for row in calls),
+            **_token_accounting(calls),
             "by_role": by_role,
         },
         "provenance_files": provenance_files,
@@ -238,18 +257,10 @@ def _group_by(
     return dict(grouped)
 
 
-def _dispatch_trace_row(row: dict[str, Any]) -> dict[str, Any]:
-    fields = (
-        "candidate_id",
-        "status",
-        "method_family",
-        "operator_id",
-        "supervisor_mode",
-        "worker_slot",
-        "gpu_id",
-        "score_credit_basis",
-    )
-    projected = {field: row.get(field) for field in fields}
+def _dispatch_trace_row(row: dict[str, Any], launch_index: dict[str, Any] | None = None) -> dict[str, Any]:
+    projected = {field: row.get(field) for field in
+        ("candidate_id", "launch_id", "status", "method_family", "worker_slot", "gpu_id")}
+    projected["mode"] = dispatch_mode(row, launch_index or {}) or "unknown"
     projected["outcome"] = classify_dispatch_outcome(row)
     return projected
 
@@ -262,7 +273,7 @@ def validate_archive(root: Path) -> dict[str, Any]:
     streams: dict[str, list[dict[str, Any]]] = {}
     if not root.is_dir():
         return {
-            "schema_version": VALIDATION_SCHEMA_VERSION,
+            "schema": VALIDATION_SCHEMA,
             "ok": False,
             "errors": [f"archive root is not a directory: {root}"],
             "warnings": [],
@@ -292,6 +303,8 @@ def validate_archive(root: Path) -> dict[str, Any]:
         stream["file_name"]: stream for stream in archive_layout()["streams"]
     }
     typed_counts: dict[str, int] = {}
+    launch_statuses = get_args(get_type_hints(LaunchDecision)["status"])
+    dispatch_statuses = get_args(get_type_hints(DispatchRecord)["status"])
     for record_type, file_name in RECORD_FILES.items():
         try:
             typed_counts[file_name] = sum(
@@ -304,8 +317,34 @@ def validate_archive(root: Path) -> dict[str, Any]:
                 f"{type(exc).__name__}: {exc}"
             )
         stream_schema = layout_by_file[file_name]
-        fields_by_name = {field["name"]: field for field in stream_schema["fields"]}
         for record_number, row in enumerate(streams[file_name], start=1):
+            field_definitions = stream_schema["fields"]
+            if file_name == "hypothesis_cards.jsonl":
+                try:
+                    hypothesis_type = hypothesis_record_type(row)
+                except ValueError as exc:
+                    errors.append(f"{file_name}:record {record_number}: {exc}")
+                    continue
+                field_definitions = stream_schema["alias_fields" if hypothesis_type is AliasedHypothesisCard else "fields"]
+            if file_name == "launch_decisions.jsonl" and "status" in row and (
+                not isinstance(row["status"], str) or row["status"] not in launch_statuses):
+                errors.append(f"{file_name}:record {record_number}: field 'status' expected one of "
+                              f"{launch_statuses}; got {row['status']!r}")
+            if file_name == "dispatch_records.jsonl" and "status" in row and (
+                not isinstance(row["status"], str) or row["status"] not in dispatch_statuses
+            ):
+                errors.append(
+                    f"{file_name}:record {record_number}: field 'status' expected one of "
+                    f"{dispatch_statuses}; got {row['status']!r}"
+                )
+            if file_name == "dispatch_records.jsonl" and (
+                type(row.get("attempt")) is int and row["attempt"] < 1
+            ):
+                errors.append(
+                    f"{file_name}:record {record_number}: field 'attempt' expected "
+                    f"a positive integer or null; got {row['attempt']!r}"
+                )
+            fields_by_name = {field["name"]: field for field in field_definitions}
             missing = sorted(
                 field_name
                 for field_name, field_schema in fields_by_name.items()
@@ -423,23 +462,69 @@ def validate_archive(root: Path) -> dict[str, Any]:
             f"{unknown_launch_ids[:20]}"
         )
 
+    # A missing source stays unknown; a present contradictory source
+    # is an error. Duplicate IDs already have an error and select no source here.
+    launches_by_id: dict[str, dict[str, Any] | None] = {}
+    for launch in streams["launch_decisions.jsonl"]:
+        launch_id = launch.get("launch_id")
+        if isinstance(launch_id, str) and launch_id:
+            launches_by_id[launch_id] = None if launch_id in launches_by_id else launch
+    for record_number, dispatch in enumerate(streams["dispatch_records.jsonl"], start=1):
+        launch_id = dispatch.get("launch_id")
+        if not isinstance(launch_id, str) or not launch_id:
+            continue
+        launch = launches_by_id.get(launch_id)
+        if launch is None:
+            continue
+        if dispatch.get("candidate_id") != launch.get("candidate_id"):
+            errors.append(
+                f"dispatch_records.jsonl:record {record_number}: candidate_id "
+                f"{dispatch.get('candidate_id')!r} disagrees with launch {launch_id!r} "
+                f"candidate_id {launch.get('candidate_id')!r}"
+            )
+        if (dispatch.get("status") in ("started", "parse_failed")
+                and not launch_status_is_selected(launch.get("status"))):
+            errors.append(
+                f"dispatch_records.jsonl:record {record_number}: status "
+                f"{dispatch.get('status')!r} requires a selected launch; "
+                f"{launch_id!r} has status {launch.get('status')!r}"
+            )
+
+    from .identity import archive_uuid
+    try:
+        comparison_archive_id = archive_uuid(root)
+    except (OSError, ValueError):
+        comparison_archive_id = None
+    projected_baselines = []
+    for number, candidate in enumerate(candidates, start=1):
+        try:
+            projected_baselines.append(local_baseline_id(candidate, archive_id=comparison_archive_id))
+        except (ValueError, TypeError) as exc:
+            errors.append(f"action_candidates.jsonl:record {number}: invalid comparison: {exc}")
     for field_name in ("parent_result_id", "baseline_result_id"):
-        unknown_result_ids = sorted(
-            set(_string_values(candidates, field_name)) - result_id_set
-        )
+        values = (_string_values(candidates, field_name) if field_name == "parent_result_id" else
+                  [value for value in projected_baselines if isinstance(value, str) and value])
+        unknown_result_ids = sorted(set(values) - result_id_set)
         if unknown_result_ids:
             warnings.append(
                 f"action_candidates.jsonl references unknown {field_name} values: "
                 f"{unknown_result_ids[:20]}"
             )
 
+    from .candidate_hypotheses import candidate_hypothesis_ids
     hypothesis_ids = set(
         _string_values(streams["hypothesis_cards.jsonl"], "hypothesis_id")
     )
+    referenced_hypothesis_ids = set()
+    for record_number, candidate in enumerate(candidates, start=1):
+        try:
+            referenced_hypothesis_ids.update(candidate_hypothesis_ids(candidate))
+        except (TypeError, ValueError) as exc:
+            errors.append(
+                f"action_candidates.jsonl:record {record_number}: invalid hypothesis provenance: {exc}"
+            )
     unknown_hypothesis_ids = sorted(
-        set(_list_string_values(candidates, "hypothesis_ids"))
-        - hypothesis_ids
-        - SYSTEM_CANDIDATE_ORIGIN_IDS
+        referenced_hypothesis_ids - hypothesis_ids - SYSTEM_CANDIDATE_ORIGIN_IDS
     )
     if unknown_hypothesis_ids:
         warnings.append(
@@ -498,24 +583,39 @@ def validate_archive(root: Path) -> dict[str, Any]:
                 ("model", "content_sha256"),
             ):
                 component = value.get(section)
+                if section == "model" and isinstance(component, dict) and component.get("provider") == "claude_cli":
+                    runner = component.get("runner")
+                    runner = runner if isinstance(runner, dict) else {}
+                    if not (
+                        "content_sha256" in component
+                        and component["content_sha256"] is None
+                        and component.get("weights_available_locally") is False
+                        and str(component.get("client_model", "")).startswith("claude-cli/claude-")
+                        and runner.get("cli_version")
+                        and runner.get("auth_method") in {"claude.ai", "oauth_token"}
+                        and runner.get("api_provider") == "firstParty"
+                    ):
+                        errors.append(f"{path.name}: incomplete Claude CLI model provenance")
+                    continue
                 if not isinstance(component, dict) or not component.get(digest_key):
                     errors.append(f"{path.name}: missing {section}.{digest_key}")
-            schema_version = value.get("schema_version")
-            if (
-                schema_version is not None
-                and schema_version not in SUPPORTED_PROVENANCE_SCHEMAS
-            ):
-                errors.append(
-                    f"{path.name}: unsupported provenance schema: {schema_version!r}"
-                )
-            elif schema_version == PROVENANCE_SCHEMA:
+            try:
+                provenance_schema = document_schema(value)
+            except ValueError as exc:
+                errors.append(f"{path.name}: {exc}")
+                provenance_schema = None
+            if provenance_schema is not None and provenance_schema not in SUPPORTED_PROVENANCE_SCHEMAS:
+                errors.append(f"{path.name}: unsupported provenance schema: {provenance_schema!r}")
+            elif provenance_schema == PROVENANCE_SCHEMA:
                 prompts = value.get("prompts")
                 prompt_roles = (
                     prompts.get("roles", {}) if isinstance(prompts, dict) else {}
                 )
                 if not isinstance(prompt_roles, dict):
                     prompt_roles = {}
-                for role in ("planner", "supervisor", "critic"):
+                guard = prompts.get("deterministic_guard") if isinstance(prompts, dict) else None
+                removed = isinstance(guard, dict) and guard.get("status") == "removed_from_campaign"
+                for role in (("planner", "supervisor") if removed else ("planner", "supervisor", "critic")):
                     role_payload = prompt_roles.get(role)
                     prompt_sha = (
                         role_payload.get("system_prompt_sha256")
@@ -592,7 +692,7 @@ def validate_archive(root: Path) -> dict[str, Any]:
                 f"latest structure dedup scope is {scope!r}, not 'binder_chain'"
             )
     return {
-        "schema_version": VALIDATION_SCHEMA_VERSION,
+        "schema": VALIDATION_SCHEMA,
         "ok": not errors,
         "errors": errors,
         "warnings": warnings,
@@ -605,19 +705,61 @@ def validate_archive(root: Path) -> dict[str, Any]:
     }
 
 
-def decision_trace(root: Path, *, limit: int = 10) -> list[dict[str, Any]]:
+# Controller tick IDs are ``tick{round:03d}`` (planning) and ``tick{round:03d}_control``
+# (control review, its own round); a hypothesis card's ``tick_created`` is that round.
+_CONTROLLER_TICK_ID = re.compile(r"tick(\d+)(?:_control)?")
+
+
+def _hypothesis_tick_key(tick: str) -> str:
+    """``tick_created`` of the cards created in ``tick``.
+
+    Parse a controller round exactly, including its ``_control`` reviews;
+    other identifiers retain their own literal identity.
+    """
+    match = _CONTROLLER_TICK_ID.fullmatch(tick)
+    return str(int(match.group(1))) if match else tick
+
+
+def decision_trace(root: Path, *, limit: int = 10, tick_ids: Iterable[str] | None = None) -> list[dict[str, Any]]:
     root = _require_archive_root(root)
     if limit < 1:
         raise ValueError("trace limit must be positive")
     evidence = _records(root, "evidence_summaries.jsonl")
     hypotheses = _records(root, "hypothesis_cards.jsonl")
     candidates = _records(root, "action_candidates.jsonl")
+    from .candidate_hypotheses import candidate_source_hypotheses, load_observation_input_refs
+    from .identity import archive_uuid, digest
+    source_index = {}
+    source_origin = None
+    def report_source_key(row):
+        if not isinstance(row.get("hypothesis_id"), str):
+            return None
+        try:
+            return row["hypothesis_id"], digest(row)
+        except (TypeError, ValueError):
+            return None
+    if any(candidate.get("hypothesis_refs") for candidate in candidates):
+        try:
+            source_origin = archive_uuid(root)
+        except (OSError, ValueError):
+            pass  # A raw/incomplete report cannot establish an archive-scoped source.
+        if source_origin is not None:
+            for row in hypotheses:
+                key = report_source_key(row)
+                if key is not None:
+                    source_index[key] = row
+
+    observation_inputs = load_observation_input_refs(root, candidates, read_only=True)
     supervisors = _records(root, "supervisor_decisions.jsonl")
     launches = _records(root, "launch_decisions.jsonl")
     dispatches = _records(root, "dispatch_records.jsonl")
+    from .reporting.decisions import launch_reasons
+    try:
+        approval_ledger = json.loads((root / "sequence_tranches.json").read_text())
+    except (OSError, ValueError):
+        approval_ledger = {}
 
     ticks = [str(row.get("tick_id")) for row in evidence if row.get("tick_id")]
-    selected_ticks = ticks[-max(1, limit) :]
     evidence_by_tick = {str(row.get("tick_id")): row for row in evidence}
     supervisor_by_tick = {str(row.get("tick_id")): row for row in supervisors}
     hypotheses_by_tick = {
@@ -634,34 +776,42 @@ def decision_trace(root: Path, *, limit: int = 10) -> list[dict[str, Any]]:
         for candidate_id, rows in candidate_rows_by_id.items()
         if len(rows) == 1
     }
+    launch_index = unambiguous_launch_index(launches)
     launches_by_tick = _group_by(launches, "tick_id")
     dispatch_by_tick = _group_by(dispatches, "tick_id")
 
-    hypothesis_ticks: list[str] = []
-    action_ticks: list[str] = []
-    for tick in ticks:
-        trailing_tick = re.search(r"(\d+)$", tick)
-        hypothesis_key = str(int(trailing_tick.group(1))) if trailing_tick else tick
-        if hypotheses_by_tick.get(hypothesis_key):
-            hypothesis_ticks.append(tick)
-        if launches_by_tick.get(tick) or dispatch_by_tick.get(tick):
-            action_ticks.append(tick)
-    selected_ticks = (hypothesis_ticks or action_ticks or ticks)[-max(1, limit) :]
+    if tick_ids is None:
+        hypothesis_ticks = [tick for tick in ticks if hypotheses_by_tick.get(_hypothesis_tick_key(tick))]
+        action_ticks = [tick for tick in ticks if launches_by_tick.get(tick) or dispatch_by_tick.get(tick)]
+        selected_ticks = (hypothesis_ticks or action_ticks or ticks)[-limit:]
+    else:
+        selected_ticks = list(dict.fromkeys(tick_ids))
+        known = evidence_by_tick.keys() | supervisor_by_tick.keys() | launches_by_tick.keys() | dispatch_by_tick.keys()
+        if any(tick not in known for tick in selected_ticks):
+            known.update(row.get("tick_id") for row in _records(root, "llm_call_records.jsonl"))
+            selected_ticks = [tick for tick in selected_ticks if tick in known]
 
     output: list[dict[str, Any]] = []
     for tick in selected_ticks:
         ev = evidence_by_tick.get(tick, {})
         supervisor = supervisor_by_tick.get(tick, {})
-        trailing_tick = re.search(r"(\d+)$", tick)
-        hypothesis_key = str(int(trailing_tick.group(1))) if trailing_tick else tick
-        cards = hypotheses_by_tick.get(hypothesis_key, [])
+        cards = hypotheses_by_tick.get(_hypothesis_tick_key(tick), [])
         launch_rows = launches_by_tick.get(tick, [])
         dispatch_rows = dispatch_by_tick.get(tick, [])
         launched_candidates = []
+        exact_source_cards = {}
+        tick_observation_inputs = {}
         for launch in launch_rows:
             candidate_id = str(launch.get("candidate_id"))
             candidate_matches = candidate_rows_by_id.get(candidate_id, [])
             candidate = candidate_by_id.get(candidate_id, {})
+            oid = (candidate.get("config_delta") or {}).get("observation_id")
+            if oid:
+                ref = observation_inputs.get(oid)
+                tick_observation_inputs[oid] = {"ref": ref.to_dict()} if ref is not None else {"status": "unavailable"}
+            if candidate and source_origin is not None:
+                for source_card in candidate_source_hypotheses(candidate, source_index, archive_id=source_origin):
+                    exact_source_cards[(source_card["hypothesis_id"], digest(source_card))] = source_card
             launched_candidates.append(
                 {
                     "candidate_id": launch.get("candidate_id"),
@@ -675,34 +825,38 @@ def decision_trace(root: Path, *, limit: int = 10) -> list[dict[str, Any]]:
                     "candidate_match_count": len(candidate_matches),
                     "launch_status": launch.get("status"),
                     "family": candidate.get("method_family"),
-                    "operator": candidate.get("operator_id"),
-                    "mode": candidate.get("supervisor_mode"),
+                    "mode": launch_mode(launch),
                     "config_delta": candidate.get("config_delta", {}),
-                    "expected_signal": candidate.get("expected_signal"),
-                    "why": launch.get("why"),
+                    "hypothesis_refs": candidate.get("hypothesis_refs", []),
+                    "parent_result_id": candidate.get("parent_result_id"),
+                    "refilter_role": candidate.get("refilter_role"),
+                    **launch_reasons(launch, approval_ledger),
                 }
             )
+        if exact_source_cards:
+            present = {report_source_key(card) for card in cards}
+            cards = [card for key, card in exact_source_cards.items() if key not in present] + cards
         output.append(
             {
-                "schema_version": TRACE_ENTRY_SCHEMA_VERSION,
+                "schema": TRACE_ENTRY_SCHEMA,
                 "tick_id": tick,
                 "state_label": ev.get("state_label"),
-                "diagnostic_driver": ev.get("diagnostic_driver_tldr"),
+                "computed_diagnostic_summary": format_diagnostic_summary(ev.get("diagnostic_metric_stats", {})),
                 "strict_count": ev.get("strict_count"),
                 "run_su_count": ev.get("run_su_count"),
-                "su_per_worker_wall_gpu_h": ev.get(
-                    "run_su_per_worker_wall_gpu_h_total"
+                "run_su_per_allocated_worker_gpu_h_total": ev.get(
+                    "run_su_per_allocated_worker_gpu_h_total"
                 ),
+                **({"observation_inputs": tick_observation_inputs} if tick_observation_inputs else {}),
                 "hypotheses": [
                     {
                         "hypothesis_id": card.get("hypothesis_id"),
-                        "claim": card.get("claim"),
-                        "mode_affinity": card.get("mode_affinity"),
+                        **({"ref": {"archive_id": source_origin, "kind": "hypothesis",
+                                   "local_id": card["hypothesis_id"], "row_sha256": digest(card)}}
+                           if exact_source_cards and report_source_key(card) in exact_source_cards else {}),
+                        "description": card.get("description"),
                         "evidence_refs": card.get("evidence_refs"),
-                        "recommended_action_families": card.get(
-                            "recommended_action_families"
-                        ),
-                        "reasoning_trace": card.get("reasoning_trace"),
+                        "proposals": card.get("proposals"),
                     }
                     for card in cards
                 ],
@@ -713,7 +867,7 @@ def decision_trace(root: Path, *, limit: int = 10) -> list[dict[str, Any]]:
                     "rationale": supervisor.get("rationale"),
                 },
                 "launches": launched_candidates,
-                "dispatches": [_dispatch_trace_row(row) for row in dispatch_rows],
+                "dispatches": [_dispatch_trace_row(row, launch_index) for row in dispatch_rows],
             }
         )
     return output
@@ -732,8 +886,9 @@ def _print_summary(payload: dict[str, Any]) -> None:
         "Endpoint: "
         f"strict={endpoint['strict_count']} "
         f"SU={endpoint['structure_unique_successes_tm_live']} "
-        f"worker-wall GPU-h={budget['worker_wall_gpu_h']} "
-        f"SU/worker-wall-GPU-h={endpoint['su_per_worker_wall_gpu_h']}"
+        f"allocated-worker GPU-h={budget['allocated_worker_gpu_h_total']} "
+        f"SU/allocated-worker-GPU-h={endpoint['run_su_per_allocated_worker_gpu_h_total']} "
+        f"[{endpoint['scope']}]"  # the JSON's scope label, also in the text
     )
     print(
         "Dedup:   "
@@ -767,7 +922,7 @@ def _print_trace(payload: list[dict[str, Any]]) -> None:
             f"{tick['tick_id']}: state={tick['state_label']} "
             f"strict={tick['strict_count']} SU={tick['run_su_count']}"
         )
-        print(f"  diagnostic: {tick['diagnostic_driver'] or '<not recorded>'}")
+        print(f"  computed diagnostic: {tick['computed_diagnostic_summary']}")
         print(
             "  hypotheses: "
             + (
@@ -787,7 +942,7 @@ def _print_trace(payload: list[dict[str, Any]]) -> None:
 
 
 def _print_archive_layout(payload: dict[str, Any]) -> None:
-    print(f"Archive layout: {payload['schema_version']}")
+    print("Archive layout")
     print(f"Lineage: {payload['lineage_semantics']}")
     for stream in payload["streams"]:
         primary_key = ", ".join(stream["primary_key"]) or "<none>"
@@ -854,7 +1009,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     json.dumps(
                         {
-                            "schema_version": TRACE_OUTPUT_SCHEMA_VERSION,
+                            "schema": TRACE_OUTPUT_SCHEMA,
                             "archive_root": str(
                                 args.archive_root.expanduser().resolve()
                             ),

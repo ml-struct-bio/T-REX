@@ -1,0 +1,71 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "structure_refilter",
+  "variants": {
+    "target_frame": {
+      "method_family": "structure_refilter",
+      "role": "evaluator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "exact sequence, pose and qualified AF2 protocol/reference",
+      "outputs": "raw structure/confidence observations with protocol identity",
+      "mechanism": "Evaluate a candidate through canonical score conversion or an explicitly advisory refold role.",
+      "interpretation_limit": "Only the qualified canonical role contributes L/SU; evaluation does not create an independent design root.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "4a70d23516b9fb5c924ccba39d59101b6b4ba30d0806603661c4f811020c6659"
+    },
+    "structural": {
+      "method_family": "structure_refilter",
+      "role": "evaluator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "exact sequence, pose and qualified AF2 protocol/reference",
+      "outputs": "raw structure/confidence observations with protocol identity",
+      "mechanism": "Evaluate a candidate through canonical score conversion or an explicitly advisory refold role.",
+      "interpretation_limit": "Only the qualified canonical role contributes L/SU; evaluation does not create an independent design root.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "4a70d23516b9fb5c924ccba39d59101b6b4ba30d0806603661c4f811020c6659"
+    }
+  },
+  "controller_domains": {
+    "base": {
+      "num_recycles": {
+        "range": [
+          0.0,
+          6.0
+        ]
+      },
+      "model_names": {
+        "choices": [
+          "model_1_multimer_v3",
+          "model_2_multimer_v3",
+          "model_3_multimer_v3",
+          "model_4_multimer_v3",
+          "model_5_multimer_v3",
+          "model_1_multimer_v3,model_2_multimer_v3",
+          "model_1_multimer_v3,model_2_multimer_v3,model_3_multimer_v3",
+          "model_1_multimer_v3,model_2_multimer_v3,model_3_multimer_v3,model_4_multimer_v3",
+          "model_1_multimer_v3,model_2_multimer_v3,model_3_multimer_v3,model_4_multimer_v3,model_5_multimer_v3"
+        ]
+      },
+      "use_initial_guess": {
+        "choices": [
+          0,
+          1
+        ]
+      }
+    },
+    "core_method_search": {}
+  },
+  "controller_budget": {
+    "cap": 1024,
+    "defaults": {
+      "num_recycles": 3
+    },
+    "display_formula": "model_count(model_names) * num_recycles"
+  }
+}

@@ -1,0 +1,6 @@
+Exact upstream source fixtures for the GPU-binding regression.
+PXDesignBench commit f6d0d72496c23ca1374df5943754f3454ae8c549 (v0.1.2).
+Original Apache-2.0 headers retained in both files.
+Before/after SHA256 and the packaged patch are bound in
+config/reproducibility/runtime_overlays.json: pxdesignbench_gpu.
+No model weights, inference, scientific parameters or external downloads.

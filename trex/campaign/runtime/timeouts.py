@@ -7,39 +7,45 @@ import os
 
 # Runtime reference values; enforced ceilings and watchdog settings are below.
 FAMILY_TIMEOUT_S: dict[str, int] = {
-    "bindcraft": 9000,
     "complexa_beam": 1800,
     "complexa_best_of_n": 1800,
     "complexa_fk_steering": 1800,
     "complexa_mcts": 3600,
     "structure_refilter": 900,
     "proteinmpnn_redesign": 300,
-    "boltzgen": 7200,
 }
 
-# Generous hang backstops. BindCraft uses the progress watchdog below rather
-# than its reference ceiling because a productive long run should keep going.
+# Generous hang backstops.
 HARD_CEILING_S: dict[str, int] = {
-    "bindcraft": 18000,
     "complexa_mcts": 9000,
     "complexa_beam": 5400,
     "complexa_best_of_n": 5400,
     "complexa_fk_steering": 5400,
     "structure_refilter": 2160,
     "proteinmpnn_redesign": 900,
-    "boltzgen": 10800,
 }
 DEFAULT_HARD_CEILING_S = 7200
-BINDCRAFT_FLOOR_S = 5400
-BINDCRAFT_YIELD_WINDOW_S = 5400
 
-try:
-    BINDCRAFT_INCREMENTAL_PARSE_INTERVAL_S = max(
-        300.0,
-        float(os.environ.get("TREX_BINDCRAFT_INCREMENTAL_PARSE_INTERVAL_S", "600")),
-    )
-except ValueError:
-    BINDCRAFT_INCREMENTAL_PARSE_INTERVAL_S = 600.0
+# Sequence-hallucination refinement is serial and can still be making useful
+# progress when a Complexa launch reaches its ordinary hang backstop.  Permit a
+# bounded extension only while completed-refinement markers keep advancing.
+# This extension is an explicit opt-in (enabled together with
+# execution.adaptive_timeout, or TREX_COMPLEXA_REFINEMENT_EXTENSION=1);
+# by default the hard ceilings above apply. Sequence-tranche campaign runs
+# are lease-based.
+COMPLEXA_REFINEMENT_PROGRESS_WINDOW_S = 1800
+COMPLEXA_REFINEMENT_MAX_EXTENSION_FACTOR = 2.0
+COMPLEXA_FAMILIES = frozenset({
+    "complexa_beam",
+    "complexa_best_of_n",
+    "complexa_fk_steering",
+    "complexa_mcts",
+})
+
+def complexa_refinement_extension_enabled(adaptive_timeout_enabled: bool = False) -> bool:
+    """Explicit opt-in for the bounded Complexa refinement extension."""
+    return bool(adaptive_timeout_enabled) or os.environ.get(
+        "TREX_COMPLEXA_REFINEMENT_EXTENSION", "0").strip() == "1"
 
 
 def worker_timeout_reason(
@@ -48,25 +54,40 @@ def worker_timeout_reason(
     elapsed_slot_s: float,
     ceiling_s: float,
     now_t: float,
-    accepted_count: int | None = None,
     progress_count: int | None = None,
     prev_yield_n: int = -1,
     last_yield_at: float = 0.0,
+    refinement_progress_window_s: float | None = None,
+    complexa_refinement_extension: bool = False,
 ) -> tuple[str | None, int, float]:
-    """Return a timeout reason and updated BindCraft progress state."""
+    """Return a timeout reason and updated refinement-progress state.
 
-    if family == "bindcraft":
-        if elapsed_slot_s <= BINDCRAFT_FLOOR_S:
-            return None, prev_yield_n, last_yield_at
-        progress_n = progress_count if progress_count is not None else accepted_count
-        progress_n = progress_n if progress_n is not None else 0
+    Complexa families use the hard ceiling unless the explicit
+    refinement extension is enabled.
+    """
+
+    if family in COMPLEXA_FAMILIES and progress_count is not None and complexa_refinement_extension:
+        progress_n = max(0, int(progress_count))
         if prev_yield_n < 0:
-            return None, progress_n, now_t
-        if progress_n > prev_yield_n:
-            return None, progress_n, now_t
-        if (now_t - last_yield_at) > BINDCRAFT_YIELD_WINDOW_S:
-            return "bindcraft-no-yield", prev_yield_n, last_yield_at
-        return None, prev_yield_n, last_yield_at
+            prev_yield_n = progress_n
+            if progress_n > 0:
+                last_yield_at = now_t
+        elif progress_n > prev_yield_n:
+            prev_yield_n = progress_n
+            last_yield_at = now_t
+
+        if elapsed_slot_s <= ceiling_s:
+            return None, prev_yield_n, last_yield_at
+        if elapsed_slot_s > ceiling_s * COMPLEXA_REFINEMENT_MAX_EXTENSION_FACTOR:
+            return "complexa-refinement-max-extension", prev_yield_n, last_yield_at
+        if (
+            progress_n > 0
+            and last_yield_at > 0
+            and (now_t - last_yield_at) <= (refinement_progress_window_s
+                if refinement_progress_window_s is not None else COMPLEXA_REFINEMENT_PROGRESS_WINDOW_S)
+        ):
+            return None, prev_yield_n, last_yield_at
+        return "complexa-no-refinement-progress", prev_yield_n, last_yield_at
 
     if elapsed_slot_s > ceiling_s:
         return "hard-ceiling", prev_yield_n, last_yield_at

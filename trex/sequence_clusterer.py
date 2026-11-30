@@ -14,7 +14,17 @@ from pathlib import Path
 
 from .foldseek_clusterer import _pdb_for_result, _record_binder_chain
 from .output_identity import chain_sequences
+from .identity import reported_binder_sequence
 from .schemas import ResultRecord
+
+
+STRICT_SEQUENCE_CLUSTER_KEY = "strict_sequence_cluster_id"
+
+
+def strict_sequence_cluster_id(record: ResultRecord) -> str | None:
+    """Read only the current derived strict-sequence cluster assignment."""
+    value = (record.bins or {}).get(STRICT_SEQUENCE_CLUSTER_KEY)
+    return value if isinstance(value, str) and value else None
 
 
 @dataclass(frozen=True)
@@ -62,15 +72,6 @@ def _clean_sequence(value: str | None) -> str | None:
         return None
     seq = "".join(ch for ch in value.upper() if ch.isalpha())
     return seq or None
-
-
-def _artifact_sequence(r: ResultRecord) -> str | None:
-    art = getattr(r, "artifacts", None) or {}
-    for key in ("binder_sequence", "sequence", "seq"):
-        seq = _clean_sequence(art.get(key))
-        if seq:
-            return seq
-    return None
 
 
 def _binder_sequence_from_pdb(
@@ -131,9 +132,9 @@ def _sequence_for_result(
             return None, None
         residues = chain_sequences(path).get(chain, ())
         return ("".join(_AA3_TO_1.get(residue, "X") for residue in residues), chain) if residues else (None, None)
-    seq = _artifact_sequence(r)
+    seq = _clean_sequence(reported_binder_sequence(r))
     if seq:
-        return seq, "artifact"
+        return seq, "reported_sequence"
     path = _pdb_for_result(r)
     if path is None:
         return None, None
@@ -194,7 +195,7 @@ def cluster_archive_sequences(
         seq, source = _sequence_for_result(r, binder_chain_id=binder_chain_id)
         if not seq:
             continue
-        if source != "artifact":
+        if source != "reported_sequence":
             n_sequence_fallback += 1
         sequences[r.result_id] = seq
 
@@ -233,7 +234,7 @@ def cluster_archive_sequences(
         )
 
     try:
-        with tempfile.TemporaryDirectory(prefix="v7_mmseqs_") as raw_tmp:
+        with tempfile.TemporaryDirectory(prefix="trex_mmseqs_") as raw_tmp:
             tmp = Path(raw_tmp)
             fasta = tmp / "strict_success.fasta"
             name_to_rid: dict[str, str] = {}
@@ -317,7 +318,7 @@ def cluster_archive_sequences(
 def apply_sequence_clusters_to_bins(
     results: list[ResultRecord],
     cluster_map: dict[str, str],
-    bin_key: str = "sequence_su",
+    bin_key: str = STRICT_SEQUENCE_CLUSTER_KEY,
 ) -> int:
     n = 0
     for r in results:

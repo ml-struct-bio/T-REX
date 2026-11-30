@@ -9,6 +9,7 @@ Usage:
 """
 
 from __future__ import annotations
+from .output_identity import structure_file
 
 import argparse
 import glob
@@ -71,14 +72,8 @@ def _chains(pdb: str, target_res_count: int | None) -> tuple[str, str] | None:
 
 
 def _pdb_for(d: dict) -> str | None:
-    a = d.get("artifacts") or {}
-    if a.get("pdb_path") and os.path.exists(a["pdb_path"]):
-        return a["pdb_path"]
-    dd = a.get("pdb_dir")
-    if dd and os.path.isdir(dd):
-        pdbs = sorted(glob.glob(dd + "/*.pdb"))
-        return pdbs[0] if pdbs else None
-    return None
+    path = structure_file(d.get("artifacts") or {})
+    return str(path) if path is not None else None
 
 
 def _is_near_miss(m: dict) -> bool:
@@ -99,7 +94,7 @@ def collect(n_per_family: int, families: list[str], target_filter: str | None,
                 d = json.loads(line)
             except Exception:
                 continue
-            fam = d.get("backend_family")
+            fam = d.get("method_family")
             if fam not in want or len(want[fam]) >= n_per_family:
                 continue
             m = d.get("metrics") or {}
@@ -122,15 +117,19 @@ def refold(pdb: str, out_dir: Path, target_res_count: int | None,
         return None
     tgt, bnd = ch
     out_dir.mkdir(parents=True, exist_ok=True)
+    # The protocol and profile this comparison has always used, now that the runner's own
+    # defaults are the campaign's (af2_refold, canonical_af2_binder_aligned).
     cmd = [
         P2_PYTHON, "-m", "trex.af2_refilter_runner",
+        "--protocol", "af2_legacy_refold", "--observation-profile", "native_af2",
         "--input-pdb", pdb, "--out-dir", str(out_dir),
         "--af2-data-dir", P2_AF2_DATA_DIR,
         "--target-chain", tgt, "--binder-chain", bnd,
         "--num-recycles", str(recycles), "--model-names", model_names,
         "--use-initial-guess", str(use_initial_guess),
     ]
-    env = dict(os.environ)
+    from .backends.process_management import worker_environment
+    env = worker_environment()  # The AF2 runner never receives credentials
     env["PYTHONPATH"] = AR_REPO + ":" + env.get("PYTHONPATH", "")
     try:
         subprocess.run(cmd, env=env, timeout=900, check=True,
@@ -153,7 +152,7 @@ def main() -> None:
     ap.add_argument("--n-per-family", type=int, default=12)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--work", type=Path, default=Path("/tmp/refilter_verify"))
-    ap.add_argument("--families", default="bindcraft,complexa_beam")
+    ap.add_argument("--families", default="complexa_beam")
     ap.add_argument("--target", default=None, help="substring filter e.g. cd45/betv1/sc2rbd")
     ap.add_argument("--recycles", type=int, default=3)
     ap.add_argument("--model-names", default="model_1_multimer_v3")

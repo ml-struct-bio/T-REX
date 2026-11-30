@@ -1,0 +1,34 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "rfdiffusion3",
+  "variants": {
+    "target_frame": {
+      "method_family": "rfdiffusion3",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "mapped target structure and hotspot conditions",
+      "outputs": "generated all-atom complexes with binder-designed sequences",
+      "mechanism": "Generate all-atom structures, followed by binder-only ProteinMPNN sequence design.",
+      "interpretation_limit": "Preserve target identity; native geometry is not confidence or affinity and requires canonical L.",
+      "source_refs": [
+        "rfdiffusion3"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "32ed937dc5b39a946be6d49f33a2d0a091bfab73ed6dc60af8ca03d3635c8ce8"
+    },
+    "structural": {
+      "method_family": "rfdiffusion3",
+      "role": "generator",
+      "knowledge_kind": "method_metadata",
+      "inputs": "mapped target structure and hotspot conditions",
+      "outputs": "generated all-atom complexes with binder-designed sequences",
+      "mechanism": "Generate all-atom structures, followed by binder-only ProteinMPNN sequence design.",
+      "interpretation_limit": "Preserve target identity; native geometry is not confidence or affinity and requires canonical L.",
+      "source_refs": [
+        "rfdiffusion3"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "32ed937dc5b39a946be6d49f33a2d0a091bfab73ed6dc60af8ca03d3635c8ce8"
+    }
+  }
+}

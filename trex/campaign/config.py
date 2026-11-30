@@ -11,14 +11,13 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 import yaml
-from yaml.constructor import ConstructorError
 
 from ..capability_registry import default_registry
-from ..resource_paths import publication_data_path
+from ..document_formats import document_schema
 from ..targets import resolve_target
 from ..validation import DEFAULT_FAMILIES
 from .models import (
-    CAMPAIGN_SCHEMA_VERSION,
+    CAMPAIGN_SCHEMA,
     BackendPaths,
     CampaignConfig,
     LLMConfig,
@@ -38,73 +37,50 @@ class ConfigError(ValueError):
     """A campaign file is invalid or cannot be resolved."""
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
-    """Safe YAML loader that rejects visually ambiguous duplicate keys."""
+class CampaignPreflightError(ConfigError):
+    """Deterministic startup failure; retrying the same input cannot fix it."""
 
 
-def _construct_unique_mapping(
-    loader: _UniqueKeyLoader,
-    node: yaml.MappingNode,
-    deep: bool = False,
-) -> dict[Any, Any]:
-    loader.flatten_mapping(node)
-    mapping: dict[Any, Any] = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
-            raise ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                f"found duplicate key {key!r}",
-                key_node.start_mark,
-            )
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
-
-
-_UniqueKeyLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_unique_mapping,
+from ..configuration_yaml import (
+    UniqueKeyLoader as _UniqueKeyLoader,
 )
 
 
 _TOP_LEVEL_KEYS = {
-    "schema_version",
+    "schema",
     "name",
     "target",
     "run",
     "llm",
     "policy",
     "memory",
+    "execution",
     "backends",
+    "variant",
 }
-_TARGET_KEYS = {"name", "asset_root", "constraint", "pdb"}
+_TARGET_KEYS = {"name", "asset_root", "constraint", "pdb", "residue_map", "scope", "msa", "ph", "mouse", "geometry"}
 _RUN_KEYS = {
     "archive_root",
     "max_wall_hours",
     "seed",
     "worker_gpus",
+    "llm_gpu",
+    "charged_worker_gpus",
     "enabled_families",
 }
-_LLM_KEYS = {"base_url", "model"}
-_MEMORY_KEYS = {"cross_campaign_path"}
+_LLM_KEYS = {"base_url", "server", "model", "profile", "binary", "timeout_s", "max_tokens",
+             "max_retries", "enable_thinking", "effort", "capture_thinking", "max_cost_usd"}
+_MEMORY_KEYS = {"cross_campaign_path", "target_context_path"}
 _POLICY_KEYS = {
+    "mode", "task_control_path",
     "critic",
     "evidence_skip",
     "exemplars",
     "foldseek_su_tm_score",
     "foldseek_collapse_tm_score",
-    "selector_quota_realization",
     "selector_mode_window_k",
-    "selector_adaptive_mode_window_k",
 }
 _BACKEND_KEYS = set(BackendPaths.__dataclass_fields__)
-_QUOTA_REALIZATIONS = {
-    "fractional_carry",
-    "deterministic_deficit",
-    "largest_remainder",
-    "stochastic",
-}
 
 
 def _absolute_path(path: Path, *, dereference: bool = True) -> Path:
@@ -218,6 +194,122 @@ def _string_tuple(
     return tuple(items)
 
 
+def _llm_gpu(run_data: Mapping[str, Any]) -> str | None:
+    """Explicit decision-LLM GPU: an index, or null for a CPU transport."""
+    if "llm_gpu" not in run_data or run_data["llm_gpu"] is None:
+        return None
+    value = run_data["llm_gpu"]
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or not str(value).strip().isdecimal():
+        raise ConfigError("run.llm_gpu must be a logical GPU index or null")
+    return str(int(str(value).strip()))
+
+
+def _policy_critic(policy_data: Mapping[str, Any]) -> bool:
+    """policy.critic: accepted only as false/0 or omitted; campaigns have no Critic role."""
+    value = policy_data.get("critic")
+    if type(value) is int and value in (0, 1):
+        # Omitted, false or 0 are accepted for compatibility.
+        policy_data = {**policy_data, "critic": bool(value)}
+    critic = _boolean(policy_data, "critic", False, "policy")
+    if critic:
+        raise ConfigError("The campaign Critic is not supported; set policy.critic=false or omit it")
+    return critic
+
+
+def _parse_llm(llm_data: Mapping[str, Any], *, base_dir: Path, run: RunConfig) -> LLMConfig:
+    """Resolve the explicit LLM transport, profile and decoding contract."""
+    from ..llm.profiles import resolve_llm
+    from ..llm.claude_cli_client import EFFORT_LEVELS, thinking_is_mandatory
+    profile = llm_data.get("profile")
+    if profile is not None and (not isinstance(profile, str) or not profile.strip()):
+        raise ConfigError("llm.profile must be a profile name or null")
+    model = llm_data.get("model")
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        raise ConfigError("llm.model must be a non-empty string")
+    explicit: dict[str, Any] = {}
+    for key, reader, default in (("timeout_s", _number, 0.0), ("max_tokens", _integer, 0),
+                                 ("max_retries", _integer, 0),
+                                 ("enable_thinking", _boolean, False),
+                                 ("capture_thinking", _boolean, False)):
+        if key in llm_data:
+            explicit[key] = reader(llm_data, key, default, "llm")
+    if "effort" in llm_data:
+        effort = llm_data["effort"]
+        if effort is not None and (not isinstance(effort, str) or not effort.strip()):
+            raise ConfigError("llm.effort must be a non-empty string or null")
+        explicit["effort"] = effort.strip() if isinstance(effort, str) else None
+    try:
+        resolved = resolve_llm(model=model.strip() if model else None,
+                               profile=profile.strip() if profile else None,
+                               explicit=explicit, campaign=True)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    provider = resolved.provider
+    base_url = llm_data.get("base_url", "")
+    if base_url not in ("", None):
+        base_url = _text(llm_data, "base_url", "", "llm")
+    else:
+        base_url = ""
+    effort = resolved.effort
+    if provider == "vllm":
+        if explicit.get("effort") is not None:
+            raise ConfigError("Qwen uses enable_thinking; set effort to null or omit it")
+        effort = None
+    max_cost_usd = llm_data.get("max_cost_usd")
+    if max_cost_usd is not None:
+        from ..execution.provider_budget import ProviderBudget
+        if not ProviderBudget._valid_cost(max_cost_usd, positive=True):
+            raise ConfigError("llm.max_cost_usd must be finite and positive")
+        if provider != "claude_cli":
+            raise ConfigError("llm.max_cost_usd currently requires Claude CLI accounting")
+    llm = LLMConfig(
+        base_url=base_url,
+        binary=_text(llm_data, "binary", "claude", "llm"),
+        timeout_s=resolved.timeout_s,
+        max_tokens=resolved.max_tokens,
+        max_retries=resolved.max_retries,
+        enable_thinking=resolved.enable_thinking,
+        effort=effort,
+        capture_thinking=resolved.capture_thinking,
+        max_cost_usd=max_cost_usd,
+        model=resolved.model,
+        profile=resolved.profile,
+        planner_temperature=resolved.planner_temperature,
+        supervisor_temperature=resolved.supervisor_temperature,
+    )
+    from ..llm.local_server import validate_server_config
+    try:
+        server = validate_server_config(llm_data.get("server", {}), base_dir=base_dir,
+                                        worker_gpus=run.worker_gpus)
+        if server and provider != "vllm":
+            raise ValueError("llm.server is only used by local Qwen")
+        if server and run.llm_gpu_declared and run.llm_gpu != server["gpu"]:
+            raise ValueError("run.llm_gpu must equal llm.server.gpu")
+        llm = replace(llm, server=server)
+        if provider == "vllm":
+            # Owned/qualified local Qwen transport: loopback endpoint only.
+            from ..llm.registry import validate_local_qwen_endpoint
+            validate_local_qwen_endpoint(llm.base_url)
+        elif llm.base_url:
+            # SDK providers use their own endpoints; a base_url passed to an SDK
+            # constructor would misroute or fail the call.
+            raise ValueError("base_url is only used by OpenAI-compatible endpoints")
+    except (ValueError, TypeError) as exc:
+        raise ConfigError(str(exc)) from exc
+    if run.llm_gpu_declared:
+        if provider == "claude_cli" and run.llm_gpu is not None:
+            raise ConfigError("Claude Code CLI uses no local GPU; set run.llm_gpu: null")
+        if provider == "vllm" and (run.llm_gpu is None or not server):
+            raise ConfigError("Local Qwen requires llm.server and run.llm_gpu equal to its GPU")
+    if llm.timeout_s <= 0 or llm.max_tokens < 1 or not 0 <= llm.max_retries <= 3:
+        raise ConfigError("llm requires positive timeout_s/max_tokens and max_retries in [0,3]")
+    if llm.effort is not None and llm.effort not in EFFORT_LEVELS:
+        raise ConfigError(f"llm.effort must be one of {EFFORT_LEVELS}")
+    if (llm.effort or llm.capture_thinking) and not (llm.enable_thinking or thinking_is_mandatory(llm.model)):
+        raise ConfigError("llm.effort/capture_thinking require enable_thinking")
+    return llm
+
+
 def _load_yaml(path: Path, source_content: bytes | None = None) -> Mapping[str, Any]:
     if source_content is None:
         try:
@@ -241,22 +333,47 @@ def parse_campaign(
     source = Path(path).expanduser().resolve()
     payload = _load_yaml(source, _source_content)
     _reject_unknown(payload, _TOP_LEVEL_KEYS, "campaign config")
-    schema = payload.get("schema_version")
-    if schema != CAMPAIGN_SCHEMA_VERSION:
+    try:
+        schema = document_schema(payload)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    if schema != CAMPAIGN_SCHEMA:
         raise ConfigError(
-            f"campaign config.schema_version must be {CAMPAIGN_SCHEMA_VERSION!r}, "
+            f"campaign config.schema must identify {CAMPAIGN_SCHEMA!r}, "
             f"got {schema!r}"
         )
     name = _text(payload, "name", source.stem, "campaign config")
     base_dir = source.parent
+    from .execution_policy import ExecutionConfig
+    try:
+        execution = ExecutionConfig.parse(payload.get("execution", {}))
+    except (ValueError, TypeError) as exc:
+        raise ConfigError(str(exc)) from exc
+    if execution.tranche_config_path is not None:
+        execution = replace(execution, tranche_config_path=str(
+            (base_dir / Path(execution.tranche_config_path).expanduser()).resolve()))
 
     target_data = _object(payload.get("target"), "target")
     _reject_unknown(target_data, _TARGET_KEYS, "target")
+    from .target_assets import parse_msa, parse_ph, parse_mouse, parse_geometry
+    try:
+        target_msa = parse_msa(target_data.get('msa'), base_dir)
+        target_ph = parse_ph(target_data.get('ph'))
+        target_mouse = parse_mouse(target_data.get('mouse'), base_dir)
+        target_geometry = parse_geometry(target_data.get('geometry'), base_dir)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     target = TargetInput(
         name=_required_text(target_data, "name", "target"),
         asset_root=_path_value(target_data, "asset_root", base_dir, "target"),
         constraint=_path_value(target_data, "constraint", base_dir, "target"),
         pdb=_path_value(target_data, "pdb", base_dir, "target"),
+        residue_map=_path_value(target_data, "residue_map", base_dir, "target"),
+        scope=(_required_text(target_data, "scope", "target") if "scope" in target_data else None),
+        msa=target_msa,
+        ph=target_ph,
+        mouse=target_mouse,
+        geometry=target_geometry,
     )
 
     run_data = _object(payload.get("run"), "run")
@@ -265,9 +382,34 @@ def parse_campaign(
         run_data, "max_wall_hours", RunConfig.max_wall_hours, "run"
     )
     seed = _integer(run_data, "seed", 0, "run")
-    worker_gpus = _string_tuple(run_data, "worker_gpus", ("1", "2", "3"), "run")
+    if "worker_gpus" not in run_data:
+        raise ConfigError("Campaign runs must declare run.worker_gpus explicitly")
+    if "llm_gpu" not in run_data:
+        raise ConfigError("Campaign runs must declare run.llm_gpu explicitly "
+                          "(null for Claude Code CLI; the Qwen server GPU otherwise)")
+    if "max_wall_hours" not in run_data:
+        raise ConfigError("Campaign runs must declare run.max_wall_hours explicitly")
+    worker_gpus = _string_tuple(run_data, "worker_gpus", RunConfig.worker_gpus, "run")
+    llm_gpu = _llm_gpu(run_data)
+    if llm_gpu is not None and llm_gpu in {str(int(w)) for w in worker_gpus if str(w).isdecimal()}:
+        raise ConfigError("run.llm_gpu must not be a worker GPU")
+    charged_worker_gpus = run_data.get("charged_worker_gpus")
+    if charged_worker_gpus is not None:
+        # worker_gpus already excludes the separate serving GPU. Never reduce
+        # the scientific denominator by excluding that GPU a second time.
+        if llm_gpu is None:
+            raise ConfigError("run.charged_worker_gpus is only for a run that reserves run.llm_gpu for a "
+                              "served model; otherwise every allocated GPU is charged")
+        if (isinstance(charged_worker_gpus, bool) or not isinstance(charged_worker_gpus, int)
+                or charged_worker_gpus != len(worker_gpus)):
+            raise ConfigError("run.charged_worker_gpus must equal len(run.worker_gpus)")
+    if execution.campaign_goal_profile == "structural_campaign":
+        from ..campaign_profiles import SIMPLE_CONTROLLER_FAMILIES
+        default_families = SIMPLE_CONTROLLER_FAMILIES
+    else:
+        default_families = DEFAULT_FAMILIES
     enabled_families = _string_tuple(
-        run_data, "enabled_families", DEFAULT_FAMILIES, "run"
+        run_data, "enabled_families", default_families, "run"
     )
     if max_wall_hours <= 0:
         raise ConfigError("run.max_wall_hours must be greater than zero")
@@ -281,57 +423,69 @@ def parse_campaign(
         seed=seed,
         worker_gpus=worker_gpus,
         enabled_families=enabled_families,
+        llm_gpu=llm_gpu,
+        llm_gpu_declared="llm_gpu" in run_data,
+        charged_worker_gpus=charged_worker_gpus,
     )
 
     llm_data = _object(payload.get("llm", {}), "llm")
     _reject_unknown(llm_data, _LLM_KEYS, "llm")
-    llm = LLMConfig(
-        base_url=_text(llm_data, "base_url", "http://127.0.0.1:12000/v1", "llm"),
-        model=_text(llm_data, "model", "vllm/Qwen/Qwen3.6-27B-FP8", "llm"),
-    )
+    llm = _parse_llm(llm_data, base_dir=base_dir, run=run)
 
     policy_data = _object(payload.get("policy", {}), "policy")
     _reject_unknown(policy_data, _POLICY_KEYS, "policy")
-    su_tm = _number(policy_data, "foldseek_su_tm_score", 0.60, "policy")
-    collapse_tm = _number(policy_data, "foldseek_collapse_tm_score", 0.60, "policy")
+    # A profile that declares Foldseek thresholds fixes both here: omitted keys take the profile's
+    # value and a disagreeing file is refused at load, matching the runtime clustering guard
+    # (trex.tick.evidence_clustering). Profiles that declare none (e.g. ``legacy``) keep the defaults.
+    from ..diversity_profile import PROFILE_THRESHOLDS
+    _profile = getattr(execution, "structural_diversity_profile", "legacy")
+    _declared = PROFILE_THRESHOLDS.get(_profile, {})
+    su_tm = _number(policy_data, "foldseek_su_tm_score", _declared.get("su", 0.60), "policy")
+    collapse_tm = _number(policy_data, "foldseek_collapse_tm_score", _declared.get("collapse", 0.60), "policy")
     if not 0 < su_tm <= 1:
         raise ConfigError("policy.foldseek_su_tm_score must be in (0, 1]")
     if not 0 < collapse_tm <= 1:
         raise ConfigError("policy.foldseek_collapse_tm_score must be in (0, 1]")
-    quota = _text(
-        policy_data, "selector_quota_realization", "fractional_carry", "policy"
-    )
-    if quota not in _QUOTA_REALIZATIONS:
-        raise ConfigError(
-            "policy.selector_quota_realization must be one of: "
-            + ", ".join(sorted(_QUOTA_REALIZATIONS))
-        )
+    if _declared and (su_tm, collapse_tm) != (_declared["su"], _declared["collapse"]):
+        raise ConfigError(f"execution.structural_diversity_profile {_profile} requires policy.foldseek_su_tm_score "
+                          f"{PROFILE_THRESHOLDS[_profile]['su']} and foldseek_collapse_tm_score "
+                          f"{PROFILE_THRESHOLDS[_profile]['collapse']}")
     mode_window = _integer(
         policy_data, "selector_mode_window_k",
         PolicyConfig.selector_mode_window_k, "policy"
     )
     if mode_window < 1:
         raise ConfigError("policy.selector_mode_window_k must be at least 1")
+    critic = _policy_critic(policy_data)
     policy = PolicyConfig(
-        critic=_boolean(policy_data, "critic", True, "policy"),
+        mode=_text(policy_data, "mode", "legacy_su", "policy"),
+        task_control_path=_path_value(policy_data, "task_control_path", base_dir, "policy"),
+        critic=critic,
         evidence_skip=_boolean(policy_data, "evidence_skip", False, "policy"),
         exemplars=_boolean(policy_data, "exemplars", True, "policy"),
         foldseek_su_tm_score=su_tm,
         foldseek_collapse_tm_score=collapse_tm,
-        selector_quota_realization=quota,
         selector_mode_window_k=mode_window,
-        selector_adaptive_mode_window_k=_boolean(
-            policy_data, "selector_adaptive_mode_window_k",
-            PolicyConfig.selector_adaptive_mode_window_k, "policy"
-        ),
     )
 
     memory_data = _object(payload.get("memory", {}), "memory")
+    if policy.mode not in {"legacy_su", "task_portfolio"}:
+        raise ConfigError("policy.mode must be legacy_su or task_portfolio")
+    if (policy.mode == "task_portfolio") != (policy.task_control_path is not None):
+        raise ConfigError("task_portfolio requires task_control_path; legacy_su must not supply it")
+    if policy.task_control_path is not None:
+        from ..tasks.control import load_control
+        try:
+            control = load_control(policy.task_control_path)
+            policy = replace(policy, task_control_sha256=control.sha256)
+        except (OSError, ValueError) as exc:
+            raise ConfigError(str(exc)) from exc
     _reject_unknown(memory_data, _MEMORY_KEYS, "memory")
     memory = MemoryConfig(
         cross_campaign_path=_path_value(
             memory_data, "cross_campaign_path", base_dir, "memory"
-        )
+        ),
+        target_context_path=_path_value(memory_data, "target_context_path", base_dir, "memory")
     )
 
     backend_data = _object(payload.get("backends", {}), "backends")
@@ -348,7 +502,15 @@ def parse_campaign(
             for key in sorted(_BACKEND_KEYS)
         }
     )
+    # The SU-only / target-goals switch; prepare materializes the selected variant.
+    from .variants import parse as parse_variant
+    try:
+        variant = parse_variant(payload.get("variant"))
+    except ValueError as exc:
+        raise ConfigError(f"campaign config.variant: {exc}") from None
     return CampaignConfig(
+        execution=execution,
+        variant=variant,
         name=name,
         target=target,
         run=run,
@@ -394,9 +556,6 @@ def _resolve_backend_environment(
     )
     assert complexa_repo is not None
     legacy_complexa_repo = choose("legacy_complexa_repo", complexa_repo)
-    bindcraft_repo = choose("bindcraft_repo", external_root / "BindCraft")
-    assert bindcraft_repo is not None
-    boltzgen_repo = choose("boltzgen_repo", external_root / "BoltzGen")
     foldseek = shutil.which("foldseek")
     mmseqs = shutil.which("mmseqs")
     values = {
@@ -407,28 +566,14 @@ def _resolve_backend_environment(
         "complexa_python": choose(
             "complexa_python", complexa_repo / ".venv" / "bin" / "python"
         ),
-        "bindcraft_repo": bindcraft_repo,
-        "bindcraft_env": choose("bindcraft_env", bindcraft_repo / ".venv"),
-        "boltzgen_repo": boltzgen_repo,
-        "boltzgen_binary": choose(
-            "boltzgen_binary",
-            boltzgen_repo / ".venv" / "bin" / "boltzgen",
-        ),
-        "boltzgen_cache": choose(
-            "boltzgen_cache", external_root / "checkpoints" / "boltzgen"
-        ),
         "foldseek_binary": choose(
             "foldseek_binary", Path(foldseek) if foldseek else None
         ),
         "mmseqs_binary": choose("mmseqs_binary", Path(mmseqs) if mmseqs else None),
-        "qwen_model_path": choose("qwen_model_path"),
-        "qwen_model_manifest": choose(
-            "qwen_model_manifest",
-            publication_data_path(
-                repo_root, "config/trex/qwen3_6_27b_fp8_model_manifest.json"
-            ),
-        ),
     }
+    # The local Qwen model identity comes only from llm.server.
+    if supplied["qwen_model_path"] is not None or supplied["qwen_model_manifest"] is not None:
+        raise ConfigError("backends.qwen_model_path/qwen_model_manifest are not supported; declare the local Qwen model under llm.server")
     if config.target.asset_root is None:
         raw_asset_root = os.environ.get("TREX_TARGET_ASSET_ROOT", "").strip()
         if raw_asset_root:
@@ -456,6 +601,7 @@ def _effective_families(
         for family in requested
         if registry.get(family) is not None
         and registry.get(family).outputs_diagnostic_only  # type: ignore[union-attr]
+        and registry.get(family).role != "refilter"  # type: ignore[union-attr]
     ]
     notes: list[str] = []
     if diagnostic and "structure_refilter" not in effective:
@@ -485,7 +631,18 @@ def load_campaign(path: Path | str) -> ResolvedCampaign:
             target_config=config.target.constraint,
             target_pdb=config.target.pdb,
         )
-        effective, notes = _effective_families(config.run.enabled_families)
+        from ..target_context import environment_for_context
+        environment_for_context(config.memory.target_context_path, target)
+        requested = config.run.enabled_families
+        if config.execution.require_esmfold2 and "esmfold2_full" not in requested:
+            requested = (*requested, "esmfold2_full")
+        effective, notes = _effective_families(requested)
+        registry = default_registry()
+        unknown_timeouts = sorted(family for family in config.execution.worker_timeout_s
+                                  if registry.get(family) is None)
+        if unknown_timeouts:
+            raise ConfigError("execution.worker_timeout_s contains unknown family(s): "
+                              + ", ".join(unknown_timeouts))
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
     return ResolvedCampaign(

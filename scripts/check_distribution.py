@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
-"""Reject private runtime files and external checkouts in built distributions."""
+"""Check built distributions: no private runtime files or external checkouts, and nothing missing.
+
+The wheel must ship every packaged data file under ``trex/data``. The source distribution must
+be a usable source tree: the backend plugins, ``uv.lock``, the packaged data and every test
+file and fixture, not only the ``*.py`` modules.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 from pathlib import Path, PurePosixPath
+import subprocess
 import tarfile
 import zipfile
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+#: Source-tree paths whose files each distribution must contain (relative to the repository root).
+WHEEL_REQUIRED = ("trex/data",)
+SDIST_REQUIRED = ("LICENSE", "uv.lock", "plugins", "trex/data", "trex/tests")
+#: Local outputs that are never part of a distribution (when the source tree is not a Git checkout).
+_LOCAL_OUTPUTS = {"__pycache__", ".pytest_cache", "build", "dist"}
 
 
 def unexpected_members(names: list[str], *, wheel: bool) -> list[str]:
@@ -20,7 +33,7 @@ def unexpected_members(names: list[str], *, wheel: bool) -> list[str]:
             or ".." in parts
             or any(part in {".git", "__pycache__", "slurm_logs", "internal", "audit", "reviews"}
                    or part.startswith(".venv") for part in parts)
-            or (path.name.startswith(".env") and path.name != ".env.example")
+            or path.name.startswith(".env")
             or path.suffix in {".pyc", ".pyo"}
         )
         external_checkout = (
@@ -33,7 +46,31 @@ def unexpected_members(names: list[str], *, wheel: bool) -> list[str]:
     return unexpected
 
 
-def check_distribution(path: Path) -> dict[str, object]:
+def source_files(root: Path, paths: tuple[str, ...]) -> list[str]:
+    """Files under ``paths``: the tracked files of a Git checkout, else every file on disk."""
+    if (root / ".git").exists():
+        listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *paths],
+                                check=True, capture_output=True, text=True).stdout
+        return sorted(name for name in listed.split("\0") if name)
+    found = []
+    for path in paths:
+        source = root / path
+        candidates = [source] if source.is_file() else sorted(source.rglob("*"))
+        for candidate in candidates:
+            relative = candidate.relative_to(root)
+            if (candidate.is_file() and candidate.suffix not in {".pyc", ".pyo"}
+                    and not _LOCAL_OUTPUTS.intersection(relative.parts)
+                    and not any(part.endswith(".egg-info") for part in relative.parts)):
+                found.append(relative.as_posix())
+    return found
+
+
+def missing_members(names: list[str], required: list[str]) -> list[str]:
+    present = set(names)
+    return [name for name in required if name not in present]
+
+
+def check_distribution(path: Path, *, required: list[str] | None = None) -> dict[str, object]:
     wheel = path.suffix == ".whl"
     if wheel:
         with zipfile.ZipFile(path) as archive:
@@ -48,18 +85,26 @@ def check_distribution(path: Path) -> dict[str, object]:
     unexpected = unexpected_members(names, wheel=wheel)
     if unexpected:
         raise ValueError(f"{path.name}: unexpected distribution files: {unexpected}")
-    return {"file": path.name, "members": len(names), "bytes": path.stat().st_size}
+    missing = missing_members(names, required or [])
+    if missing:
+        raise ValueError(f"{path.name}: missing distribution files: {missing}")
+    return {"file": path.name, "members": len(names), "required_present": len(required or []),
+            "bytes": path.stat().st_size}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist-dir", type=Path, required=True)
+    parser.add_argument("--repo", type=Path, default=REPOSITORY_ROOT,
+                        help="source tree the distributions were built from (default: this checkout)")
     args = parser.parse_args()
     wheels = list(args.dist_dir.glob("*.whl"))
     sources = list(args.dist_dir.glob("*.tar.gz"))
     if len(wheels) != 1 or len(sources) != 1:
         parser.error("expected exactly one wheel and one source distribution")
-    reports = [check_distribution(path) for path in wheels + sources]
+    root = args.repo.resolve()
+    reports = [check_distribution(wheels[0], required=source_files(root, WHEEL_REQUIRED)),
+               check_distribution(sources[0], required=source_files(root, SDIST_REQUIRED))]
     print(json.dumps({"ok": True, "distributions": reports}, sort_keys=True))
     return 0
 

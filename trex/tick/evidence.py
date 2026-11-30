@@ -1,29 +1,21 @@
 """Pure evidence reduction for one live campaign tick.
 
 Clustering is performed by :mod:`trex.tick.evidence_clustering`; this module
-turns those bins plus execution history into an ``EvidenceSummary`` and an
-optional production-panel snapshot.  It performs no archive writes.
+turns those bins plus execution history into an ``EvidenceSummary``. It performs
+no archive writes.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, field
 from typing import Any
 
-from ..evidence.attribution import is_canonical_su_record
-from ..evidence_reducer import reduce_evidence
-from ..planner import diagnostic_driver_tldr
-from ..schemas import (
-    ActionCandidate,
-    EvidenceSummary,
-    HypothesisCard,
-    LLMHealthSummary,
-    PanelSelection,
-    ResultRecord,
-    RouteHealthSummary,
-    TargetConstraint,
-)
+from ..evidence.attribution import is_canonical_su_record, is_near_miss_credit
+from ..diversity_profile import tm06_only
+from ..evidence_reducer import near_miss_pool_key, reduce_evidence
+from ..schemas import ActionCandidate, EvidenceSummary, HypothesisCard, ResultRecord, TargetConstraint
 from ..success_criteria import is_near_miss
+from ..sequence_clusterer import STRICT_SEQUENCE_CLUSTER_KEY, strict_sequence_cluster_id
 from .evidence_clustering import ResultClusteringResult
 
 
@@ -48,20 +40,24 @@ class EvidenceAssemblyRequest:
     clustering: ResultClusteringResult
     window_size: int
     worker_wall_gpu_count: int
-    planner_model: str
     enable_exemplars: bool
-    route_health_summary: RouteHealthSummary
-    recent_fallback_rate: float
     charged_gpu_count: float | None
     charged_gpu_h_total: float | None
     charged_gpu_h_recent: float | None
     charged_gpu_h_scope: str
     recent_ticks_history: list[dict[str, Any]]
-    diagnostic_chain_backlog: dict[str, Any]
-    llm_health: LLMHealthSummary
-    pending_family_load: dict[str, Any]
-    dispatch_realization: dict[str, Any]
     execution_realization: dict[str, Any]
+    evaluation_state: dict[str, Any] = field(default_factory=dict)
+    # Whole-archive invalid finals by rejection label and by family. Defaulted (empty) for
+    # callers without a tranche ledger.
+    invalid_final_health: dict[str, Any] = field(default_factory=dict)
+    evaluation_policy: object | None = None
+    # Wall-clock recent window (hours) and its worker-wall GPU-h; None = record window.
+    recent_window_h: float | None = None
+    recent_allocated_worker_gpu_h: float | None = None
+    archive_id: str | None = None
+    source_result_refs: dict = field(default_factory=dict)
+    recent_window: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -69,11 +65,11 @@ class EvidenceAssemblyResult:
     """Evidence records and stable counters used by user-facing summaries."""
 
     evidence: EvidenceSummary
-    production_panel_record: PanelSelection | None
     all_result_count: int
     window_result_count: int
     strict_total: int
     strict_window: int
+    family_signals: dict = field(default_factory=dict)
 
 
 def _su_bin_key(result: ResultRecord) -> str | None:
@@ -84,12 +80,75 @@ def _su_bin_key(result: ResultRecord) -> str | None:
 def _tick_to_int(tick_id: str | None) -> int | None:
     if not tick_id:
         return None
-    if tick_id.startswith("v7r") and tick_id[3:].isdigit():
-        return int(tick_id[3:])
+    # Reviews and checkpoints carry the controller round.
+    tick_id = tick_id.removesuffix("_control")
+    for prefix in ("checkpoint", "tick"):
+        if tick_id.startswith(prefix) and tick_id[len(prefix):].isdigit():
+            return int(tick_id[len(prefix):])
     if tick_id.startswith("t_") and tick_id[2:].isdigit():
         return int(tick_id[2:])
     if tick_id.isdigit():
         return int(tick_id)
+    return None
+
+
+def _anchor_observed_tick(prior_evidence, *, anchor_gpu_h: float, current_tick: int,
+                          founder_tick: int) -> int:
+    """The evidence tick that first observed the record anchor of ``gpu_h_since_last_su``.
+
+    The anchor is the completed worker GPU-h, in archive order, through the last strict record
+    that founded a new structural cluster. That record's tick_id is the tick that launched it; its
+    result is observed one or more ticks later. The observing tick is the
+    earliest prior evidence whose ``recorded_gpu_h_total`` (the same sum over the same target's
+    results) covers the anchor; if none does, this tick observed it. ``prior_evidence`` is the
+    target's history in archive order, which is tick order: one decision call runs at a time and
+    the round number resumes from the archive. Collection-time windows are selected separately.
+    Used for a history without recorded anchors, and for an anchor that is older than the
+    previous row's recorded anchor (``_recorded_anchor_tick``)."""
+    for previous in prior_evidence:
+        total = getattr(previous, "recorded_gpu_h_total", None)
+        if total is None:
+            # A row without recorded_gpu_h_total (a hand-built row, or an archive that does not
+            # record it; the field is required, so current archives carry it) cannot say
+            # whether it had observed the record: count from the founder record's own tick_id,
+            # its launch tick.
+            return founder_tick
+        if float(total) >= anchor_gpu_h - 1e-9:
+            tick = _tick_to_int(getattr(previous, "tick_id", None))
+            return founder_tick if tick is None else tick
+    return current_tick
+
+
+def _recorded_anchor_tick(prior_evidence, anchor_result_id: str, results, *, current_tick: int) -> int | None:
+    """The evidence tick that first observed ``anchor_result_id`` as the record anchor.
+
+    Proton blinding withholds lambda>0 L rows and reveals them later at their earlier archive
+    position, so an earlier tick's GPU-h total does not show which records it saw. Each evidence row
+    records its anchor (``su_anchor_result_id``) and the tick that first observed it
+    (``su_anchor_tick``): the earliest prior row with the same anchor gives that tick (its own tick
+    when it recorded none). An anchor no prior row recorded is placed, in this tick's archive order
+    (``results``, the list the anchor was found in), against the anchor P the previous row recorded:
+    (a) after P (a newly archived founder, or one revealed after P): this tick first observes it;
+    also when P is not in ``results`` (e.g. withheld again), as it cannot be placed: newer.
+    (b) before P (a reclustering merge made an older record the archive-last founder): an earlier
+    tick observed it. None: the caller dates it by GPU-h coverage, as gpu_h_since_last_su measures
+    it (exact without blinding; a blinded older record revealed now may be dated too early).
+    (c) no P (before any SU, or a previous row that recorded no anchor): this tick when every prior row
+    records an anchor tick; else None and the caller keeps the GPU-h coverage rule."""
+    for previous in prior_evidence:
+        if getattr(previous, "su_anchor_result_id", None) == anchor_result_id:
+            tick = getattr(previous, "su_anchor_tick", None)
+            return tick if tick is not None else _tick_to_int(getattr(previous, "tick_id", None))
+    previous_anchor = getattr(prior_evidence[-1], "su_anchor_result_id", None) if prior_evidence else None
+    if previous_anchor is not None:
+        position: dict[str, int] = {}
+        for index, result in enumerate(results):
+            position.setdefault(result.result_id, index)
+        if previous_anchor in position and position[anchor_result_id] < position[previous_anchor]:
+            return None  # (b)
+        return current_tick  # (a)
+    if all(getattr(previous, "su_anchor_tick", None) is not None for previous in prior_evidence):
+        return current_tick
     return None
 
 
@@ -100,7 +159,9 @@ def assemble_tick_evidence(
 
     results = request.results
     clustering = request.clustering
-    window_results = results[-request.window_size:]
+    from ..evidence.recent_window import select, new_su
+    window_results = (select(results,request.recent_window,request.spawning_actions)
+                      if request.recent_window is not None else results[len(results)-request.window_size:])
 
     def is_strict(result: ResultRecord) -> bool:
         return is_canonical_su_record(result, request.spawning_actions)
@@ -120,7 +181,7 @@ def assemble_tick_evidence(
             for result in records
             if is_strict(result)
             for value in [
-                result.bins.get("sequence_su") if result.bins else None
+                strict_sequence_cluster_id(result)
             ]
             if value
         }
@@ -150,45 +211,52 @@ def assemble_tick_evidence(
         else None
     )
 
-    near_miss_bins: set[str] = set()
-    for result in window_results:
-        if result.exit_status != "ok" or not is_near_miss(result.metrics):
-            continue
+    tm06 = tm06_only()
+
+    def near_miss_key(result: ResultRecord) -> str:
         bins = result.bins or {}
-        near_miss_bins.add(
+        if tm06:
+            # Dedup inside the near-miss pool only.
+            return near_miss_pool_key(result, clustering.near_miss_cluster_by_result_id)
+        return (
             bins.get("foldseek_near_miss")
             or bins.get("foldseek")
             or bins.get("refilter_source")
             or result.result_id
         )
-    near_miss_count = len(near_miss_bins)
 
-    panel_ready_bins: dict[str, set[str]] = {}
-    for result in results:
-        if not result.panel_ready or not result.bins:
-            continue
-        for bin_name, bin_value in result.bins.items():
-            if bin_name in {
-                "foldseek_su",
-                "sequence_su",
-                "foldseek_near_miss",
-            }:
-                continue
-            panel_ready_bins.setdefault(bin_name, set()).add(bin_value)
-    panel_ready_bins_covered = sum(
-        len(bin_values) for bin_values in panel_ready_bins.values()
-    )
+    window_near_miss = [result for result in window_results if is_near_miss_credit(result)]
+    near_miss_count = len({near_miss_key(result) for result in window_near_miss})
+    # The cumulative near-miss rows/clusters beside the windowed cluster count.
+    total_near_miss = [result for result in results if is_near_miss_credit(result)]
+    near_miss_clusters_total = len({near_miss_key(result) for result in total_near_miss})
 
     run_su_count = len(su_bins(results))
-    pre_window_results = (
-        results[:-request.window_size]
-        if len(results) > request.window_size
-        else []
-    )
+    window_ids = {r.result_id for r in window_results}
+    pre_window_results = ([r for r in results if r.result_id not in window_ids]
+                          if request.recent_window is not None else
+                          results[:len(results)-request.window_size] if len(results)>request.window_size else [])
     run_su_count_delta = max(
         0,
         run_su_count - len(su_bins(pre_window_results)),
     )
+    # An untrusted SU pass (failed, partial coverage) is unknown, not
+    # zero. The last trusted evidence is carried forward and marked as such.
+    previous_evidence = request.prior_evidence[-1] if request.prior_evidence else None
+    strict_now = strict_records(results)
+    if all(_su_bin_key(result) is not None for result in strict_now):
+        su_basis = "trusted"           # no strict record (SU is 0), or every one has its SU key
+    elif clustering.foldseek_su_status == "disabled":
+        su_basis = "disabled"          # no SU pass configured: no SU credit
+    else:
+        su_basis = "carried_forward" if previous_evidence is not None else "untrusted_no_prior"
+    su_carried = False
+    if su_basis == "carried_forward":
+        # The keyed records give a lower bound; a count above the previous one is new SU.
+        previous_su = int(previous_evidence.run_su_count or 0)
+        su_carried = run_su_count <= previous_su
+        run_su_count = max(previous_su, run_su_count)
+        run_su_count_delta = 0 if su_carried else run_su_count_delta
 
     strict_su_window_counts: dict[str, int] = {}
     for result in strict_records(window_results):
@@ -218,7 +286,7 @@ def assemble_tick_evidence(
         sequence_binned_count = sum(
             1
             for result in strict_records(results)
-            if result.bins and result.bins.get("sequence_su")
+            if strict_sequence_cluster_id(result)
         )
         sequence_has_full_coverage = (
             sequence_binned_count == len(clustering.strict_result_ids)
@@ -237,18 +305,18 @@ def assemble_tick_evidence(
                 structure_sequence_pairs = {
                     (
                         (result.bins or {}).get("foldseek_su"),
-                        (result.bins or {}).get("sequence_su"),
+                        strict_sequence_cluster_id(result),
                     )
                     for result in strict_records(results)
                     if (result.bins or {}).get("foldseek_su")
-                    and (result.bins or {}).get("sequence_su")
+                    and strict_sequence_cluster_id(result)
                 }
                 joint_struct_seq_unique_count = len(structure_sequence_pairs)
 
         sequence_window_counts: dict[str, int] = {}
         for result in strict_records(window_results):
             sequence_bin = (
-                result.bins.get("sequence_su") if result.bins else None
+                strict_sequence_cluster_id(result)
             )
             if sequence_bin:
                 sequence_window_counts[sequence_bin] = (
@@ -269,74 +337,11 @@ def assemble_tick_evidence(
                 / max(1, sequence_binned_window_count)
             )
 
-    production_panel_status = "not_run"
-    production_panel_value: float | None = None
-    production_panel_selected_ids: list[str] = []
-    production_panel_diversity_bins: dict[str, int] = {}
-    production_panel_gap_reasons: list[str] = []
-    production_near_miss_ids: list[str] = []
-    production_panel_record: PanelSelection | None = None
-    panel_dedup_trusted = (
-        clustering.foldseek_su_status in {"ok", "cached_ok"}
-        and clustering.foldseek_su_coverage is not None
-        and clustering.foldseek_su_coverage >= 0.999
-    )
-    try:
-        from ..panel import (
-            ProductionPanelConfig,
-            best_near_miss_backups,
-            select_production_panel,
-        )
-
-        panel_config = ProductionPanelConfig(
-            K=request.target.panel_size_K,
-            require_trusted_structure_bin=True,
-        )
-        production_panel_record = select_production_panel(
-            results if panel_dedup_trusted else [],
-            cfg=panel_config,
-            panel_id=f"panel_snapshot_{request.tick_id}",
-        )
-        production_panel_selected_ids = list(production_panel_record.selected_ids)
-        production_panel_value = production_panel_record.panel_value
-        production_panel_diversity_bins = dict(
-            production_panel_record.diversity_bins
-        )
-        production_panel_gap_reasons = list(
-            production_panel_record.hard_gate_failures
-        )
-        production_near_miss_ids = best_near_miss_backups(
-            results,
-            K=min(4, request.target.panel_size_K),
-            require_structure_artifact=panel_config.require_structure_artifact,
-        )
-        if clustering.strict_result_ids and not panel_dedup_trusted:
-            production_panel_status = "degraded_untrusted_structure_dedup"
-            dedup_reason = (
-                "untrusted_structure_dedup:"
-                f"status={clustering.foldseek_su_status},"
-                f"coverage={clustering.foldseek_su_coverage}"
-            )
-            production_panel_gap_reasons.insert(0, dedup_reason)
-            production_panel_record = replace(
-                production_panel_record,
-                hard_gate_failures=[
-                    dedup_reason,
-                    *production_panel_record.hard_gate_failures,
-                ],
-            )
-        else:
-            production_panel_status = (
-                "ok" if production_panel_selected_ids else "no_eligible_strict"
-            )
-    except Exception as exc:  # noqa: BLE001
-        production_panel_status = f"failed:{type(exc).__name__}"
-        production_panel_gap_reasons = [str(exc)[:200]]
-
-    worker_gpu_h_total = sum(result.gpu_h for result in results)
+    recorded_gpu_h_total = sum(result.gpu_h for result in results)
     scientific_su_seen: set[str] = set()
     scientific_su_hwm_gpu_h = 0.0
     hwm_tick = 0
+    su_anchor_result_id = None  # The archive-last founder, the record of scientific_su_hwm_gpu_h
     cumulative_gpu_h = 0.0
     for result in results:
         cumulative_gpu_h += float(result.gpu_h or 0.0)
@@ -348,6 +353,7 @@ def assemble_tick_evidence(
         scientific_su_seen.add(su_key)
         scientific_su_hwm_gpu_h = cumulative_gpu_h
         hwm_tick = _tick_to_int(result.tick_id) or hwm_tick
+        su_anchor_result_id = result.result_id
 
     previous_run_su_hwm = max(
         (
@@ -363,7 +369,7 @@ def assemble_tick_evidence(
     run_su_hwm = max(previous_run_su_hwm, run_su_count)
     run_su_hwm_delta = max(0, run_su_hwm - previous_run_su_hwm)
     worker_wall_gpu_count = float(max(1, int(request.worker_wall_gpu_count or 3)))
-    worker_wall_gpu_h_total = max(
+    allocated_worker_gpu_h_total = max(
         0.0,
         float(request.elapsed_wall_h or 0.0) * worker_wall_gpu_count,
     )
@@ -379,29 +385,72 @@ def assemble_tick_evidence(
         )
     )
     if hwm_advanced_this_tick:
-        scientific_su_hwm_gpu_h = worker_gpu_h_total
-        hwm_tick = request.tick_id_int
+        scientific_su_hwm_gpu_h = recorded_gpu_h_total
+    inflight_gpu_h = max(0.0, request.inflight_gpu_h)
     dry_gpu_h_total = (
-        worker_gpu_h_total
+        recorded_gpu_h_total
         if new_scientific_su_this_tick
-        else worker_gpu_h_total + max(0.0, request.inflight_gpu_h)
+        else recorded_gpu_h_total + inflight_gpu_h
     )
     gpu_h_since_last_su = max(
         0.0,
         dry_gpu_h_total - scientific_su_hwm_gpu_h,
     )
-    ticks_since_last_su = max(0, request.tick_id_int - hwm_tick)
+    # The tick count uses the GPU-h anchor above, counted from the evidence tick that first
+    # observed it. A rise of the high-water mark resets both at this tick only. Before any SU both
+    # count from the run start (0 GPU-h, tick 0). That tick is read from the anchor each earlier
+    # evidence row recorded (proton blinding can reveal a row later at an earlier archive position):
+    # a recovery to an anchor recorded before counts from its recorded tick. A record no earlier
+    # row recorded counts from this tick when it follows the previous row's anchor in archive order
+    # (newly archived or revealed), and from the tick whose GPU-h total covers it when it precedes
+    # it (a merge made an older record the archive-last founder, as gpu_h counts from it). A
+    # history without recorded anchors keeps the GPU-h coverage rule. A row revealed before the
+    # founder in archive order changes neither field's anchor.
+    if hwm_advanced_this_tick:
+        su_tick = request.tick_id_int
+    elif scientific_su_seen:
+        su_tick = _recorded_anchor_tick(request.prior_evidence, su_anchor_result_id, results,
+                                        current_tick=request.tick_id_int)
+        if su_tick is None:
+            su_tick = _anchor_observed_tick(request.prior_evidence, anchor_gpu_h=scientific_su_hwm_gpu_h,
+                                            current_tick=request.tick_id_int, founder_tick=hwm_tick)
+    else:
+        su_tick = 0
+    ticks_since_last_su = max(0, request.tick_id_int - su_tick)
+    su_anchor_tick = su_tick
+    if su_carried:
+        # Without SU keys for every strict record the high-water mark cannot be located
+        # in this tick's records; advance the previous values by this tick's work.
+        # (completed + in-flight now) - (completed + in-flight then), so a job in
+        # flight at the previous tick is not counted again when it completes.
+        previous_tick = _tick_to_int(previous_evidence.tick_id)
+        gpu_h_since_last_su = (float(previous_evidence.gpu_h_since_last_su or 0.0)
+                               + max(0.0, recorded_gpu_h_total + inflight_gpu_h
+                                     - float(previous_evidence.recorded_gpu_h_total or 0.0)
+                                     - float(previous_evidence.inflight_gpu_h or 0.0)))
+        ticks_since_last_su = (int(previous_evidence.ticks_since_last_su or 0)
+                               + max(0, request.tick_id_int - (previous_tick or request.tick_id_int)))
+        su_anchor_result_id = getattr(previous_evidence, "su_anchor_result_id", None)  # Carried too
+        su_anchor_tick = getattr(previous_evidence, "su_anchor_tick", None)
 
+    family_signals = {}
     evidence = reduce_evidence(
+        _family_signals_out=family_signals,
+        archive_id=request.archive_id,
+        source_result_refs=request.source_result_refs,
+        policy=request.evaluation_policy,
+        recent_allocated_worker_gpu_h=(request.recent_allocated_worker_gpu_h if request.recent_allocated_worker_gpu_h is not None
+                                 else 0. if request.recent_window is not None else None),
         tick_id=request.tick_id,
         target_id=request.target.target_id,
         target_class=request.target.target_class,
         elapsed_wall_h=request.elapsed_wall_h,
         remaining_wall_h=request.remaining_wall_h,
         pending_children=request.pending_children,
-        worker_gpu_h_total=worker_gpu_h_total,
+        execution_realization=request.execution_realization,
+        recorded_gpu_h_total=recorded_gpu_h_total,
         worker_wall_gpu_count=worker_wall_gpu_count,
-        worker_wall_gpu_h_total=worker_wall_gpu_h_total,
+        allocated_worker_gpu_h_total=allocated_worker_gpu_h_total,
         run_su_hwm=run_su_hwm,
         run_su_hwm_delta=run_su_hwm_delta,
         gpu_h_since_last_su=gpu_h_since_last_su,
@@ -413,28 +462,13 @@ def assemble_tick_evidence(
         duplicate_fraction=duplicate_fraction,
         near_miss_count=near_miss_count,
         top_bin_share=top_bin_share,
-        panel_ready_count=sum(1 for result in results if result.panel_ready),
-        panel_ready_bins_covered=panel_ready_bins_covered,
-        llm_model=request.planner_model,
+
         spawning_actions=request.spawning_actions,
-        route_health_summary=request.route_health_summary,
-        recent_fallback_rate=request.recent_fallback_rate,
         enable_exemplars=request.enable_exemplars,
         foldseek_su_status=clustering.foldseek_su_status,
         foldseek_su_coverage=clustering.foldseek_su_coverage,
         strict_su_top_bin_share=strict_su_top_bin_share,
-        strict_su_tm08_status=clustering.strict_su_tm08_status,
-        strict_su_tm08_coverage=clustering.strict_su_tm08_coverage,
-        strict_su_tm08_recent_count=clustering.strict_su_tm08_recent_count,
-        strict_su_live_recent_count=clustering.strict_su_live_recent_count,
-        strict_su_tm08_delta_vs_live=clustering.strict_su_tm08_delta_vs_live,
-        strict_su_tm08_live_split_ratio=(
-            clustering.strict_su_tm08_live_split_ratio
-        ),
-        strict_su_tm05_recent_count=clustering.strict_su_tm05_recent_count,
-        strict_su_tm08_delta_vs_tm05=clustering.strict_su_tm08_delta_vs_tm05,
-        strict_su_tm08_split_ratio=clustering.strict_su_tm08_split_ratio,
-        strict_su_tm08_result_scope=clustering.strict_su_tm08_result_scope,
+        clustering_receipts=clustering.clustering_receipts,
         structure_dedup_scope=clustering.structure_dedup_scope,
         structure_dedup_fallback_count=clustering.structure_dedup_fallback_count,
         foldseek_archive_status=clustering.foldseek_archive_status,
@@ -462,12 +496,6 @@ def assemble_tick_evidence(
         charged_gpu_h_total=request.charged_gpu_h_total,
         charged_gpu_h_recent=request.charged_gpu_h_recent,
         charged_gpu_h_scope=request.charged_gpu_h_scope,
-        production_panel_status=production_panel_status,
-        production_panel_value=production_panel_value,
-        production_panel_selected_ids=production_panel_selected_ids,
-        production_panel_diversity_bins=production_panel_diversity_bins,
-        production_panel_gap_reasons=production_panel_gap_reasons,
-        production_near_miss_ids=production_near_miss_ids,
         hypotheses=request.hypotheses,
     )
     evidence = replace(
@@ -477,20 +505,37 @@ def assemble_tick_evidence(
             if request.recent_ticks_history
             else evidence.recent_ticks_history
         ),
-        diagnostic_chain_backlog=request.diagnostic_chain_backlog,
-        llm_health=request.llm_health,
-        pending_family_load=request.pending_family_load,
-        dispatch_realization=request.dispatch_realization,
-        execution_realization=request.execution_realization,
-        diagnostic_driver_tldr=diagnostic_driver_tldr(evidence),
+
+        invalid_final_health=request.invalid_final_health,
+        evaluation_state=request.evaluation_state,
+        recent_window_size=request.window_size,
+        recent_window_records=len(window_results),
+        near_miss_rows_recent=len(window_near_miss),
+        near_miss_rows_total=len(total_near_miss),
+        near_miss_clusters_total=near_miss_clusters_total,
+        su_basis=su_basis,
+        inflight_gpu_h=inflight_gpu_h,
+        su_anchor_result_id=su_anchor_result_id,  # never shown to an LLM
+        su_anchor_tick=su_anchor_tick,
+        recent_window_h=request.recent_window_h,
+        recent_allocated_worker_gpu_h=request.recent_allocated_worker_gpu_h,
     )
+    if request.recent_window is not None:
+        delta = new_su(results,request.recent_window,request.spawning_actions,
+                       su_status=clustering.foldseek_su_status)
+        denominator = request.recent_allocated_worker_gpu_h
+        evidence = replace(evidence,route_ledger={'recent_window':dict(request.recent_window)},
+            run_su_count_delta=delta,
+            su_per_gpu_h_recent=(delta/denominator if delta is not None and denominator is not None and denominator>0 else None),
+            run_su_per_charged_gpu_h_recent=(delta/request.charged_gpu_h_recent if delta is not None
+                and request.charged_gpu_h_recent is not None and request.charged_gpu_h_recent>0 else None))
     return EvidenceAssemblyResult(
         evidence=evidence,
-        production_panel_record=production_panel_record,
         all_result_count=len(results),
         window_result_count=len(window_results),
         strict_total=strict_total,
         strict_window=strict_window,
+        family_signals=family_signals,
     )
 
 

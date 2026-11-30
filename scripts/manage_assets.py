@@ -336,58 +336,17 @@ def fetch_drive(
     import_zip(root, download, components)
 
 
-def verify_bindcraft(manifest: dict, python: Path) -> None:
-    """Read installed metadata and hash package weights without loading models."""
-    component = selected_components(manifest, ["colabdesign_bindcraft"])[
-        "colabdesign_bindcraft"
-    ]
-    result = subprocess.run(
-        [
-            str(python),
-            "-I",
-            "-c",
-            "import json; from importlib.metadata import distribution; "
-            "d = distribution('colabdesign'); "
-            "print(json.dumps({'version': d.version, "
-            "'site': str(d.locate_file(''))}))",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
-    installed = json.loads(result.stdout)
-    if installed["version"] != component["package_version"]:
-        raise ValueError(
-            f"ColabDesign version: expected {component['package_version']}, "
-            f"got {installed['version']}"
-        )
-    prefix = "checkpoints/colabdesign_bindcraft/"
-    files = [
-        {**entry, "path": entry["path"].removeprefix(prefix)}
-        for entry in component["files"]
-        if entry["path"].startswith(prefix + "colabdesign/")
-    ]
-    if not files:
-        raise ValueError("Manifest has no ColabDesign package weights")
-    verify(Path(installed["site"]), {"installed_colabdesign_weights": {"files": files}})
-    print(
-        "Installed package weights match. Backend dependencies/inference are separate checks."
-    )
-
-
 def configure(
     root: Path,
     manifest: dict,
     complexa: Path,
     community: Path,
-    bindcraft: Path,
     env_out: Path,
 ) -> None:
     """Connect asset files to existing backend checkouts; no environment installs."""
-    required = ("complexa", "af2", "proteinmpnn", "boltzgen", "qwen", "targets")
+    required = ("complexa", "af2", "proteinmpnn", "qwen", "targets")
     components = selected_components(manifest, list(required))
-    for path in (complexa, community, bindcraft):
+    for path in (complexa, community):
         if not path.is_dir():
             raise ValueError(f"Backend checkout does not exist: {path}")
     verify(root, components)
@@ -404,7 +363,6 @@ def configure(
                     repo / "community_models/ckpts/AF2" / basename
                     for repo in (complexa, community)
                 ]
-                destinations.append(bindcraft / "params" / basename)
             elif name == "proteinmpnn" and basename.endswith(".pt"):
                 destinations = [
                     repo
@@ -418,7 +376,7 @@ def configure(
                 else:
                     if not any(
                         dest.parent.resolve().is_relative_to(checkout)
-                        for checkout in (complexa, community, bindcraft)
+                        for checkout in (complexa, community)
                     ):
                         raise ValueError(
                             f"Backend asset destination escapes checkouts: {dest}"
@@ -432,8 +390,6 @@ def configure(
         "TREX_TARGET_ASSET_ROOT": root / "targets",
         "TREX_COMPLEXA_REPO": complexa,
         "TREX_LEGACY_COMPLEXA_REPO": community,
-        "TREX_BINDCRAFT_REPO": bindcraft,
-        "TREX_BOLTZGEN_CACHE": root / "checkpoints/boltzgen",
         "TREX_QWEN_MODEL_PATH": root / "checkpoints/Qwen3.6-27B-FP8",
         "TREX_MODEL_MANIFEST": REPO / "config/trex/qwen3_6_27b_fp8_model_manifest.json",
     }
@@ -475,11 +431,6 @@ def configure(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    installed = subparsers.add_parser(
-        "verify-bindcraft", help="Verify ColabDesign weights in a BindCraft environment"
-    )
-    installed.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    installed.add_argument("--python", type=Path, required=True)
     for command in ("list", "fetch", "verify", "configure", "import-zip"):
         sub = subparsers.add_parser(command)
         sub.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
@@ -526,15 +477,10 @@ def main(argv: list[str] | None = None) -> int:
         if command == "configure":
             sub.add_argument("--complexa-repo", type=Path, required=True)
             sub.add_argument("--community-repo", type=Path, required=True)
-            sub.add_argument("--bindcraft-repo", type=Path, required=True)
             sub.add_argument("--env-out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         manifest = load_manifest(args.manifest)
-        if args.command == "verify-bindcraft":
-            # Resolving a venv executable symlink changes the selected environment.
-            verify_bindcraft(manifest, args.python.absolute())
-            return 0
         components = selected_components(manifest, getattr(args, "component", None))
         if args.command == "list":
             for name, component in components.items():
@@ -573,7 +519,6 @@ def main(argv: list[str] | None = None) -> int:
                 manifest,
                 args.complexa_repo.resolve(),
                 args.community_repo.resolve(),
-                args.bindcraft_repo.resolve(),
                 args.env_out.absolute(),
             )
     except (

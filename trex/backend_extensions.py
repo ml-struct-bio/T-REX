@@ -2,7 +2,7 @@
 
 Adapters extend the deterministic action surface; they are trusted Python code
 installed by the operator, never code or shell text supplied by the LLM. The
-built-in publication backends continue to use their frozen controller paths.
+built-in publication backends use their frozen controller paths.
 Third-party adapters are deliberately diagnostic-only and must pass through
 the canonical score-conversion route before they can receive strict/SU credit.
 """
@@ -13,21 +13,23 @@ import hashlib
 import importlib
 import importlib.metadata
 import inspect
+from functools import partial
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .capability_registry import Capability
+from .methods.capability import Capability
 from .output_parsers import ParserContext
 from .schemas import ActionCandidate, ResultRecord, TargetConstraint
 
 
 BACKEND_ENTRY_POINT_GROUP = "trex.backends"
 _FAMILY_RE = re.compile(r"[a-z][a-z0-9_]{1,63}")
-_CACHE_KEY: tuple[str, str] | None = None
+_CACHE_KEY: tuple[str | None, ...] | None = None
 _CACHE: dict[str, "BackendAdapter"] | None = None
+_ORIGINS: dict[str, str] | None = None  # family -> provider origin of the cached load
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class BackendLaunchContext:
     parent_result_id: str = ""
     target_chains_csv: str = ""
     binder_chain: str = ""
+    campaign_seed: int = 0
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,24 @@ class BackendAdapter:
     budget_defaults: Mapping[str, int]
     eval_budget_cap: int
     hard_ceiling_seconds: int = 7200
+    incremental_parse_interval_seconds: float | None = None
+    advisory_score_prefix: str = ""
+    # Optional score allowlist; execution counters remain in raw records.
+    advisory_score_directions: Mapping[str, str] = field(default_factory=dict)
+
+    # Optional plugin metadata with defaults; factories that omit it remain valid.
+    target_support: Mapping[str, Any] = field(default_factory=dict)
+    evidence_kind: str = "native_diagnostic"
+    native_definition: Any = None
+    prepare_qualification: Callable | None = None
+    qualification_identity: Callable | None = None
+    # Native final emission order the parser stamps, as
+    # {"source": <final_emission_ordinal_source label>, "coverage": "all_finals" |
+    # "finals_with_native_row"}; None = content-hash fallback.
+    emission_ordinal: Mapping[str, str] | None = None
+
+    # An exact-length generator consumes a resolved (L, L) through BackendLaunchContext.
+    exact_binder_length_range: tuple[int, int] | None = None
 
     @property
     def family(self) -> str:
@@ -100,14 +121,37 @@ def validate_backend_adapter(adapter: BackendAdapter) -> None:
 
     if not isinstance(adapter, BackendAdapter):
         raise TypeError(f"backend provider returned {type(adapter).__name__}, expected BackendAdapter")
+    from .backend_contracts import validate_target_support
+    validate_target_support(adapter.target_support)
+    if adapter.evidence_kind not in {"native_diagnostic", "independent_evaluation"}:
+        raise ValueError("Invalid plugin evidence_kind")
+    if adapter.evidence_kind == "independent_evaluation" and adapter.capability.role != "refilter":
+        raise ValueError("Independent evaluation requires a parent-bound refilter")
     cap = adapter.capability
+    limits = adapter.exact_binder_length_range
+    if limits is not None and (cap.role != "generator" or cap.requires_parent_pdb
+            or not isinstance(limits, tuple) or len(limits) != 2
+            or any(type(n) is not int for n in limits) or not 1 <= limits[0] <= limits[1]):
+        raise ValueError("exact_binder_length_range requires a generator and positive integer bounds")
+    if any(direction not in {"increase", "decrease"}
+           for direction in adapter.advisory_score_directions.values()):
+        raise ValueError("advisory score directions must be increase or decrease")
     if not _FAMILY_RE.fullmatch(cap.family):
         raise ValueError(f"invalid backend family name: {cap.family!r}")
-    if cap.role not in {"generator", "seq_redesign"}:
+    if cap.role not in {"generator", "seq_redesign", "refilter"}:
         raise ValueError(
-            f"extension {cap.family} role must be generator or seq_redesign; "
+            f"extension {cap.family} role must be generator, seq_redesign or advisory refilter; "
             "new canonical scorers require a reviewed core integration"
         )
+    if cap.role == "refilter" and not cap.requires_parent_pdb:
+        raise ValueError("advisory refilter extensions require an explicit parent")
+    interval = adapter.incremental_parse_interval_seconds
+    if adapter.advisory_score_prefix and not adapter.advisory_score_prefix.startswith(cap.family + "_"):
+        raise ValueError("Advisory score prefix must belong to the adapter family")
+    if interval is not None:
+        import math
+        if isinstance(interval, bool) or not math.isfinite(interval) or interval < 10:
+            raise ValueError("incremental parse interval must be finite and >= 10 seconds")
     if not cap.outputs_diagnostic_only:
         raise ValueError(
             f"extension {cap.family} must set outputs_diagnostic_only=True; "
@@ -161,7 +205,11 @@ def _load_module_provider(spec: str) -> BackendAdapter:
         raise ValueError(
             f"invalid TREX_BACKEND_PLUGINS entry {spec!r}; use module:attribute"
         )
-    module = importlib.import_module(module_name)
+    if module_name.split(".")[0].startswith("trex_"):
+        from .methods.catalog import import_plugin
+        module = import_plugin(module_name)
+    else:
+        module = importlib.import_module(module_name)
     try:
         value = getattr(module, attribute)
     except AttributeError as exc:
@@ -181,53 +229,60 @@ def _entry_points() -> list[Any]:
 def load_backend_adapters(*, refresh: bool = False) -> dict[str, BackendAdapter]:
     """Load adapters from entry points and explicit ``module:attribute`` specs."""
 
-    global _CACHE_KEY, _CACHE
+    global _CACHE_KEY, _CACHE, _ORIGINS
     explicit = os.environ.get("TREX_BACKEND_PLUGINS", "").strip()
     disabled = os.environ.get("TREX_DISABLE_ENTRYPOINT_BACKENDS", "0").strip()
-    key = (explicit, disabled)
+    key = (explicit, disabled, os.environ.get("TREX_OFFICIAL_BINDER_DEFAULTS", "0"),
+           os.environ.get("TREX_BINDCRAFT2_SETTINGS_MODE", "inherit"),
+           os.environ.get("TREX_ARCREFINE_PARAMETERS"))
     if not refresh and _CACHE is not None and _CACHE_KEY == key:
         return dict(_CACHE)
 
     providers: list[tuple[str, Any]] = []
     for point in sorted(_entry_points(), key=lambda item: (item.name, item.value)):
-        providers.append((f"entrypoint:{point.name}={point.value}", point.load()))
+        # Installed metadata must not import an older installed trex_* package
+        # while the host runs from a newer source checkout.
+        value = (_load_module_provider(point.value)
+                 if point.value.split(".")[0].startswith("trex_") else point.load())
+        providers.append((f"entrypoint:{point.name}={point.value}", value))
     for spec in (item.strip() for item in explicit.split(",")):
         if spec:
             providers.append((f"env:{spec}", _load_module_provider(spec)))
 
     adapters: dict[str, BackendAdapter] = {}
+    origins: dict[str, str] = {}
     for provider, value in providers:
         adapter = _coerce_provider(value, provider)
         if adapter.family in adapters:
-            raise ValueError(f"duplicate backend family {adapter.family!r} from {provider}")
+            raise ValueError(f"duplicate backend family {adapter.family!r} from {provider} "
+                             f"(already provided by {origins[adapter.family]})")
         adapters[adapter.family] = adapter
+        origins[adapter.family] = provider
 
     _CACHE_KEY = key
     _CACHE = dict(adapters)
+    _ORIGINS = origins
     return adapters
+
+
+def backend_adapter_origins() -> dict[str, str]:
+    """Provider origin (``entrypoint:...`` or ``env:...``) of each loaded family."""
+
+    load_backend_adapters()
+    return dict(_ORIGINS or {})
 
 
 def clear_backend_adapter_cache() -> None:
     """Clear loader state (primarily for tests and interactive development)."""
 
-    global _CACHE_KEY, _CACHE
+    global _CACHE_KEY, _CACHE, _ORIGINS
     _CACHE_KEY = None
     _CACHE = None
+    _ORIGINS = None
 
 
 def get_backend_adapter(family: str) -> BackendAdapter | None:
     return load_backend_adapters().get(family)
-
-
-def install_extension_budget_metadata(adapters: Mapping[str, BackendAdapter]) -> None:
-    """Expose adapter work-unit bounds to the existing deterministic guardrail."""
-
-    from . import capability_registry as registry
-
-    for family, adapter in adapters.items():
-        registry.EVAL_BUDGET_CAP_PER_FAMILY[family] = adapter.eval_budget_cap
-        registry.EVAL_BUDGET_DEFAULTS_PER_FAMILY[family] = dict(adapter.budget_defaults)
-        registry.EVAL_BUDGET_FORMULA_PER_FAMILY[family] = adapter.budget_formula
 
 
 def validate_backend_command(command: BackendCommand, output_root: Path) -> BackendCommand:
@@ -265,9 +320,9 @@ def validate_extension_records(
     for record in records:
         if not isinstance(record, ResultRecord):
             raise ValueError(f"extension {adapter.family} parser returned a non-ResultRecord")
-        if record.backend_family != adapter.family:
+        if record.method_family != adapter.family:
             raise ValueError(
-                f"extension {adapter.family} emitted backend_family={record.backend_family!r}"
+                f"extension {adapter.family} emitted method_family={record.method_family!r}"
             )
         if record.target_id != context.target_id:
             raise ValueError(
@@ -278,7 +333,6 @@ def validate_extension_records(
             raise ValueError(f"extension {adapter.family} emitted an empty or duplicate result_id")
         seen.add(record.result_id)
         canonical = {"pLDDT", "iPAE", "binder_scRMSD"} & set(record.metrics or {})
-        canonical |= {"pLDDT", "iPAE", "binder_scRMSD"} & set(record.metrics_calibrated or {})
         if canonical:
             raise ValueError(
                 f"diagnostic extension {adapter.family} emitted canonical strict fields "
@@ -293,6 +347,8 @@ def backend_extension_provenance() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for family, adapter in sorted(load_backend_adapters().items()):
         callback = adapter.build_command
+        while isinstance(callback, partial):
+            callback = callback.func
         module = inspect.getmodule(callback)
         source = inspect.getsourcefile(callback)
         source_path = Path(source).resolve() if source else None
@@ -305,7 +361,15 @@ def backend_extension_provenance() -> list[dict[str, Any]]:
             "budget_defaults": dict(adapter.budget_defaults),
             "eval_budget_cap": adapter.eval_budget_cap,
             "hard_ceiling_seconds": adapter.hard_ceiling_seconds,
+            "incremental_parse_interval_seconds": adapter.incremental_parse_interval_seconds,
+            "advisory_score_directions": dict(adapter.advisory_score_directions),
+            "role": adapter.capability.role,
+            "runtime_bucket_id": adapter.capability.runtime_bucket_id,
             "diagnostic_only": True,
+            "target_support": dict(adapter.target_support),
+            "evidence_kind": adapter.evidence_kind,
+            "method_provider": adapter.native_definition.provider if adapter.native_definition else None,
+            "plugin_source_sha256": adapter.native_definition.source_hash() if adapter.native_definition else None,
         })
     return rows
 
@@ -315,10 +379,10 @@ __all__ = [
     "BackendAdapter",
     "BackendCommand",
     "BackendLaunchContext",
+    "backend_adapter_origins",
     "backend_extension_provenance",
     "clear_backend_adapter_cache",
     "get_backend_adapter",
-    "install_extension_budget_metadata",
     "load_backend_adapters",
     "validate_backend_adapter",
     "validate_backend_command",

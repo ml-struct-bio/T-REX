@@ -1,0 +1,108 @@
+{
+  "schema": "trex.proton-solver-profile.v1",
+  "profile_id": "proton_v6_low_pH_ON_v1",
+  "protocol_id": "proton_v6_paired_block_v1",
+  "observation_profiles": [
+    "target_frame_af2_target_aligned"
+  ],
+  "desired_direction": "low_pH_ON",
+  "mechanism_hypothesis": "protonated_center_preference_in_fixed_complex_context",
+  "family_tokens": {
+    "H": {
+      "target": "HIS-P",
+      "comparison": [
+        "HIS-S"
+      ]
+    },
+    "D": {
+      "target": "ASP-P",
+      "comparison": [
+        "ASP-D"
+      ]
+    },
+    "E": {
+      "target": "GLU-P",
+      "comparison": [
+        "GLU-D"
+      ]
+    }
+  },
+  "criteria": {
+    "method": "block_descent",
+    "backend": "potts",
+    "selective_source": "potts",
+    "seed_source": "native",
+    "samples_per_site": 1,
+    "temperature": 0.1,
+    "block_size": 2,
+    "block_max_rounds": 10,
+    "sweep_order": "position",
+    "zscale_mode": "block",
+    "rank_normalize": false,
+    "self_weight": 1.0,
+    "global_weight": 0.0,
+    "adjacent_repeat_weight": 0.0,
+    "repetitive_window_weight": 0.0,
+    "neighbour_k": 0,
+    "infill_scope": "neighbourhood",
+    "placement_by": "scan_potts",
+    "placement_region": [
+      "interface"
+    ],
+    "placement_seq_masked": false,
+    "dep_map": {
+      "HIS-P": [
+        "HIS-S"
+      ],
+      "ASP-P": [
+        "ASP-D"
+      ],
+      "GLU-P": [
+        "GLU-D"
+      ]
+    },
+    "forbidden_tokens": [
+      "HIS-A",
+      "ASP-A",
+      "GLU-A",
+      "HIS-D"
+    ],
+    "record_trajectory": true,
+    "num_designs": 1,
+    "topk_sites": 1,
+    "candidate_pool": 1,
+    "n_plan_samples": 1,
+    "max_plans_per_seed": 1
+  },
+  "lambdas": [
+    0.0,
+    0.3,
+    0.4,
+    0.5
+  ],
+  "solver_seeds": [
+    0,
+    1
+  ],
+  "counterdirection_partner_atoms": {
+    "LYS": [
+      "NZ"
+    ],
+    "ARG": [
+      "NE",
+      "NH1",
+      "NH2"
+    ]
+  },
+  "counterdirection_label": "ca_to_target_KR_charged_atom_distance_A",
+  "upstream": {
+    "commit": "09682abfa7d20e0abcdeea0490b7a4b1c190aee3",
+    "engine_sha256": "97a84c8486cfedf77f238fff6d20494571bc425f946c105b542fc6318ca10cdf",
+    "vocab_sha256": "a5441cf6ac6584baf43be630596c6614cbf53ed2c08ea1401b57894df5001bb5",
+    "checkpoint_sha256": "a39872250c0b8eb4c0b4cb6472a6edad0d6f6134a50c28b611386e83c592fe7b",
+    "vocab": "v6",
+    "token_semantics": "dep_map key = pinned target token; value = comparison set"
+  },
+  "paper_sha256": "34a5006213620a76ce9d46814741b4ccd68ca662c7e5a7a8639b33f3b7336dca",
+  "experimental_pH_selectivity": "unmeasured"
+}

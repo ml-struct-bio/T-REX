@@ -2,13 +2,14 @@ include README.md
 include LICENSE
 include CITATION.cff
 include CONTRIBUTING.md
-include .env.example
+include uv.lock
 prune internal
 prune audit
 prune reviews
 include benchmarks/__init__.py
 recursive-include benchmarks/llm_validation *.md *.py
 recursive-include config *.json *.txt
+recursive-include config/campaigns *.yaml *.example
 recursive-include docs *.md *.py *.txt
 recursive-include examples *
 prune external
@@ -16,6 +17,12 @@ include external/README.md
 recursive-include external/patches *.patch
 recursive-include scripts *.py *.sh
 recursive-include slurm *.slurm
+# The source distribution is a usable source tree: the backend plugins and every test
+# fixture (not only *.py), without local build outputs.
+graft plugins
+prune plugins/*/build
+prune plugins/*/dist
+prune plugins/*/src/*.egg-info
+graft trex/tests
 global-exclude *.py[cod]
 global-exclude __pycache__
-recursive-include trex/tests *.py

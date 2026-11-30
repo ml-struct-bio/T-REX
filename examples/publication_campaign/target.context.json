@@ -1,0 +1,19 @@
+{
+  "schema": "trex.target-context",
+  "target": {
+    "sequence": "PGVEKFQLHDCTQVEKADTTICLKWKNIETFTCDTQNITYRFQCGNMIFDNKEIKLENLEPEHEYKCDSEILYNNHKFTNASKIIKTD",
+    "sequence_sha256": "4f550367ef7f0202314ecad75a7e541ebd6ff0ccc02f4c49f822686e3e5501f2",
+    "residue_start": 1
+  },
+  "objectives": {
+    "allocation": {"profile": "su_per_worker_gpu_hour"},
+    "secondary_goals": []
+  },
+  "claims": [
+    {
+      "id": "cd45_construct",
+      "scope": "model_scope",
+      "text": "The target is the 88-residue single-chain CD45 benchmark structure (chain A). Residues are numbered 1-88 within this crop; these numbers are crop positions, not UniProt positions."
+    }
+  ]
+}

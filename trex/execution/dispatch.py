@@ -8,8 +8,6 @@ GPU, or subprocess.
 
 from __future__ import annotations
 
-import os
-import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -22,8 +20,7 @@ from ..schemas import ActionCandidate, DispatchRecord, LaunchDecision
 MAX_DISPATCH_RETRIES = 3
 
 
-class PermanentDispatchSkip(RuntimeError):
-    """Deterministic dispatch precondition failure that must not be retried."""
+from ..native.errors import PermanentDispatchSkip  # noqa: E402,F401 - one class for both layers
 
 
 class DispatchableWorkerSlot(Protocol):
@@ -79,13 +76,14 @@ def _append_dispatch_record(
     gpu_id: str,
     candidate_id: str,
     worker_is_running: bool = False,
-) -> None:
-    """Best-effort audit write that never loses an already-running worker."""
+) -> bool:
+    """Return whether the audit persisted; running slots retry failed writes."""
 
     if archive is None:
-        return
+        return False
     try:
         archive.append(record_factory())
+        return True
     except Exception as exc:  # noqa: BLE001
         suffix = " — worker remains tracked" if worker_is_running else ""
         print(
@@ -93,6 +91,7 @@ def _append_dispatch_record(
             f"{type(exc).__name__}: {exc}{suffix}",
             flush=True,
         )
+        return False
 
 
 def dispatch_pending_to_free_slots(
@@ -132,11 +131,20 @@ def dispatch_pending_to_free_slots(
         for slot in worker_slots
         if slot.busy and slot.cand is not None
     }
+    from .tranche_controller import active
+    from .cpu_workers import is_cpu, native_cpu_threads, gpu_slots
+    adapter = active(archive)
+    batches = adapter.ledger.native_cpu_resources() if adapter is not None else {}
+    cpu_capacity = native_cpu_threads() if any(is_cpu(s) for s in worker_slots) else 0
 
     for worker_slot in worker_slots:
         if worker_slot.busy:
             continue
-        while pending_candidate_ids:
+        # Incompatible work stays queued for a slot of the correct resource.
+        # Scan each member once; a CPU job must not hide queued GPU work.
+        remaining_scan = len(pending_candidate_ids)
+        while pending_candidate_ids and remaining_scan:
+            remaining_scan -= 1
             candidate_id = pending_candidate_ids.pop(0)
             if (
                 candidate_id in active_candidate_ids
@@ -146,13 +154,21 @@ def dispatch_pending_to_free_slots(
             candidate = candidates_by_id.get(candidate_id)
             if candidate is None:
                 continue
+            batch = batches.get(candidate_id, {})
+            cpu = batch.get('native_resource') == 'cpu'
+            used = sum(batches.get(s.cand.candidate_id, {}).get('native_cpu_threads', 0)
+                       for s in worker_slots if is_cpu(s) and s.busy and s.cand is not None)
+            if cpu != is_cpu(worker_slot) or (cpu and used + batch['native_cpu_threads'] > cpu_capacity):
+                pending_candidate_ids.append(candidate_id)
+                continue
 
+            # CPU work shares the campaign health/resource wait state. Bypassing
+            # this check turns a temporary hold into failed dispatch attempts and
+            # eventually removes a still-reserved job from the pending queue.
             defer_reason = dependencies.high_cost_defer_reason(
-                worker_slots, candidate, archive
-            )
+                gpu_slots(worker_slots), candidate, archive)
             if defer_reason:
-                # Capacity pressure is temporary, so retain the selected card
-                # behind other work and audit the admission decision once.
+                # Preserve the queued candidate during a temporary hold; audit once.
                 capacity_deferred_ids.add(candidate_id)
                 retry_later.append(candidate_id)
                 defer_key = f"{candidate_id}\0{defer_reason}"
@@ -169,7 +185,7 @@ def dispatch_pending_to_free_slots(
                         archive,
                         lambda: DispatchRecord(
                             dispatch_id=(
-                                f"dispatch_deferred_v7r{round_id:03d}_"
+                                f"dispatch_deferred_tick{round_id:03d}_"
                                 f"{dependencies.short_id(candidate_id + ':' + defer_reason)}"
                             ),
                             launch_id=(
@@ -177,16 +193,16 @@ def dispatch_pending_to_free_slots(
                                 if launch_decision is not None
                                 else None
                             ),
-                            tick_id=f"v7r{round_id:03d}",
+                            tick_id=f"tick{round_id:03d}",
                             candidate_id=candidate_id,
-                            status="dispatch_failed",
+                            status="dispatch_deferred",
                             worker_slot=str(worker_slot.slot_id),
                             gpu_id=str(worker_slot.gpu_id),
                             **dependencies.dispatch_record_metadata(
                                 cand=candidate,
-                                launch_decision=launch_decision,
                             ),
-                            why=defer_reason,
+                            attempt=None,
+                            system_reason=defer_reason,
                         ),
                         gpu_id=str(worker_slot.gpu_id),
                         candidate_id=candidate_id,
@@ -244,7 +260,7 @@ def dispatch_pending_to_free_slots(
                             archive,
                             lambda: DispatchRecord(
                                 dispatch_id=(
-                                    f"dispatch_permanent_skip_v7r{round_id:03d}_"
+                                    f"dispatch_permanent_skip_tick{round_id:03d}_"
                                     f"{dependencies.short_id(candidate_id)}_{attempt:02d}"
                                 ),
                                 launch_id=(
@@ -252,17 +268,16 @@ def dispatch_pending_to_free_slots(
                                     if launch_decision is not None
                                     else None
                                 ),
-                                tick_id=f"v7r{round_id:03d}",
+                                tick_id=f"tick{round_id:03d}",
                                 candidate_id=candidate_id,
                                 status="dispatch_failed",
                                 worker_slot=str(worker_slot.slot_id),
                                 gpu_id=str(worker_slot.gpu_id),
                                 **dependencies.dispatch_record_metadata(
                                     cand=candidate,
-                                    launch_decision=launch_decision,
                                 ),
                                 attempt=attempt,
-                                why=dispatch_error or "permanent dispatch skip",
+                                system_reason=dispatch_error or "permanent dispatch skip",
                             ),
                             gpu_id=str(worker_slot.gpu_id),
                             candidate_id=candidate_id,
@@ -281,7 +296,7 @@ def dispatch_pending_to_free_slots(
                             archive,
                             lambda: DispatchRecord(
                                 dispatch_id=(
-                                    f"dispatch_failed_v7r{round_id:03d}_"
+                                    f"dispatch_failed_tick{round_id:03d}_"
                                     f"{dependencies.short_id(candidate_id)}_"
                                     f"{next_retry_count:02d}"
                                 ),
@@ -290,17 +305,16 @@ def dispatch_pending_to_free_slots(
                                     if launch_decision is not None
                                     else None
                                 ),
-                                tick_id=f"v7r{round_id:03d}",
+                                tick_id=f"tick{round_id:03d}",
                                 candidate_id=candidate_id,
                                 status="dispatch_failed",
                                 worker_slot=str(worker_slot.slot_id),
                                 gpu_id=str(worker_slot.gpu_id),
                                 **dependencies.dispatch_record_metadata(
                                     cand=candidate,
-                                    launch_decision=launch_decision,
                                 ),
                                 attempt=next_retry_count,
-                                why=(
+                                system_reason=(
                                     dispatch_error
                                     or "dispatch_fn returned None after bounded retries"
                                 ),
@@ -331,19 +345,22 @@ def dispatch_pending_to_free_slots(
             worker_slot.parent_result_id = parent_result_id
             worker_slot.target_chains_csv = target_chains_csv
             worker_slot.binder_chain = binder_chain
-            worker_slot.tick_id = f"v7r{round_id:03d}"
+            worker_slot.tick_id = f"tick{round_id:03d}"
             worker_slot.launched_at = time.time()
+            from .tranche_controller import active as active_tranches
+            tranches = active_tranches(archive)
+            if tranches is not None and tranches.adaptive:
+                from .resource_watch import start
+                start(tranches, worker_slot)
 
             if archive is not None:
                 def create_started_dispatch_record() -> DispatchRecord:
-                    process_id = (
-                        int(getattr(process, "pid"))
-                        if getattr(process, "pid", None) is not None
-                        else None
-                    )
+                    from ..worker_process import capture
+                    identity, process_error = capture(
+                        process, process_start_ticks=dependencies.process_start_ticks)
                     return DispatchRecord(
                         dispatch_id=(
-                            f"dispatch_started_v7r{round_id:03d}_"
+                            f"dispatch_started_tick{round_id:03d}_"
                             f"{dependencies.short_id(candidate_id)}_{attempt:02d}"
                         ),
                         launch_id=(
@@ -351,7 +368,7 @@ def dispatch_pending_to_free_slots(
                             if launch_decision is not None
                             else None
                         ),
-                        tick_id=f"v7r{round_id:03d}",
+                        tick_id=f"tick{round_id:03d}",
                         candidate_id=candidate_id,
                         status="started",
                         worker_slot=str(worker_slot.slot_id),
@@ -361,26 +378,30 @@ def dispatch_pending_to_free_slots(
                         parent_pdb_path=parent_pdb_path,
                         **dependencies.dispatch_record_metadata(
                             cand=candidate,
-                            launch_decision=launch_decision,
                         ),
-                        worker_pid=process_id,
-                        worker_pgid=process_id,
-                        worker_pid_start_ticks=dependencies.process_start_ticks(
-                            process_id
-                        ),
-                        worker_host=socket.gethostname(),
-                        slurm_job_id=os.environ.get("SLURM_JOB_ID") or None,
+                        worker_started_at=worker_slot.launched_at,
+                        progress_path=str(getattr(process, "_trex_progress_path", "")) or None,
+                        progress_protocol_id=getattr(process, "_trex_progress_protocol_id", None),
+                        worker_log_path=str(getattr(process, "_trex_worker_log_path", "")) or None,
+                        target_chains_csv=target_chains_csv, binder_chain=binder_chain,
+                        worker_process=identity,
                         attempt=attempt,
-                        why="worker subprocess started from controller pending queue",
+                        system_reason="worker subprocess started from controller pending queue" + process_error,
                     )
 
-                _append_dispatch_record(
+                started_record = create_started_dispatch_record()
+                worker_slot.dispatch_record = started_record
+                from .worker_receipts import observe_safely
+                observe_safely(worker_slot, now=worker_slot.launched_at)
+                persisted = _append_dispatch_record(
                     archive,
-                    create_started_dispatch_record,
+                    lambda: started_record,
                     gpu_id=str(worker_slot.gpu_id),
                     candidate_id=candidate_id,
                     worker_is_running=True,
                 )
+                if not persisted:
+                    worker_slot.pending_dispatch_record = started_record
             if retry_counts is not None:
                 retry_counts.pop(candidate_id, None)
             active_candidate_ids.add(candidate_id)

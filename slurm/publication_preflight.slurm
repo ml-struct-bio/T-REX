@@ -7,7 +7,8 @@
 #SBATCH --mem=16G
 
 # Read-only publication preflight. Supply site-specific account/partition/QOS
-# options to sbatch and export the paths described in .env.example.
+# options to sbatch and export TREX_TARGET_ASSET_ROOT and the backend paths of
+# docs/installation.md#installation-profile (for example `set -a; source installation.env; set +a`).
 
 set -euo pipefail
 
@@ -16,7 +17,6 @@ PYTHON="${TREX_VALIDATION_PYTHON:-${TREX_CONTROLLER_PYTHON:-python}}"
 TEST_PYTHON="${TREX_TEST_PYTHON:-${PYTHON}}"
 : "${REPO:?set TREX_REPO_ROOT or submit from the T-REX root}"
 : "${TREX_TARGET_ASSET_ROOT:?set TREX_TARGET_ASSET_ROOT}"
-: "${TREX_QWEN_MODEL_PATH:?set TREX_QWEN_MODEL_PATH}"
 
 [[ -r "${REPO}/trex/controller.py" ]] || {
   echo "[FATAL] invalid T-REX source checkout: ${REPO}" >&2
@@ -60,7 +60,7 @@ IFS=, read -r -a TARGET_ARRAY <<< "${TARGETS}"
 "${PYTHON}" -m trex.validation \
   --target "${TARGET_ARRAY[0]}" \
   --asset-root "${TREX_TARGET_ASSET_ROOT}" \
-  --enabled-families "${TREX_ENABLED_FAMILIES:-bindcraft,boltzgen,complexa_beam,complexa_best_of_n,complexa_fk_steering,complexa_mcts,proteinmpnn_redesign,structure_refilter}" \
+  --enabled-families "${TREX_ENABLED_FAMILIES:-complexa_beam,complexa_best_of_n,complexa_fk_steering,complexa_mcts,proteinmpnn_redesign,structure_refilter}" \
   --require-backends \
   --require-model \
   --verify-backend-revisions \
@@ -72,15 +72,9 @@ for target in "${TARGET_ARRAY[@]:1}"; do
     --asset-root "${TREX_TARGET_ASSET_ROOT}"
 done
 
-"${TEST_PYTHON}" -m compileall -q "${REPO}/trex"
-"${TEST_PYTHON}" -m pytest -q "${REPO}/trex/tests"
-"${TEST_PYTHON}" -m trex.tests.policy_contracts \
-  --repo-root "${REPO}" \
-  --out "${TMPDIR:-/tmp}/trex_deterministic_smoke.json"
-
-bash -n "${REPO}/slurm/T-REX.slurm"
-bash -n "${REPO}/slurm/publication_preflight.slurm"
-bash -n "${REPO}/scripts/run_controller.sh"
-git -C "${REPO}" diff --check
+# The checks CI runs: compile, architecture, the full test suite (trex/tests and plugins),
+# policy contracts, shell syntax, whitespace, and the sdist/wheel build with an installed-wheel
+# smoke. The build needs setuptools and wheel for pip (offline: PIP_NO_INDEX=1 PIP_FIND_LINKS=...).
+TREX_CONTROLLER_PYTHON="${TEST_PYTHON}" bash "${REPO}/scripts/release_check.sh" "${TEST_PYTHON}"
 
 echo "T-REX publication preflight passed."

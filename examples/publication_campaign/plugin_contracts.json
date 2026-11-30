@@ -1,0 +1,249 @@
+{
+  "methods": {
+    "bindcraft2": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "maximum": 120,
+          "minimum": 50
+        },
+        "native_parameters": {
+          "weights_interface_pae": {
+            "minimum": 0.0,
+            "maximum": 0.2
+          },
+          "weights_interface_contacts": {
+            "minimum": 0.0,
+            "maximum": 2.0
+          },
+          "weights_iptm_loss": {
+            "minimum": 0.0,
+            "maximum": 0.1
+          },
+          "weights_plddt_loss": {
+            "minimum": 0.0,
+            "maximum": 0.2
+          },
+          "max_trajectories": {
+            "minimum": 1,
+            "maximum": 1000,
+            "type": "integer"
+          },
+          "sequence_candidates": {
+            "minimum": 1,
+            "maximum": 128,
+            "type": "integer"
+          },
+          "number_of_final_designs": {
+            "minimum": 1,
+            "maximum": 100,
+            "type": "integer"
+          },
+          "design_recycles": {
+            "minimum": 1,
+            "maximum": 16,
+            "type": "integer"
+          },
+          "target_length_min": {
+            "minimum": 50,
+            "maximum": 120,
+            "type": "integer"
+          },
+          "target_length_max": {
+            "minimum": 50,
+            "maximum": 120,
+            "type": "integer"
+          },
+          "weights_binder_pae": {
+            "minimum": 0.0,
+            "maximum": 0.8
+          },
+          "weights_binder_contacts": {
+            "minimum": 0.0,
+            "maximum": 2.0
+          },
+          "forced_targeting": {
+            "minimum": 0,
+            "maximum": 1,
+            "type": "integer"
+          },
+          "weights_compactness": {
+            "minimum": 0.0,
+            "maximum": 1.0
+          },
+          "weights_binder_helicity": {
+            "minimum": -0.5,
+            "maximum": 0.2
+          }
+        },
+        "output_bound_semantics": {
+          "initial_unique_limit": 8,
+          "kind": "bounded_initial_tranche"
+        }
+      }
+    },
+    "rfd4_proteina": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "maximum": 250,
+          "minimum": 10
+        },
+        "native_parameters": {
+          "num_samples": {
+            "minimum": 1,
+            "maximum": 64,
+            "type": "integer"
+          },
+          "recycle_preset": {
+            "enum": [
+              "medium",
+              "low",
+              "high"
+            ]
+          },
+          "hotspot_atoms": {
+            "enum": [
+              "exposed_sidechain",
+              "terminal_sidechain",
+              "whole_residue"
+            ]
+          },
+          "backbone_tsr_k": {
+            "enum": [
+              1,
+              8,
+              16,
+              32
+            ]
+          },
+          "latent_tsr_k": {
+            "enum": [
+              1,
+              2,
+              4,
+              8
+            ]
+          },
+          "nsteps": {
+            "enum": [
+              40,
+              60,
+              80
+            ]
+          },
+          "recycle_shape": {
+            "enum": [
+              "front_loaded",
+              "flat"
+            ]
+          }
+        },
+        "output_bound_semantics": {
+          "default": 8,
+          "kind": "qualified_exact_parameter_bound",
+          "parameter": "num_samples"
+        }
+      }
+    },
+    "pxdesign": {
+      "execution_contract": {
+        "native_parameters": {
+          "num_samples": {
+            "minimum": 1,
+            "maximum": 500,
+            "type": "integer"
+          },
+          "return_topk": {
+            "enum": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              8,
+              10,
+              16
+            ]
+          },
+          "nsteps": {
+            "enum": [
+              200,
+              400,
+              600
+            ]
+          },
+          "binder_length": {
+            "minimum": 10,
+            "maximum": 250,
+            "type": "integer"
+          }
+        },
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "minimum": 10,
+          "maximum": 250
+        },
+        "output_bound_semantics": {
+          "kind": "qualified_exact_parameter_bound",
+          "parameter": "return_topk",
+          "default": 5
+        }
+      }
+    },
+    "esmfold2_design": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "length_domain": {
+          "maximum": 120,
+          "minimum": 50
+        },
+        "native_parameters": {
+          "num_designs": {
+            "minimum": 1,
+            "maximum": 4,
+            "type": "integer"
+          },
+          "optimization_steps": {
+            "enum": [
+              75,
+              150,
+              225
+            ]
+          },
+          "binder_length": {
+            "minimum": 50,
+            "maximum": 120,
+            "type": "integer",
+            "required": true
+          }
+        },
+        "output_bound_semantics": {
+          "default": 1,
+          "kind": "qualified_exact_parameter_bound",
+          "parameter": "num_designs"
+        }
+      }
+    }
+  }
+}

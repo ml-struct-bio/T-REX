@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 from typing import Mapping
 
@@ -57,8 +58,21 @@ def prepare_proteinmpnn_launch(
     ]
     if "omit_AAs" in delta:
         argv.extend(("--omit_AAs", str(delta["omit_AAs"])))
+    from ..campaign_profiles import GOAL_PROFILES
+    if (os.environ.get("TREX_CAMPAIGN_GOAL_PROFILE")) in GOAL_PROFILES:  # every campaign goal profile
+        from ..af2_observation import file_sha256
+        from ..identity import atomic_json
+        runtime_files = [proteinmpnn_dir / "protein_mpnn_run.py", proteinmpnn_dir / "protein_mpnn_utils.py",
+                         proteinmpnn_dir / "vanilla_model_weights" / f"{delta.get('model_name', 'v_48_020')}.pt"]
+        output_dir.mkdir(parents=True, exist_ok=True)
+        atomic_json(output_dir / "proteinmpnn_input_receipt.json", {
+            "schema": "trex.native-proteinmpnn-input.v1", "candidate_id": candidate_id,
+            "parent_sha256": file_sha256(parent_pdb), "binder_chain": binder_chain,
+            "runtime_files": {str(path): file_sha256(path) for path in runtime_files},
+            "python_executable_sha256": file_sha256(python), "argv": argv})
     environment = isolated_subprocess_environment(python.parent.parent)
-    environment["CUDA_VISIBLE_DEVICES"] = gpu_id
+    from ..native.gpu import physical_gpu
+    environment["CUDA_VISIBLE_DEVICES"] = physical_gpu(gpu_id)
     return WorkerLaunch(
         argv=tuple(argv),
         output_dir=output_dir,

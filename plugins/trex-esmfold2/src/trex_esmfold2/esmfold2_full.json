@@ -1,0 +1,46 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "esmfold2_full",
+  "role": "refilter",
+  "runtime_bucket_id": "rb_esmfold2_full_v1",
+  "cost_class": "diagnostic",
+  "notes": "Full ESMFold2 complex evaluation or optional campaign outer-loop selection critic; not direct BindCraft2 gradients, held-out evidence, or AF2 SU.",
+  "setup": {},
+  "parameters": {
+    "critic_usage": {
+      "type": "enum",
+      "values": ["evaluation_only", "outer_loop_selection"],
+      "default": "evaluation_only"
+    },
+    "num_evaluations": {
+      "type": "integer",
+      "min": 1,
+      "max": 1,
+      "default": 1
+    }
+  },
+  "work_budget": {
+    "parameters": [
+      "num_evaluations"
+    ],
+    "cap": 4
+  },
+  "execution": {
+    "hard_ceiling_seconds": 604800,
+    "incremental_parse_interval_seconds": 60
+  },
+  "advisory_scores": {},
+  "source_revision": "43b4548b86762edfa747b07d5f440aad3c33acee",
+  "target_support": {
+    "min_chains": 1,
+    "max_chains": 1,
+    "conditioning": "sequence",
+    "hotspots": "not_conditioned",
+    "forbidden_surfaces": false
+  },
+  "length_range": [
+    25,
+    250
+  ],
+  "evidence_kind": "independent_evaluation"
+}

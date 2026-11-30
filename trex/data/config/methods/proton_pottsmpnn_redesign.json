@@ -1,0 +1,34 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "proton_pottsmpnn_redesign",
+  "variants": {
+    "target_frame": {
+      "method_family": "proton_pottsmpnn_redesign",
+      "role": "seq_redesign",
+      "knowledge_kind": "method_metadata",
+      "inputs": "eligible campaign parent and frozen token context, centers and mask",
+      "outputs": "canonical sequences, protonation-token hypotheses and native Potts diagnostics",
+      "mechanism": "Protonation-conditioned sequence redesign with a selected lambda and solver seed; matched controls are optional.",
+      "interpretation_limit": "Potts preferences are not pH, pKa or KD predictions; compare within parent and retain L evidence.",
+      "source_refs": [
+        "proton_pottsmpnn"
+      ],
+      "card_revision": "independent_proton_v1",
+      "card_sha256": "9ffe5c5bf876cba27a3860b216634099d92889c78e214afce5736ad5a5a1b875"
+    },
+    "structural": {
+      "method_family": "proton_pottsmpnn_redesign",
+      "role": "seq_redesign",
+      "knowledge_kind": "method_metadata",
+      "inputs": "eligible campaign parent and frozen token context, centers and mask",
+      "outputs": "canonical sequences, protonation-token hypotheses and native Potts diagnostics",
+      "mechanism": "New preparations use the pinned official design_ph.py example settings, with explicit target direction, source-bound centers and independently seeded outputs. Default H+D+E centers, block size 3, temperature 0.05, lambda 0.3, two outputs and native max_mutations=20 non-center designable positions; zero removes that native cap. Target execution.proton_design may override exposed native settings and center compositions, including repeated types at distinct positions. Frozen profiles retain their recorded settings.",
+      "interpretation_limit": "Potts preferences are not pH, pKa or KD predictions; compare within parent and retain L evidence.",
+      "source_refs": [
+        "proton_pottsmpnn"
+      ],
+      "card_revision": "official_example_proton_v1",
+      "card_sha256": "4753cb698ccb6cfe40c773907e343f7b3475c1720b8cfd0b00a500c78a288b58"
+    }
+  }
+}

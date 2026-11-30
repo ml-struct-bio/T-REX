@@ -1,345 +1,137 @@
-"""Supervisor calls and validation of allocation mixtures and candidate rankings."""
+"""Supervisor calls and validation of candidate rankings; typed actions are checked in trex.execution.control_actions."""
 
 from __future__ import annotations
+from .prompt_resources import text as _prompt_text
 
 import json
-import math
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from trex.llm import create_client
+from .target_context import context_for_prompt, context_refs
 
 from .cross_campaign_memory import (
     cross_campaign_memory_evidence_refs,
     cross_campaign_memory_for_prompt,
-    cross_campaign_memory_system_appendix,
 )
 from .evidence_refs import EVIDENCE_REF_PREFIXES, evidence_ref_allowed
-from .fallback import CONFIDENT_MIXTURE_THRESHOLD
-from .schemas import (
-    ActionCandidate,
-    CandidateDecision,
-    EvidenceSummary,
-    HypothesisCard,
-    ReasoningTrace,
-    SupervisorOutput,
-)
+from .candidate_hypotheses import (candidate_hypothesis_refs, candidate_hypothesis_ids, hypothesis_ref, candidate_evidence_refs,
+                                   hypothesis_revision_index, candidate_source_hypotheses, candidate_intent_contracts)
+from .refilter_roles import infer_refilter_role
+from .candidate_comparisons import local_baseline_id
+from .schemas import hypothesis_proposals, hypothesis_action_families, ActionCandidate, CandidateDecision, EvidenceSummary, HypothesisCard, SupervisorOutput, hypothesis_description
 
 
-SUPERVISOR_CONFIDENCE_GUIDANCE = f"{CONFIDENT_MIXTURE_THRESHOLD:.2f}-0.75"
 
-SUPERVISOR_SYSTEM = """You are the Supervisor for T-REX, a budgeted protein-binder design controller.
-
-Given decomposed evidence, active hypotheses, and validated ActionCandidates,
-choose a mode_mixture and rank launchable candidates.
-
-Decision order:
-1. Objective: maximize live Foldseek SU@TM0.6 per live WORKER-WALL GPU-hour
-   from objective_summary. Use completed worker-GPU route values only for exact
-   route/config learning.
-2. Route value: prefer exact route_values rows over family averages. Rank current
-   exploit by gpu_recent_new_su_per_route_gpu_h, then medium_recent_* as a
-   delayed-feedback guard, then safe direct-scored record_recent_*. Lifetime value
-   is memory/context, not current exploit rank.
-3. Strict/near-miss evidence: raw strict is progress only when it creates new
-   Foldseek SU@TM0.6. Duplicate-heavy routes can still be good if they continue
-   buying new SU/GPU-h.
-   A first official SU on a sparse/hard run is rare positive evidence: keep a
-   bounded confirmation launchable, but do not infer mature all-worker value.
-   Among exact routes with reliable, approximately comparable recent SU/GPU-h
-   (the lower rate is at least 85% of the higher rate; treat sparse counts or
-   exposure cautiously), put them in the same primary-efficiency tier and MUST
-   rank higher strict_quality_p25, then strict_quality_median, first. Do not rank
-   the lower-quality route first solely for a marginal rate advantage inside
-   this tier. Quality cannot compensate outside the comparable-efficiency tier.
-   Each candidate may include matched_exact_route_value. This is the exact
-   family/operator/config (and parent-lineage, when applicable) join for that
-   candidate. Use this joined row for candidate-specific efficiency and quality;
-   do not transfer its values to another candidate.
-4. Diagnostics: always inspect diagnostic_driver_tldr, diagnostic_axis_stats, and
-   route_values[*].diagnostic_improvement_score/axes. Diagnostics do not mint SU;
-   use them to choose rescue/explore levers. In productive states they are
-   monitoring/tie-break evidence unless recent new SU/GPU-h decays; in stalled,
-   deep_stall, rescue_rich, or duplicate-collapse states they are primary
-   scientific evidence for rescue/explore ranking.
-   Treat ipTM, ipsae, pTM, interface energetics, contacts, buried surface area,
-   clashes, and verifier agreement as source-scoped Pareto objectives. Prefer a
-   supported lever that improves the current blocker while preserving canonical
-   pLDDT/iPAE/scRMSD. Missing or differently calibrated backend metrics are not
-   negative evidence and must not be compared as if they shared one scale.
-   Diagnostic axes may be source-scoped as axis[src=family]. Do not rank a
-   candidate as if a BoltzGen-only diagnostic failure directly supports a
-   BindCraft/Complexa knob unless the candidate explicitly frames it as an
-   orthogonal cross-family probe rather than same-axis remediation.
-5. Diversity/trust/realization: read diversity_summary as auxiliary collapse and
-   panel evidence, dedup_trust as SU/diversity trust, and execution_realization as
-   selected->started feedback. Selected-but-not-started work is pending execution,
-   not scientific failure and not a reason to submit duplicate probes. A large
-   proposed->started gap with selected approximately equal to started is a ranking
-   outcome, not evidence that the family was blocked or under-tested.
-
-Action hierarchy is a ranking prior, not a ban: L1 material search knobs include
-FK temperature/sc_scale_noise/beam breadth; L2 rescue may be parent-bound
-redesign/refilter on a concrete parent or same-family material perturbation
-around a near-miss/stuck route. Scalar reward-only changes are later levers unless
-backed by axis evidence or paired with material search.
-
-Mode mixture:
-- Emit finite nonnegative exploit/rescue/explore values that SUM TO 1.0.
-- Keep mode_mixture coherent with candidate_decisions. If a rank-1 candidate is
-  intended to launch within the next few worker starts, assign nontrivial mass
-  to its mode; do not rely on the Selector to repair a contradictory scalar.
-- mode_mixture_ranges are advisory target ranges. Minimal safety floors are hard;
-  tighter ranges bind mainly under low confidence or collapse.
-- If state is strict_duplicate_collapse or diversity_summary shows collapse, push
-  explore upward. If a cheap route still buys new SU/GPU-h, keep exploit weight.
-- If dry_since_last_SU >=6 worker-GPU-h, shift some budget to diversifying
-  rescue/explore. >=12 without new SU should not be protected as near-miss
-  progress. If sustained deep_stall recovers with only 1-2 SU on a low-yield run,
-  keep the recovered route but rank at least one non-dominant root-family probe
-  high enough to launch.
-
-Immediate launch priority:
-- Give every candidate_decision a unique global_rank in 1..N. global_rank=1 is
-  the candidate you want on the NEXT available worker across ALL modes; it is
-  authoritative whenever feasible. rank_in_mode remains the ordering within
-  exploit/rescue/explore, while mode_mixture remains the longer-horizon target.
-- Rank by expected NEW trusted Foldseek SU per FULL route worker-GPU-hour,
-  including generation plus canonical score conversion. This is not a
-  shortest-runtime contest: probability of strict success, structural novelty,
-  strict quality, diagnostic evidence, and information value on stalled targets
-  all matter.
-- When a low-cost Complexa or ProteinMPNN route is currently buying comparable or
-  better new SU/GPU-h with adequate quality, rank it ahead of a slower high-cost
-  route. When BindCraft is the only route with replicated current SU or strong
-  canonical-scored signal, it may correctly receive the top global ranks.
-- BindCraft Accepted/Rejected/native metrics are diagnostic evidence only. Use
-  chained canonical AF2 strict/SU outcomes for route value; do not mistake native
-  acceptance for official success or tiny AF2 child cost for total route cost.
-
-Candidate ranking:
-- Rank only candidate_ids present in the input pool.
-- Do not use target identity, target class, or unsupported family priors. If a cross_campaign_memory block is provided, treat it only as advisory historical experience conditioned on current evidence. No family is the expected winner for any target.
-- Direct-scored families can be ranked by direct recent SU/GPU-h. Diagnostic-only
-  families require chained credit or accepted-artifact/diagnostic evidence; do not
-  let recent AF2 score-conversion children make the generator look artificially
-  cheap.
-- canonical_score_conversion refilters are system scoring lanes, not LLM rescue/
-  explore budget. parent_model_refold is advisory only: it writes refold_* and
-  does not mint SU.
-- Do not describe de-novo candidates as parent-scaffold actions when
-  parent_result_id is null. Parent-bound rescue requires a concrete parent family
-  such as structure_refilter, proteinmpnn_redesign.
-- resource_class is an audit/tie-break label, not a backend timeout promise.
-  extended is allowed only when the candidate itself is extended-cost or the
-  hypothesis is supported by at least one routed/refiltered descendant.
-
-Output contract:
-- candidate_decisions must include candidate_id, mode, rank_in_mode, global_rank,
-  resource_class, what, why, evidence_refs, expected_signal, stop_or_downgrade_if,
-  and reasoning_trace.
-- reasoning_trace must include observed_signal, inference, action_implication.
-  Keep each field short; this is an audit trace, not hidden chain-of-thought.
-- Cite provided evidence/hypothesis IDs only.
-- CRITICAL duplicate-candidate rule: each candidate_id must appear in AT MOST ONE mode across the entire candidate_decisions list. If a candidate fits two modes, choose the dominant role. Duplicate IDs
-  across modes cause schema_fail.
-- If allocation cannot be grounded, set abstain=true with fail_reason.
-- Confidence: 0.45-0.55 for sparse/noisy evidence; use
-  __SUPERVISOR_CONFIDENCE_GUIDANCE__ when direct evidence supports the mixture;
-  >0.75 only when multiple direct signals agree.
-- Output JSON only. No prose outside the JSON object.
-""".replace("__SUPERVISOR_CONFIDENCE_GUIDANCE__", SUPERVISOR_CONFIDENCE_GUIDANCE)
-def supervisor_system_prompt() -> str:
-    """Return the system prompt for the current, explicitly applied run env."""
-
-    return SUPERVISOR_SYSTEM + cross_campaign_memory_system_appendix("Supervisor")
+def supervisor_system_prompt(*, compact_output=False, output_profile="supervisor_explanation", campaign_context=None) -> str:
+    """Use the current ranking/action contract in every supported mode."""
+    from . import campaign_contract
+    prompt = campaign_contract.system_prompt("supervisor", campaign_context=campaign_context)
+    prompt += "\n" + _prompt_text("state.assessment")
+    prompt += "\nplanner_assessment is the Planner assessment of its exact input_ref snapshot, not a measurement or action authority. Review the source observations; explain disagreement in your existing rationale without emitting a replacement label."
+    if compact_output:
+        from .output_compaction import supervisor_prompt
+        prompt = supervisor_prompt(prompt, profile=output_profile)
+    return prompt
 
 
-def _matched_route_value_for_prompt(
-    c: ActionCandidate,
-    evidence: EvidenceSummary,
-) -> dict[str, Any] | None:
-    """Return the matching route evidence using the deterministic selector's matcher.
-
-    Match the candidate's family, operator, configuration, and parent before
-    constructing its Supervisor input.
-    """
-    from .planner import compact_route_value_for_prompt
-    from .schemas import to_jsonable
-    from .selector import best_route_value_row
-
-    row = best_route_value_row(c, evidence)
-    if row is None:
+def _generation_headroom(candidate, evidence):
+    """Standalone GPU generation ceiling in the decision snapshot, before other new launches."""
+    from .execution.deadline import single_worker_gpu_cap
+    from .decision_rule_profiles import a5x_decision_rules
+    from .methods.resolve import initial_l_quota
+    context = evidence.task_context
+    capability = context.get("capabilities", {}).get(candidate.method_family, {})
+    if (not capability.get("executable") or candidate.method_family == "structure_refilter"
+            or (capability.get("native_setup") or {}).get("native_resource") == "cpu"):
         return None
-    compact = compact_route_value_for_prompt(
-        to_jsonable(row),
-        target_dry_gpu_h=float(evidence.gpu_h_since_last_su or 0.0),
-    )
-    keep = {
-        "route_id",
-        "route_lineage",
-        "status",
-        "marginal_status",
-        "attempts",
-        "completions",
-        "new_su",
-        "record_recent_new_su",
-        "new_su_recent_gpu",
-        "record_recent_route_gpu_h",
-        "gpu_recent_route_gpu_h",
-        "medium_recent_new_su",
-        "medium_recent_route_gpu_h",
-        "value_rate_for_ranking",
-        "value_rate_source",
-        "lifetime_su_per_route_gpu_h",
-        "strict_quality_n_unique_bins",
-        "strict_quality_p25",
-        "strict_quality_median",
-        "strict_quality_axis_margins",
-        "diagnostic_improvement_score",
-        "diagnostic_improvement_axes",
-        "diagnostic_improvement_n",
-    }
-    return {k: v for k, v in compact.items() if k in keep}
+    focus = context.get("decision_focus", {})
+    resources = focus.get("resources", {})
+    remaining = resources.get("remaining_unreserved_GPU_h", resources.get("remaining_gpu_h"))
+    options = focus.get("affordable_options", {})
+    bound = capability.get("output_bound_semantics")
+    unit = options.get("canonical_evaluation_reservation_per_unique_sequence_gpu_h")
+    size = options.get("initial_tranche_max_unique_sequences")
+    if remaining is None or unit is None or size is None or not bound:
+        return None
+    try:
+        quota = initial_l_quota(bound, candidate.config_delta, tranche_size=size, family=candidate.method_family)
+    except (KeyError, ValueError):
+        return None
+    headroom = max(0., remaining - quota * unit)
+    allocation = evidence.evaluation_state.get("allocation_accounting", {})
+    if allocation.get("deadline") is None or not a5x_decision_rules():
+        return headroom
+    return single_worker_gpu_cap(headroom, deadline=allocation["deadline"], start=context["current_time_unix"])
 
 
-def _candidate_for_prompt(
-    c: ActionCandidate,
-    *,
-    evidence: EvidenceSummary | None = None,
-) -> dict[str, Any]:
+def _candidate_for_prompt(c: ActionCandidate, *, evidence: EvidenceSummary | None=None, source_index=None) -> dict[str, Any]:
     try:
         from .capability_registry import default_registry
         cap = default_registry().get(c.method_family)
-    except Exception:  # noqa: BLE001
+    except Exception:
         cap = None
-
-    outputs_diagnostic_only = bool(getattr(cap, "outputs_diagnostic_only", False))
-    if c.method_family == "structure_refilter" and c.refilter_role == "canonical_score_conversion":
-        score_credit_basis = "official_score_conversion"
-    elif c.method_family == "structure_refilter" and c.refilter_role == "parent_model_refold":
-        score_credit_basis = "advisory_refold_only"
-    elif outputs_diagnostic_only:
-        score_credit_basis = "requires_canonical_score_conversion"
-    else:
-        score_credit_basis = "direct_official_strict_metrics"
-
-    prompt_row = {
-        "candidate_id": c.candidate_id,
-        "hypothesis_ids": list(c.hypothesis_ids),
-        "method_family": c.method_family,
-        "operator_id": c.operator_id,
-        "config_delta": dict(c.config_delta or {}),
-        "refilter_role": c.refilter_role,
-        "downstream_route_plan": list(c.downstream_route_plan or []),
-        "parent_result_id": c.parent_result_id,
-        "baseline_result_id": c.baseline_result_id,
-        "estimated_cost_class": c.estimated_cost_class,
-        "expected_signal": c.expected_signal,
-        "evidence_refs": list(c.evidence_refs),
-        "feasibility_ok": c.feasibility.all_ok(),
-        "feasibility_reasons": list(c.feasibility.reasons or []),
-        "capability_role": getattr(cap, "role", None),
-        "requires_parent_pdb": bool(getattr(cap, "requires_parent_pdb", False)),
-        "outputs_diagnostic_only": outputs_diagnostic_only,
-        "score_credit_basis": score_credit_basis,
-    }
+    outputs_diagnostic_only = bool(getattr(cap, 'outputs_diagnostic_only', False))
+    refilter_role = infer_refilter_role(c)
+    prompt_row = {'candidate_id': c.candidate_id, **({'hypothesis_refs': [ref.to_dict() for ref in candidate_hypothesis_refs(c)]}), 'method_family': c.method_family, 'config_delta': dict(c.config_delta or {}), 'refilter_role': refilter_role, 'parent_result_id': c.parent_result_id, 'baseline_result_id': local_baseline_id(c, archive_id=(getattr(evidence, 'task_context', None) or {}).get('archive_id')), 'requires_parent_pdb': bool(getattr(cap, 'requires_parent_pdb', False)), 'outputs_diagnostic_only': outputs_diagnostic_only}
+    from .campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    try:
+        contracts = candidate_intent_contracts(c, source_index, archive_id=(getattr(evidence, 'task_context', None) or {}).get('archive_id'))
+        rendered = [_contract_for_prompt(contract) for contract in contracts]
+        prompt_row['intent_contract'] = rendered[0] if len(rendered) == 1 else rendered
+    except ValueError as exc:
+        prompt_row['intent_contract'] = {**_contract_for_prompt(c.intent_contract), 'source_unavailable': str(exc)}
     if evidence is not None:
-        matched = _matched_route_value_for_prompt(c, evidence)
-        if matched is not None:
-            prompt_row["matched_exact_route_value"] = matched
+        from .evidence.route_ledger import candidate_history
+        headroom = _generation_headroom(c, evidence)
+        if headroom is not None:
+            prompt_row['max_generation_gpu_h_now'] = headroom
+        prompt_row['recorded_setup_history'] = candidate_history(c, evidence.route_ledger)
+        prompt_row['subject_ref'] = {'archive_id': evidence.task_context['archive_id'], 'kind': 'candidate', 'local_id': c.candidate_id}
     return prompt_row
 
 
+def _contract_for_prompt(contract):
+    """Campaign intent contract without file paths or duplicated card narrative."""
+    if not isinstance(contract, dict):
+        return contract
+    out = dict(contract)
+    for key in ("frozen_parent", "frozen_metric_reference"):
+        if isinstance(out.get(key), dict):
+            out[key] = {"sha256": out[key].get("sha256")}
+    execution = out.get("proton_execution")
+    if isinstance(execution, dict):
+        from .proton.contracts import execution_metadata
+        metadata = execution_metadata(execution)
+        out["proton_execution"] = {k: metadata[k] if k in metadata else execution.get(k) for k in (
+            "comparison_group_id", "stage", "family", "solver_profile_id", "origin_parent_key", "parent_ref")}
+    out["narrative_fields"] = "hypotheses[] source entry; match exact hypothesis_refs when present"
+    return out
+
+
 def _hypothesis_for_prompt(h: HypothesisCard) -> dict[str, Any]:
-    return {
-        "hypothesis_id": h.hypothesis_id,
-        "claim": h.claim,
-        "mode_affinity": h.mode_affinity,
-        "status": h.status,
-        "support_points": h.support_points,
-        "contradiction_points": h.contradiction_points,
-        "recommended_action_families": list(h.recommended_action_families),
-        "predicted_axes": [pc.axis for pc in h.predicted_metric_changes],
-        "reasoning_trace": {
-            "observed_signal": h.reasoning_trace.observed_signal,
-            "inference": h.reasoning_trace.inference,
-            "action_implication": h.reasoning_trace.action_implication,
-        },
-    }
+    from . import campaign_contract
+    from .campaign_contract import intent_fields
+    from .campaign_profiles import goal_profile
+    goal_profile()  # profile validation: raises on ``legacy`` or an unknown value
+    intent = intent_fields(h)
+    return {**intent, 'hypothesis_id': h.hypothesis_id, 'evidence_refs': list(h.evidence_refs or []), **{'description': h.description}, **{'proposals': hypothesis_proposals(h)}}
 
 
-def build_user_prompt(
-    evidence: EvidenceSummary,
-    hypotheses: list[HypothesisCard],
-    candidates: list[ActionCandidate],
-    *,
-    selector_context: dict[str, Any] | None = None,
-) -> str:
-    from .fallback import describe_clamp_for_prompt
-    # Use the same reduced evidence view as the Planner.
+def build_user_prompt(evidence: EvidenceSummary, hypotheses: list[HypothesisCard], candidates: list[ActionCandidate], *, selector_context: dict[str, Any] | None=None, observation_inputs=None, source_index=None, planner_assessment=None) -> str:
     from .planner import build_evidence_for_prompt
-    mixture_ranges = describe_clamp_for_prompt(evidence.state_label)
-    payload = {
-        "evidence": build_evidence_for_prompt(evidence),
-        "hypotheses": [_hypothesis_for_prompt(h) for h in hypotheses],
-        "candidates": [_candidate_for_prompt(c, evidence=evidence) for c in candidates],
-        "selector_context": selector_context or {},
-        "mode_mixture_ranges": (
-            f"state={evidence.state_label}: recommended {mixture_ranges}. "
-            "Emit a mode_mixture summing to 1.0 that reflects the evidence; "
-            "these ranges are guidance, while downstream safety clamps enforce "
-            "hard floors/ceilings. NOTE: under mode-collapse (top_bin_share >= 0.50) "
-            "the explore ceiling is automatically RAISED beyond the figure above, "
-            "so REQUEST MORE explore in that case to break the collapse — the clamp will permit it."
-        ),
-        "instructions": (
-            "Return JSON with mode_mixture (summing to 1.0; use "
-            "mode_mixture_ranges as evidence guidance, not a hard cap) and "
-            "candidate_decisions. Rank enough worthwhile candidates to cover "
-            "selector_context.available_slots_now when feasible. Give every "
-            "decision a unique contiguous "
-            "global_rank in 1..N; global_rank=1 is the immediate cross-mode "
-            "next-worker choice. Rank within "
-            "each mode in 1..N where N is the count of decisions you give that mode. "
-            "Each candidate_decision must include a short reasoning_trace "
-            "(observed_signal, inference, action_implication). Skip candidates "
-            "not worth launching this tick. selector_context is read-only: use "
-            "recent_realized_modes as observational launch-history evidence. "
-            "recent_realized_modes and mode_credit are observational history, "
-            "not an instruction to repay stale quota before global_rank=1. Emit "
-            "the desired evidence-driven mode_mixture as the longer-horizon "
-            "policy; global_rank controls fresh immediate launches. "
-            "selector_context.cost_admission lists "
-            "families the controller has yield-DEFERRED and high-cost dispatch "
-            "pressure hints. Treat yield_deferred_families as weak scientific routes "
-            "unless fresh evidence says otherwise. Use selected_not_started and "
-            "dispatch_deferred as execution pressure, and avoid duplicate proposals "
-            "while equivalent work is pending. Do not reinterpret proposals that the "
-            "Selector did not choose as blocked execution or scientific under-testing. "
-            "If method_health is not clearly negative, one bounded ranked probe may be "
-            "reasonable; if another route is already producing high new SU/GPU-h and "
-            "diversity is healthy, prefer that efficient route instead."
-        ),
-    }
-    cross_memory = cross_campaign_memory_for_prompt()
-    if cross_memory is not None:
-        payload["cross_campaign_memory"] = cross_memory
-        payload["instructions"] = payload["instructions"] + (
-            " The optional `cross_campaign_memory` block is historical advisory "
-            "experience only. Use it only when its match_features are observable "
-            "in the current EvidenceSummary, active hypotheses, candidate pool, "
-            "and selector context. It cannot override candidate feasibility, "
-            "parent availability, evaluation requirements, deterministic safeguards, "
-            "or current-target evidence."
-        )
-    from .planner import evidence_tldr
-    header = (
-        evidence_tldr(evidence)
-        + "\nMIXTURE GUIDANCE: " + payload["mode_mixture_ranges"]
-    )
-    return header + "\n" + json.dumps(payload, sort_keys=True)
+    from . import campaign_contract
+    observation_context = {'observation_inputs': {oid: {'ref': ref.to_dict()} if ref is not None else {'status': 'unavailable'} for (oid, ref) in observation_inputs.items()}} if observation_inputs else {}
+    source_index = hypothesis_revision_index(hypotheses) if source_index is None else source_index
+    payload = {**observation_context, **campaign_contract.historical_memory_context(), 'evidence': build_evidence_for_prompt(evidence), 'task_context': campaign_contract.prompt_context(evidence), 'hypotheses': [{**_hypothesis_for_prompt(h), 'ref': hypothesis_ref(h, archive_id=campaign_contract.shared_context(evidence)['archive_id']).to_dict()} for h in hypotheses], 'candidates': [_candidate_for_prompt(c, evidence=evidence, source_index=source_index) for c in candidates]}
+    if planner_assessment is not None:
+        payload["planner_assessment"] = planner_assessment
+    proposals = campaign_contract.observation_proposals(hypotheses, campaign_contract.shared_context(evidence))
+    if proposals:
+        payload['observation_proposals'] = proposals
+    return json.dumps(payload, sort_keys=True, separators=(',', ':'))
 
 
 # ---------------------------------------------------------------------------
@@ -348,78 +140,26 @@ def build_user_prompt(
 
 
 def _extract_json(text: str) -> dict | None:
-    text = (text or "").strip()
-    if not text:
-        return None
-    decoder = json.JSONDecoder()
-    try:
-        obj, _ = decoder.raw_decode(text)
-        if isinstance(obj, dict):
-            return obj
-    except json.JSONDecodeError:
-        pass
-    for start, ch in enumerate(text):
-        if ch != "{":
-            continue
-        try:
-            obj, _ = decoder.raw_decode(text[start:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            return obj
-    return None
+    """Read the outer response, never an inner object of malformed JSON.
+
+    """
+    from .llm.response_objects import select
+    def validate(obj):
+        ids = {d.get("candidate_id") for d in obj.get("candidate_decisions", []) if isinstance(d, dict)}
+        return _validate_schema(obj, ids)
+    return select(text, role="supervisor", validate=validate)[0]
 
 
 VALID_MODES = {"exploit", "rescue", "explore"}
-VALID_RESOURCES = {"low", "diagnostic", "standard", "extended"}
-_RESOURCE_RANK = {"low": 0, "diagnostic": 1, "standard": 2, "extended": 3}
-
-
-def _resource_rank(resource_class: object) -> int:
-    return _RESOURCE_RANK.get(str(resource_class or "standard"), 2)
-
-
-def _candidate_resource_class(cand: ActionCandidate | None) -> str:
-    if cand is None:
-        return "standard"
-    cls = str(getattr(cand, "estimated_cost_class", "") or "standard")
-    return cls if cls in VALID_RESOURCES else "standard"
-
-
-def _extended_resource_allowed(
-    decision: dict,
-    *,
-    candidate_by_id: dict[str, ActionCandidate] | None,
-    hypothesis_by_id: dict[str, HypothesisCard] | None,
-) -> bool:
-    if decision.get("resource_class") != "extended":
-        return True
-    if candidate_by_id is None:
-        return True
-    cand = candidate_by_id.get(str(decision.get("candidate_id")))
-    if cand is None:
-        return False
-    if str(getattr(cand, "estimated_cost_class", "") or "") == "extended":
-        return True
-    for hid in getattr(cand, "hypothesis_ids", None) or []:
-        hyp = (hypothesis_by_id or {}).get(str(hid))
-        if hyp is None:
-            continue
-        if getattr(hyp, "status", "") == "supported":
-            return True
-        if float(getattr(hyp, "support_points", 0.0) or 0.0) >= 1.0:
-            return True
-    # Extended-cost escalation must be evidence-enforced. Do not infer it from
-    # LLM/candidate evidence_ref strings such as "repeated_near_pass"; those are
-    # citations, not lifecycle support. Repeated near-pass can still become
-    # eligible once lifecycle converts descendants into support_points.
-    return False
 
 
 def _allowed_evidence_refs(
     evidence: EvidenceSummary,
     hypotheses: list[HypothesisCard],
     candidates: list[ActionCandidate],
+    *,
+    source_hypotheses=None,
+    observation_inputs=None,
 ) -> set[str]:
     from .planner import build_evidence_for_prompt, route_evidence_refs_for_validation
     refs = {evidence.tick_id, "EvidenceSummary", "evidence", "summary"}
@@ -428,44 +168,56 @@ def _allowed_evidence_refs(
     # prompt explicitly tells the model to use it, so citing either the block
     # or a dotted field within it must not trigger schema fallback.
     refs.add("matched_exact_route_value")
+    # Normalization checks that full candidate paths exist in this call before
+    # they reach the schema validator (including matched_exact_route_value).
+    refs.add("candidates")
+    refs.add("planner_assessment")
     refs.update(EVIDENCE_REF_PREFIXES)
     refs.update(cross_campaign_memory_evidence_refs())
+    refs.update(context_refs(evidence.target_id))
+    if evidence.task_context:
+        # Parity with planner._allowed_evidence_refs (planner.py). The shared campaign
+        # prompt tells BOTH roles that an exact typed ref from task_context.detail_refs is a
+        # valid citation, so both allowlists must carry the same keys. Otherwise the
+        # Supervisor could cite only the typed refs on a card or a hypothesis, and citing
+        # any other supplied row would make the whole response unknown_evidence_refs ->
+        # schema fallback, after a full paid role call. These are
+        # this call's own hash-bound refs: RecordRef validates the archive UUID, the kind and
+        # the row digest, so an unsupplied or foreign row is still not allowed.
+        from .identity import RecordRef
+        refs.update(RecordRef(**r).key for r in evidence.task_context["detail_refs"])
+        refs.add("task_context")
     refs.update(route_evidence_refs_for_validation(evidence))
     # Keep this validator synchronized with the exact curated evidence payload
     # sent in build_user_prompt (including compacted/renamed scalars such as
-    # worker_gpu_h_window and dedup_trust).
+    # recent_allocated_worker_gpu_h and dedup_trust).
     refs.update(str(k) for k in build_evidence_for_prompt(evidence).keys())
+    origin = (evidence.task_context or {}).get("archive_id")
     for h in hypotheses:
         refs.add(h.hypothesis_id)
         refs.update(str(x) for x in (h.evidence_refs or []) if str(x))
+        if origin:
+            refs.add(hypothesis_ref(h, archive_id=origin).key)  # the exact hypotheses[].ref shown
+    source_index = hypothesis_revision_index(source_hypotheses if source_hypotheses is not None else hypotheses)
     for c in candidates:
         refs.add(c.candidate_id)
         refs.add(f"candidate:{c.candidate_id}")
         refs.add(f"candidate::{c.candidate_id}")
-        refs.update(str(x) for x in (c.evidence_refs or []) if str(x))
-        refs.update(str(x) for x in (c.hypothesis_ids or []) if str(x))
+        refs.update(str(x) for x in candidate_evidence_refs(c, source_index,
+            archive_id=origin, observation_inputs=observation_inputs) if str(x))
+        for card in candidate_source_hypotheses(c, source_index, archive_id=origin):
+            refs.update(str(x) for x in (card.evidence_refs or []) if str(x))
+        refs.update(str(x) for x in candidate_hypothesis_ids(c) if str(x))
+        # The exact source-card refs shown on this candidate (this tick's cards are not
+        # in task_context.detail_refs, which is built before the Planner runs).
+        refs.update(ref.key for ref in candidate_hypothesis_refs(c))
         if c.parent_result_id:
             refs.add(c.parent_result_id)
-        if c.baseline_result_id:
-            refs.add(c.baseline_result_id)
-    for e in evidence.examples or []:
-        refs.add(e.result_id)
-        parent_id = getattr(e, "parent_result_id", None)
-        if parent_id:
-            refs.add(str(parent_id))
-    for e in evidence.exemplars or []:
-        refs.add(e.result_id)
-        if e.parent_result_id:
-            refs.add(e.parent_result_id)
-    for r in evidence.recipes or []:
-        refs.add(r.recipe_hash)
-        refs.add(f"recipe_{r.recipe_hash}")
-        refs.update(str(x) for x in (r.representative_result_ids or []) if str(x))
-    refs.update(str(x) for x in (evidence.production_panel_selected_ids or []) if str(x))
-    refs.update(str(x) for x in (evidence.production_near_miss_ids or []) if str(x))
-    for item in evidence.stuck_lineage_roots or []:
-        if isinstance(item, dict) and item.get("root_result_id"):
-            refs.add(str(item["root_result_id"]))
+        baseline = local_baseline_id(c, archive_id=origin)
+        if baseline:
+            refs.add(baseline)
+    from .design_examples import design_evidence_ids
+    refs.update(design_evidence_ids(evidence.design_examples))
     for item in evidence.recent_ticks_history or []:
         if isinstance(item, dict) and item.get("tick_id"):
             refs.add(str(item["tick_id"]))
@@ -476,264 +228,159 @@ def _evidence_ref_allowed(ref: Any, allowed_refs: set[str]) -> bool:
     return evidence_ref_allowed(ref, allowed_refs)
 
 
-def _validate_schema(
-    obj: dict,
-    known_candidate_ids: set[str],
-    *,
-    allowed_evidence_refs: set[str] | None = None,
-    candidate_by_id: dict[str, ActionCandidate] | None = None,
-    hypothesis_by_id: dict[str, HypothesisCard] | None = None,
-) -> tuple[bool, str]:
-    # `rationale` is auxiliary; default to "" if missing.
-    # `abstain` defaults to False, `confidence` to 0.5, both nudged.
-    obj.setdefault("rationale", "")
-    obj.setdefault("abstain", False)
-    obj.setdefault("confidence", 0.5)
-    obj.setdefault("candidate_decisions", obj.get("decisions", []))
-    for k in ("abstain", "confidence", "mode_mixture", "candidate_decisions"):
+def _validate_schema(obj: dict, known_candidate_ids: set[str], *,
+                     allowed_evidence_refs: set[str] | None = None,
+                     candidate_by_id: dict | None = None,
+                     hypothesis_by_id: dict | None = None,
+                     defer_action_shapes: bool = False,
+                     allow_rank_gaps: bool = False,
+                     require_explicit_trace: bool = False,
+                     standby_candidate_ids=()) -> tuple[bool, str]:
+    """Malformed model fields must activate fallback, not abort a controller tick."""
+    try:
+        return _validate_schema_impl(
+            obj, known_candidate_ids, allowed_evidence_refs=allowed_evidence_refs,
+            candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
+            defer_action_shapes=defer_action_shapes,
+            allow_rank_gaps=allow_rank_gaps,
+            require_explicit_trace=require_explicit_trace,
+            standby_candidate_ids=standby_candidate_ids,
+        )
+    except (TypeError, ValueError, KeyError, AttributeError, OverflowError) as exc:
+        return False, f"malformed_schema:{type(exc).__name__}"
+
+
+def _validate_schema_impl(obj: dict, known_candidate_ids: set[str], *, allowed_evidence_refs: set[str] | None=None, candidate_by_id: dict[str, ActionCandidate] | None=None, hypothesis_by_id: dict[str, HypothesisCard] | None=None, defer_action_shapes: bool=False, allow_rank_gaps: bool=False, require_explicit_trace: bool=False, standby_candidate_ids=()) -> tuple[bool, str]:
+    from . import campaign_contract
+    from .execution.control_actions import validate_shape, validate_resource_increment
+    if 'needs_context_refs' in obj or 'needs_context_pages' in obj:
+        return (False, 'context_request_requires_bounded_lookup_not_action_repair')
+    if not isinstance(obj.get('actions'), list) or len(obj['actions']) > 32:
+        return (False, 'actions_must_be_bounded_list')
+    for (action_index, action) in enumerate(obj['actions']):
+        try:
+            validate_shape(action, standby=standby_candidate_ids)
+        except (ValueError, KeyError, TypeError) as exc:
+            if defer_action_shapes:
+                continue
+            return (False, f'invalid_scientific_action:actions[{action_index}]:{exc}')
+    for k in ('abstain', 'candidate_decisions'):
         if k not in obj:
-            return False, f"missing_top:{k}"
-    if not isinstance(obj["abstain"], bool):
-        return False, "abstain_not_bool"
-    if (
-        not isinstance(obj["confidence"], (int, float))
-        or not math.isfinite(float(obj["confidence"]))
-        or not (0.0 <= float(obj["confidence"]) <= 1.0)
-    ):
-        return False, "confidence_invalid"
-
-    mm = obj["mode_mixture"]
-    if not isinstance(mm, dict) or not all(k in mm for k in VALID_MODES):
-        return False, "mode_mixture_modes_missing"
-    if any(
-        not isinstance(mm[k], (int, float))
-        or not math.isfinite(float(mm[k]))
-        or float(mm[k]) < 0
-        for k in VALID_MODES
-    ):
-        return False, "mode_mixture_negative_or_non_numeric"
-    mixture_sum = sum(float(mm[k]) for k in VALID_MODES)
-    if mixture_sum <= 0:
-        return False, "mode_mixture_zero_sum"
-    if abs(mixture_sum - 1.0) > 1e-3:
-        return False, f"mode_mixture_not_normalized:{mixture_sum:.4f}"
-
-    decs = obj["candidate_decisions"]
+            return (False, f'missing_top:{k}')
+    if not isinstance(obj['abstain'], bool):
+        return (False, 'abstain_not_bool')
+    decs = obj['candidate_decisions']
     if not isinstance(decs, list):
-        return False, "candidate_decisions_not_list"
-    for i, d in enumerate(decs):
-        for k in (
-            "candidate_id",
-            "mode",
-            "rank_in_mode",
-            "global_rank",
-            "resource_class",
-            "what",
-            "why",
-            "evidence_refs",
-            "expected_signal",
-            "stop_or_downgrade_if",
-        ):
+        return (False, 'candidate_decisions_not_list')
+    for (i, d) in enumerate(decs):
+        if 'candidate_id' not in d:
+            return (False, f'dec[{i}]:missing:candidate_id')
+        if d['candidate_id'] not in known_candidate_ids:
+            return (False, f"dec[{i}]:unknown_candidate_id:{d['candidate_id']}")
+        from .output_compaction import explicit_trace
+        if not explicit_trace(d):
+            return (False, f'dec[{i}]:explicit_reasoning_trace_required')
+        for k in ('candidate_id', 'mode', 'global_rank', 'evidence_refs'):
             if k not in d:
-                return False, f"dec[{i}]:missing:{k}"
-        if not isinstance(d["evidence_refs"], list) or not d["evidence_refs"]:
-            return False, f"dec[{i}]:evidence_refs_empty"
-        _repair_reasoning_trace(d)
-        rt = d.get("reasoning_trace")
-        if not isinstance(rt, dict):
-            return False, f"dec[{i}]:reasoning_trace_not_object"
-        for kk in _REASONING_TRACE_KEYS:
-            if kk not in rt:
-                return False, f"dec[{i}].reasoning_trace:missing:{kk}"
-            if not isinstance(rt[kk], str) or not rt[kk].strip():
-                return False, f"dec[{i}].reasoning_trace:empty:{kk}"
-        if d["mode"] not in VALID_MODES:
-            return False, f"dec[{i}]:bad_mode"
-        if d["resource_class"] not in VALID_RESOURCES:
-            return False, f"dec[{i}]:bad_resource_class"
-        cand = (candidate_by_id or {}).get(str(d.get("candidate_id")))
-        if (
-            cand is not None
-            and d["resource_class"] == "extended"
-            and not _extended_resource_allowed(
-                d, candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
-            )
-        ):
-            # Normalize overstated resource classes to registry cost estimates while
-            # retaining evidence requirements for expensive candidates.
-            d["resource_class"] = _candidate_resource_class(cand)
-        if cand is not None and _resource_rank(d["resource_class"]) < _resource_rank(getattr(cand, "estimated_cost_class", None)):
-            return False, f"dec[{i}]:resource_class_understates_candidate_cost"
-        if not _extended_resource_allowed(
-            d, candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
-        ):
-            return False, f"dec[{i}]:extended_without_supported_or_near_pass"
-        if not isinstance(d["rank_in_mode"], int) or d["rank_in_mode"] < 1:
-            return False, f"dec[{i}]:bad_rank"
-        if not isinstance(d["global_rank"], int) or d["global_rank"] < 1:
-            return False, f"dec[{i}]:bad_global_rank"
-        if d["candidate_id"] not in known_candidate_ids:
-            return False, f"dec[{i}]:unknown_candidate_id:{d['candidate_id']}"
+                return (False, f'dec[{i}]:missing:{k}')
+        if not isinstance(d['evidence_refs'], list) or not d['evidence_refs']:
+            return (False, f'dec[{i}]:evidence_refs_empty')
+        if d['mode'] not in VALID_MODES:
+            return (False, f'dec[{i}]:bad_mode')
+        if type(d['global_rank']) is not int or d['global_rank'] < 1:
+            return (False, f'dec[{i}]:bad_global_rank')
+        if d.get('startup_grant') is not None:
+            try:
+                validate_resource_increment(d['startup_grant'])
+            except ValueError as exc:
+                return False, f'dec[{i}]:invalid_startup_grant:{exc}'
         if allowed_evidence_refs is not None:
-            bad_refs = [
-                str(ref) for ref in d["evidence_refs"]
-                if not _evidence_ref_allowed(ref, allowed_evidence_refs)
-            ]
+            bad_refs = [str(ref) for ref in d['evidence_refs'] if not _evidence_ref_allowed(ref, allowed_evidence_refs)]
             if bad_refs:
-                return False, f"dec[{i}]:unknown_evidence_refs:{bad_refs[:3]}"
-
-    # Per-mode unique ranks check
-    by_mode: dict[str, list[int]] = {}
-    for d in decs:
-        by_mode.setdefault(d["mode"], []).append(d["rank_in_mode"])
-    for m, ranks in by_mode.items():
-        if len(set(ranks)) != len(ranks):
-            return False, f"dup_rank_in_mode:{m}"
-
-    # Each candidate may appear in AT MOST ONE mode. The LLM sometimes
-    # double-counts a candidate across exploit+explore which causes
-    # silent rank ambiguity downstream (selector dict-collapse keeps
-    # only the last decision). Catch that explicitly here.
+                return (False, f'dec[{i}]:unknown_evidence_refs:{bad_refs[:3]}')
     seen_candidates: dict[str, str] = {}
     for d in decs:
-        cid = d["candidate_id"]
+        cid = d['candidate_id']
         if cid in seen_candidates:
-            return False, (
-                f"duplicate_candidate_across_modes:{cid}"
-                f"({seen_candidates[cid]} and {d['mode']})"
-            )
-        seen_candidates[cid] = d["mode"]
-
-    global_ranks = [d["global_rank"] for d in decs]
+            return (False, f"duplicate_candidate_across_modes:{cid}({seen_candidates[cid]} and {d['mode']})")
+        seen_candidates[cid] = d['mode']
+    global_ranks = [d['global_rank'] for d in decs]
     if len(set(global_ranks)) != len(global_ranks):
-        return False, "dup_global_rank"
-    if sorted(global_ranks) != list(range(1, len(global_ranks) + 1)):
-        return False, "noncontiguous_global_rank"
-    return True, ""
+        return (False, 'dup_global_rank')
+    if not allow_rank_gaps and sorted(global_ranks) != list(range(1, len(global_ranks) + 1)):
+        return (False, 'noncontiguous_global_rank')
+    return (True, '')
 
 
-def _short_text(v: Any, limit: int = 280) -> str:
-    if not isinstance(v, str):
-        return ""
-    text = " ".join(v.strip().split())
-    return text[:limit]
+def _independent_decisions(obj, known_ids, *, payload, allowed_refs, candidate_by_id, hypothesis_by_id, source_expansions=(), current_time_unix=None):
+    """Reject only invalid choices; never complete fields or renumber accepted ranks.
 
-
-_REASONING_TRACE_KEYS = ("observed_signal", "inference", "action_implication")
-
-
-def _repair_reasoning_trace(decision: dict) -> None:
-    """Preserve valid Supervisor audit traces; repair missing/blank traces.
-
-    This is not chain-of-thought reconstruction. It deterministically derives a
-    compact audit trail from already-validated decision fields so every accepted
-    Supervisor choice has evidence, inference, and action implication text.
+    Actions retain their raw form for the existing transactional per-action validator.
+    Whole-object ambiguity is resolved before this function, never by salvaging or
+    combining competing objects.
     """
-    raw = decision.get("reasoning_trace")
-    trace = raw if isinstance(raw, dict) else {}
-    refs = [str(r) for r in (decision.get("evidence_refs") or []) if str(r)]
-    observed = _short_text(trace.get("observed_signal"))
-    inference = _short_text(trace.get("inference"))
-    implication = _short_text(trace.get("action_implication"))
-    if not observed:
-        observed = _short_text("cites " + ", ".join(refs[:4])) if refs else ""
-    if not inference:
-        inference = _short_text(decision.get("why"))
-    if not implication:
-        what = _short_text(decision.get("what"), limit=160)
-        expected = _short_text(decision.get("expected_signal"), limit=120)
-        implication = _short_text(
-            f"{what}; expected signal: {expected}" if expected else what
-        )
-    decision["reasoning_trace"] = {
-        "observed_signal": observed,
-        "inference": inference,
-        "action_implication": implication,
-    }
+    from collections import Counter
+    from .evidence_refs import normalize_input_references
+    kwargs = dict(allowed_evidence_refs=allowed_refs, candidate_by_id=candidate_by_id,
+                  hypothesis_by_id=hypothesis_by_id, defer_action_shapes=True, require_explicit_trace=True)
+    if not isinstance(obj.get("candidate_decisions"), list):
+        return obj, {}, _validate_schema(obj, known_ids, **kwargs)
+    outside = {**obj, "candidate_decisions": []}
+    top_ok = _validate_schema(outside, known_ids, **kwargs)
+    if not top_ok[0]:
+        return obj, {}, top_ok
+    decisions = obj["candidate_decisions"]
+    counts = Counter(d.get("candidate_id") for d in decisions if isinstance(d, dict)
+                     and isinstance(d.get("candidate_id"), str))
+    ranks = Counter(d.get("global_rank") for d in decisions if isinstance(d, dict)
+                    and type(d.get("global_rank")) is int)
+    kept, invalid, drops, rejected = [], [], [], []
+    for index, original in enumerate(decisions):
+        cited, local_drops, local_rejected = _drop_invalid_decision_citations(
+            {**outside, "actions": [], "candidate_decisions": [original]}, payload, allowed_refs,
+            source_expansions=source_expansions)
+        drops.extend({**row, "decision_index": index} for row in local_drops)
+        rejected.extend({**row, "decision_index": index} for row in local_rejected)
+        if local_rejected:
+            continue
+        decision = cited["candidate_decisions"][0]
+        if isinstance(decision, dict) and decision.get("startup_grant") is not None:
+            from .execution.control_actions import validate_resource_increment
+            try:
+                validate_resource_increment(decision["startup_grant"], clock=current_time_unix)
+            except ValueError as exc:
+                # Keep the ranking and any independently valid explicit action.
+                invalid.append({"decision_index": index, "candidate_id": decision.get("candidate_id"),
+                                "field": "startup_grant", "reason": str(exc)})
+                decision = {key: value for key, value in decision.items() if key != "startup_grant"}
+        probe = {**outside, "candidate_decisions": [decision]}
+        ok, reason = _validate_schema(probe, known_ids, allow_rank_gaps=True, **kwargs)
+        if ok and (counts[decision["candidate_id"]] > 1 or ranks[decision["global_rank"]] > 1):
+            ok, reason = False, "ambiguous_candidate_or_rank"
+        if ok and decision["global_rank"] > len(decisions):
+            ok, reason = False, "noncontiguous_global_rank"
+        if ok and normalize_input_references(
+                decision, payload, allowed_refs, source_expansions=source_expansions)[2]:
+            ok, reason = False, "unresolved_input_evidence_refs"
+        if ok:
+            kept.append(decision)
+        else:
+            invalid.append({"decision_index": index, "candidate_id": decision.get("candidate_id")
+                            if isinstance(decision, dict) else None, "reason": reason})
 
-
-def _extract_reasoning_trace(decision: dict) -> ReasoningTrace:
-    raw = decision.get("reasoning_trace")
-    if not isinstance(raw, dict):
-        return ReasoningTrace()
-    return ReasoningTrace(
-        observed_signal=_short_text(raw.get("observed_signal")),
-        inference=_short_text(raw.get("inference")),
-        action_implication=_short_text(raw.get("action_implication")),
-    )
+    result = {**obj, "candidate_decisions": kept}
+    audit = {"evidence_reference_drops": drops, "decision_citation_rejections": rejected,
+             "decision_unit_rejections": invalid}
+    if obj["candidate_decisions"] and not kept and not obj["actions"]:
+        return result, audit, (False, "no_valid_candidate_decisions:" + (invalid[0]["reason"] if invalid else "no_resolvable_evidence_refs"))
+    return result, audit, _validate_schema(result, known_ids, allow_rank_gaps=True, **kwargs)
 
 
 def _materialize_decisions(obj: dict) -> list[CandidateDecision]:
-    out: list[CandidateDecision] = []
-    for d in obj["candidate_decisions"]:
-        out.append(
-            CandidateDecision(
-                candidate_id=d["candidate_id"],
-                mode=d["mode"],
-                rank_in_mode=int(d["rank_in_mode"]),
-                global_rank=int(d["global_rank"]),
-                resource_class=d["resource_class"],
-                what=d["what"],
-                why=d["why"],
-                evidence_refs=list(d["evidence_refs"]),
-                expected_signal=d["expected_signal"],
-                stop_or_downgrade_if=d["stop_or_downgrade_if"],
-                reasoning_trace=_extract_reasoning_trace(d),
-            )
-        )
-    return out
-
-
-def _renumber_candidate_decisions(decs: list[dict]) -> None:
-    mode_counts = {mode: 0 for mode in VALID_MODES}
-    for global_rank, decision in enumerate(decs, start=1):
-        mode = decision.get("mode")
-        if mode in mode_counts:
-            mode_counts[mode] += 1
-            decision["rank_in_mode"] = mode_counts[mode]
-        decision["global_rank"] = global_rank
-
-
-def _repair_supervisor_schema_drift(
-    obj: dict,
-    *,
-    known_candidate_ids: set[str],
-) -> tuple[dict, list[str]]:
-    """Repair avoidable ranking drift without accepting unsafe decisions.
-
-    The Supervisor sometimes includes a stale or hallucinated candidate_id while
-    the rest of the ranking is valid. Dropping the whole tick makes the selector
-    fall back exactly when evidence-rich dry/stall states need an LLM pivot. This
-    repair only removes decisions for unknown candidates and duplicate IDs, then
-    renumbers ranks and lets the normal validator re-check all remaining fields.
-    """
-    repaired = dict(obj)
-    raw_decs = repaired.get("candidate_decisions", repaired.get("decisions", []))
-    repairs: list[str] = []
-    if not isinstance(raw_decs, list):
-        return repaired, repairs
-
-    kept: list[dict] = []
-    seen: set[str] = set()
-    for i, raw_decision in enumerate(raw_decs):
-        if not isinstance(raw_decision, dict):
-            repairs.append(f"dec[{i}]:dropped_non_object")
-            continue
-        decision = dict(raw_decision)
-        cid = str(decision.get("candidate_id", ""))
-        if cid not in known_candidate_ids:
-            repairs.append(f"dec[{i}]:dropped_unknown_candidate_id:{cid}")
-            continue
-        if cid in seen:
-            repairs.append(f"dec[{i}]:dropped_duplicate_candidate_id:{cid}")
-            continue
-        seen.add(cid)
-        kept.append(decision)
-
-    if len(kept) != len(raw_decs):
-        _renumber_candidate_decisions(kept)
-        repaired["candidate_decisions"] = kept
-    return repaired, repairs
+    """Materialize the validated ranking and one explanation per decision."""
+    return [CandidateDecision(candidate_id=d["candidate_id"], mode=d["mode"],
+        evidence_refs=list(d["evidence_refs"]), global_rank=int(d["global_rank"]),
+        reasoning_trace=d["reasoning_trace"], startup_grant=d.get("startup_grant")) for d in obj["candidate_decisions"]]
 
 
 # ---------------------------------------------------------------------------
@@ -741,37 +388,65 @@ def _repair_supervisor_schema_drift(
 # ---------------------------------------------------------------------------
 
 
-def build_ranking_repair_prompt(
-    validation_error: str,
-    candidate_ids: set[str],
-) -> str:
-    """Build the bounded one-shot schema-repair message."""
+def _drop_invalid_decision_citations(obj: dict, payload: str, allowed_refs: set[str], *, source_expansions=()):
+    """Drop only invalid citation strings from Supervisor decisions.
 
-    ordered_ids = sorted(candidate_ids)
-    candidate_hint = ", ".join(ordered_ids[:40])
-    if len(ordered_ids) > 40:
-        candidate_hint += ", ..."
-    return (
-        "Your previous output rejected: " + validation_error + ". "
-        "Re-emit the JSON. Ensure each candidate_id appears in exactly ONE "
-        "mode and give every candidate_decision one unique contiguous "
-        "global_rank in 1..N, where 1 is the immediate next-worker choice. "
-        "Use only these candidate_id values: " + candidate_hint + "."
-    )
+    A decision left with no valid citation, or citing an unresolved typed ref (typed refs
+    stay hash-checked), is removed alone; ranks are kept and nothing is rewritten.
+    Returns (obj, drops, rejected_decisions); unchanged when an invalid ref lies outside
+    the decisions.
+    """
+    from .evidence_refs import invalid_citation_code, normalize_input_references
+    decisions = obj.get("candidate_decisions") if isinstance(obj, dict) else None
+    if not isinstance(decisions, list):
+        return obj, [], []
+    outside = {k: v for k, v in obj.items() if k != "candidate_decisions"}
+    if normalize_input_references(outside, payload, allowed_refs, source_expansions=source_expansions)[2]:
+        return obj, [], []
+    kept, drops, rejected = [], [], []
+    for index, decision in enumerate(decisions):
+        refs = decision.get("evidence_refs") if isinstance(decision, dict) else None
+        if not isinstance(refs, list):
+            kept.append(dict(decision) if isinstance(decision, dict) else decision)
+            continue
+        good, bad, typed_bad = [], [], []
+        for ref in refs:
+            probe = {"candidate_id": decision.get("candidate_id"), "evidence_refs": [ref]}
+            fixed, _, invalid = normalize_input_references(
+                probe, payload, allowed_refs, source_expansions=source_expansions)
+            value = fixed["evidence_refs"][0] if fixed["evidence_refs"] else ref
+            typed = isinstance(ref, dict) or (isinstance(ref, str) and ref.lstrip().startswith("{"))
+            if invalid or not _evidence_ref_allowed(value, allowed_refs):
+                (typed_bad if typed else bad).append(ref if isinstance(ref, str) else json.dumps(ref, sort_keys=True))
+            else:
+                good.append(value)
+        if not bad and not typed_bad:
+            kept.append({**decision, "evidence_refs": good})
+            continue
+        entry = {"decision_index": index, "candidate_id": decision.get("candidate_id"),
+                 "dropped": [*bad, *typed_bad][:8], "kept": len(good) if not typed_bad else 0,
+                 "reasons": [{"ref": ref, "code": invalid_citation_code(ref)} for ref in [*bad, *typed_bad][:8]]}
+        if typed_bad or not good:
+            rejected.append({**entry, "rejected": True})
+            continue
+        drops.append(entry)
+        kept.append({**decision, "evidence_refs": good})
+    return {**obj, "candidate_decisions": kept}, drops, rejected
 
 
 @dataclass(frozen=True)
 class SupervisorCallConfig:
-    model: str = "vllm/Qwen/Qwen3.6-27B-FP8"
-    base_url: str = "http://127.0.0.1:8500/v1"
+    model: str = "claude-cli/claude-opus-5"
+    base_url: str = ""  # Compatibility field; no endpoint is used.
     # Bound output length while allowing complete structured responses.
-    max_tokens: int = 3072
-    enable_thinking: bool = False
-    confidence_threshold: float = 0.55
-    timeout_s: float = 90.0
-    # Pin Supervisor near-deterministic so E/R/E distributions are stable and
-    # do not inherit Qwen/vLLM generation_config sampling defaults.
-    temperature: float | None = 0.0
+    max_tokens: int = 16384
+    enable_thinking: bool = True
+    effort: str | None = "medium"
+    capture_thinking: bool = True
+    timeout_s: float = 300.0
+    max_retries: int = 1
+    # CLI repeatability is measured empirically; temperature is unavailable.
+    temperature: float | None = None
 
 
 def call_supervisor(
@@ -781,50 +456,87 @@ def call_supervisor(
     *,
     cfg: SupervisorCallConfig | None = None,
     selector_context: dict[str, Any] | None = None,
+    context_resolver=None,
+    shared_context=None,
+    source_hypotheses: list[HypothesisCard] | None = None,
+    observation_inputs=None,
+    planner_assessment=None,
 ) -> SupervisorOutput:
     cfg = cfg or SupervisorCallConfig()
     known_ids = {c.candidate_id for c in candidates}
     candidate_by_id = {c.candidate_id: c for c in candidates}
     hypothesis_by_id = {h.hypothesis_id: h for h in hypotheses}
-    allowed_refs = _allowed_evidence_refs(evidence, hypotheses, candidates)
+    presented_hypotheses = source_hypotheses if source_hypotheses is not None else hypotheses
+    source_index = hypothesis_revision_index(presented_hypotheses)
+    allowed_refs = _allowed_evidence_refs(evidence, hypotheses, candidates,
+        **({"source_hypotheses": source_hypotheses} if source_hypotheses is not None else {}),
+        **({"observation_inputs": observation_inputs} if observation_inputs else {}))
     user_payload = build_user_prompt(
-        evidence, hypotheses, candidates, selector_context=selector_context,
+        evidence, presented_hypotheses, candidates, selector_context=selector_context, source_index=source_index,
+        **({"planner_assessment": planner_assessment} if planner_assessment else {}),
+        **({"observation_inputs": observation_inputs} if observation_inputs else {}),
     )
-    # Bound call latency so a timeout returns to deterministic fallback.
-    client = create_client(
-        cfg.model, base_url=cfg.base_url, enable_thinking=cfg.enable_thinking,
-        timeout=cfg.timeout_s, max_retries=1,
-    )
+    from .evidence_refs import lookup_sources
+    lookup_context = shared_context if shared_context is not None else {}
+    citation_input = user_payload
 
-    system_prompt = supervisor_system_prompt()
+    def citation_sources():
+        return lookup_sources(citation_input, lookup_context)
+
+    # Bound call latency so a timeout returns to deterministic fallback.
+
+    from .context_profiles import (SUPERVISOR_EXPLANATION, uses_supervisor_explanation,
+                                   uses_explicit_explanation)
+    output_profile = (getattr(evidence, "task_context", None) or {}).get("output_profile")
+    compact_output = uses_supervisor_explanation(output_profile)
+    system_prompt = supervisor_system_prompt(compact_output=compact_output,
+                                            output_profile=output_profile or SUPERVISOR_EXPLANATION,
+                                            campaign_context=getattr(evidence, "task_context", None))
     started = time.time()
+    input_audit = {}
     try:
-        resp = client.chat(
-            [{"role": "user", "content": user_payload}],
-            system=system_prompt,
-            max_tokens=cfg.max_tokens,
-            temperature=cfg.temperature,
-        )
+        from .campaign_profiles import goal_profile
+        goal_profile()  # profile validation (inside the call's error handling)
+        from .llm.lookup_dialogue import chat
+        def complete_response(obj, payload):
+            from .evidence_refs import prompt_reference_roots
+            from .llm.response_objects import validate_in_input
+            from .execution.control_actions import standby_view
+            refs = allowed_refs | prompt_reference_roots(payload)
+            return validate_in_input(obj, payload, refs,
+                lambda candidate: _validate_schema(candidate, known_ids, allowed_evidence_refs=refs,
+                    candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
+                    standby_candidate_ids=standby_view(evidence.task_context)["candidate_ids"]),
+                source_expansions=citation_sources())
+        resp, user_payload = chat(evidence=evidence, user_payload=user_payload,
+            system_prompt=system_prompt, cfg=cfg, create_client=create_client,
+            parse_json=_extract_json, resolver=context_resolver, role="supervisor", candidates=candidates,
+            shared_context=lookup_context, validate_response=complete_response,
+            source_hypotheses=source_index)
+        input_audit = resp.usage["input_artifact"]
     except Exception as exc:  # noqa: BLE001
+        from .llm.call_outcome import call_failure_reason
         return SupervisorOutput(
             valid=False,
             abstain=False,
-            confidence=0.0,
-            fail_reason=f"call_error:{type(exc).__name__}:{exc}",
+
+            fail_reason=call_failure_reason(exc, role="supervisor"),
             mode_mixture={},
             candidate_decisions=[],
             rationale="",
             raw_text="",
-            usage={},
+            usage={"input_artifact": input_audit, **(getattr(exc, "usage", {}) or {})},
         )
 
+    resp.usage = {**(resp.usage or {}), "input_artifact": input_audit}
     raw = resp.text or ""
-    obj = _extract_json(raw)
+    from .llm.response_objects import selected_output
+    obj = selected_output(raw, resp.usage, _extract_json)
     if obj is None:
         return SupervisorOutput(
             valid=False,
             abstain=False,
-            confidence=0.0,
+
             fail_reason="parse_fail",
             mode_mixture={},
             candidate_decisions=[],
@@ -833,67 +545,26 @@ def call_supervisor(
             usage=resp.usage or {},
         )
 
-    ok, why = _validate_schema(
-        obj, known_ids, allowed_evidence_refs=allowed_refs,
-        candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
-    )
-    # Retry once with a corrective hint for structural ranking errors, including duplicate mode assignments.
-    ranking_schema_error = (
-        "duplicate_candidate_across_modes" in why
-        or "global_rank" in why
-        or "unknown_candidate_id" in why
-    )
-    if not ok and ranking_schema_error:
-        repair_hint = build_ranking_repair_prompt(why, known_ids)
-        try:
-            resp2 = client.chat(
-                [
-                    {"role": "user", "content": user_payload},
-                    {"role": "assistant", "content": raw},
-                    {"role": "user", "content": repair_hint},
-                ],
-                system=system_prompt,
-                max_tokens=cfg.max_tokens,
-                temperature=cfg.temperature,
-            )
-            raw2 = resp2.text or ""
-            obj2 = _extract_json(raw2)
-            if obj2 is not None:
-                ok2, why2 = _validate_schema(
-                    obj2, known_ids, allowed_evidence_refs=allowed_refs,
-                    candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
-                )
-                if ok2:
-                    obj, raw, ok, why = obj2, raw2, ok2, why2
-                    # merge usage so the caller still sees a fair tokens count
-                    try:
-                        for k, v in (resp2.usage or {}).items():
-                            resp.usage[k] = resp.usage.get(k, 0) + v
-                    except Exception:  # noqa: BLE001
-                        pass
-        except Exception:  # noqa: BLE001 — retry is best-effort
-            pass
-
-    schema_repair_reason = None
-    if not ok and "unknown_candidate_id" in why:
-        repaired_obj, repairs = _repair_supervisor_schema_drift(
-            obj,
-            known_candidate_ids=known_ids,
-        )
-        if repairs:
-            repaired_ok, repaired_why = _validate_schema(
-                repaired_obj, known_ids, allowed_evidence_refs=allowed_refs,
-                candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
-            )
-            if repaired_ok and repaired_obj.get("candidate_decisions"):
-                obj, ok, why = repaired_obj, True, repaired_why
-                schema_repair_reason = "schema_repaired:" + ",".join(repairs[:8])
+    if "dependency_deferrals" in resp.usage:
+        from .decision_dependencies import defer
+        obj = defer(obj, resp.usage["dependency_deferrals"])
+    from .evidence_refs import prompt_reference_roots
+    if compact_output:
+        from .output_compaction import adapt_supervisor
+        obj, adaptation = adapt_supervisor(obj, candidate_by_id, profile=output_profile,
+            archive_id=(evidence.task_context or {}).get("archive_id"))
+        resp.usage["output_adapter_attempts"] = [adaptation]
+    allowed_refs.update(prompt_reference_roots(user_payload))
+    obj, audit, (ok, why) = _independent_decisions(obj, known_ids, payload=user_payload,
+        allowed_refs=allowed_refs, candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
+        source_expansions=citation_sources(), current_time_unix=evidence.task_context.get("current_time_unix"))
+    resp.usage.update({k: v for k, v in audit.items() if v})
 
     if not ok:
         return SupervisorOutput(
             valid=False,
             abstain=False,
-            confidence=float(obj.get("confidence") or 0.0),
+
             fail_reason=f"schema_fail:{why}",
             mode_mixture={},
             candidate_decisions=[],
@@ -902,25 +573,30 @@ def call_supervisor(
             usage=resp.usage or {},
         )
 
+    from .evidence_refs import cited_strings, unverified_citations, wire_path_citations
+    citations = cited_strings(obj.get("candidate_decisions"))
+    unverified = unverified_citations(citations, user_payload, allowed_refs)
+    unverified.extend(row for row in wire_path_citations(citations, usage=resp.usage)
+                      if row["status"] == "unverified")
+    if unverified:
+        resp.usage = {**(resp.usage or {}), "unverified_citations": unverified}
     decs = _materialize_decisions(obj)
-    confidence = float(obj.get("confidence") or 0.0)
     abstain = bool(obj.get("abstain"))
 
-    fail_reason = schema_repair_reason
+    fail_reason = None
     if abstain:
         fail_reason = "abstain"
-    elif confidence < cfg.confidence_threshold:
-        low_conf = f"low_confidence({confidence:.2f}<{cfg.confidence_threshold})"
-        fail_reason = f"{fail_reason}; {low_conf}" if fail_reason else low_conf
+
 
     return SupervisorOutput(
         valid=True,
         abstain=abstain,
-        confidence=confidence,
+
         fail_reason=fail_reason,
-        mode_mixture={k: float(obj["mode_mixture"][k]) for k in VALID_MODES},
+        mode_mixture={},
         candidate_decisions=decs,
         rationale=str(obj.get("rationale", "")),
         raw_text=raw,
         usage=resp.usage or {"elapsed_s": time.time() - started},
+        actions=obj.get("actions", []),
     )

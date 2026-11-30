@@ -1,0 +1,116 @@
+# PXDesign method plugin
+
+This plugin adds the official PXDesign `pipeline --preset extended` as a T-REX generator,
+registered as family `pxdesign` (`trex.backends` entry point
+`pxdesign = trex_pxdesign.adapter:create_adapter`). It does not modify T-REX's canonical AF2
+SU rule. The native AF2-IG and Protenix values are diagnostic evidence; T-REX evaluates the
+selected complexes independently with canonical AF2.
+
+```bash
+uv pip install --python "$(command -v python)" -e plugins/trex-pxdesign
+```
+
+Alternatively register it with `TREX_BACKEND_PLUGINS=trex_pxdesign.adapter:create_adapter`
+(not both).
+
+## Scientific choices
+
+- PXDesign source: [bytedance/PXDesign](https://github.com/bytedance/PXDesign) commit
+  `f788441313c84c3074fe9596ac2433f96b15c763`.
+- PXDesignBench: official `v0.1.2` (the installed package version is checked, and its
+  critical Python files must be pinned in the runtime asset manifest).
+- Full input target chains; no crop. One to three physical target chains, including
+  heteromers, each with a sequence-matched MSA. Identical sequences reuse the same alignment.
+  Hotspots use PDB author chain/residue numbers and are checked against the exact sequence
+  map. Forbidden surfaces are not supported.
+- `num_samples` is the number of raw diffusion samples: 1–500, default 500 (the official
+  extended default). `return_topk` (1, 2, 3, 4, 5, 8, 10 or 16; default 5) is the number of
+  ranked outputs sent to canonical AF2, capped at the raw sample count. The full upstream
+  ranking stays in the hashed native summary.
+- Diffusion `nsteps` is 200/400/600 (default 400); 200 and 600 are exploratory choices, not
+  proven improvements. BF16, fast layer normalization, DeepSpeed Evo attention, AF2-IG and
+  Protenix extended evaluation remain unchanged.
+- Each launch designs one exact binder length (native range 10–250). The Planner may propose
+  an exact integer, an inclusive `binder_length: [min, max]`, or omit the length. For a range
+  or omission the candidate builder samples one integer uniformly within the campaign
+  sampling domain and any proposed range, using the campaign seed and proposal identity. The
+  Supervisor sees the resolved integer. The adapter takes that exact length and records it in
+  `pxdesign_input_metadata.json`.
+- Ranked output chain IDs are decoded by full target sequence, never by assuming A or B. An
+  invalid or partial target, binder length or metric is rejected with a reason in
+  `rejected_outputs.json`.
+
+## Runtime setup
+
+PXDesignBench requires the GPU-binding overlay pinned in
+`config/reproducibility/runtime_overlays.json`. Apply it to a private checkout at
+the specified base commit with
+`python -m trex.runtime_overlays pxdesignbench_gpu /path/to/private/PXDesignBench`.
+The native interpreter must import this patched checkout, and its source files
+(including `tools/base.py`) must be included in the asset hashes. Do not patch a shared
+installation that other runs use. AF2 and ProteinMPNN child launchers then resolve local
+CUDA indices through the inherited device mask: worker mask `3` plus local index `0` stays
+on GPU `3`. Out-of-range indices fail instead of selecting another GPU, and preflight
+rejects the unpatched dependency.
+
+`TREX_METHODS_RUNTIME` must point to an operator-owned JSON object with a `methods.pxdesign`
+entry. It requires the standard native-method fields `repo` (clean PXDesign checkout at the
+pinned commit), `python` and `assets` (plus `gpu_qualification` when certifying), and:
+
+- `target_msas`: mapping from SHA256(sequence) to `{sequence, msa_dir, msa_mode}`. Every
+  distinct physical target sequence must be present, and every MSA query must match it
+  exactly. `msa_mode` is `searched` (the MSA must contain homologs) or
+  `query_only_fallback` (it must contain only the query). Root-level
+  `target_sequence`/`msa_dir`/`msa_mode` keys are rejected.
+- Each `msa_dir`: `pairing.a3m` and `non_pairing.a3m`, each starting with the exact target
+  query. Use the official MSA preparation route; do not duplicate a single file as a
+  synthetic paired MSA.
+- `checkpoint_dir`: includes `pxdesign_v0.1.0.pt`.
+- `tool_weights_root`: contains `af2/` and `mpnn/`.
+- `af2_params_dir`: exactly `<tool_weights_root>/af2`, with `params_model_1.npz` and
+  `params_model_{1..5}_ptm.npz`.
+- `mpnn_weights_dir`: exactly `<tool_weights_root>/mpnn`, with `vanilla_model_weights/v_48_020.pt`.
+- `protenix_checkpoint_dir`: includes `protenix_base_default_v0.5.0.pt`,
+  `protenix_mini_default_v0.5.0.pt` and `protenix_mini_tmpl_v0.5.0.pt`. The official startup
+  checks all three, even though extended evaluation uses the base model.
+- `ccd_dir`: preinstalled Protenix CCD cache.
+- `jax_cudnn_dir`: separately staged cuDNN 9.1 libraries (`libcudnn.so.9`) for JAX. The Torch
+  environment keeps its own cuDNN 8 libraries.
+- `cuda_home`: local CUDA toolkit with `nvcc`; `nvidia_package_root`: CUDA wheel
+  include/library directories (cuBLAS, cuSOLVER, cuDNN, cuRAND, cuSPARSE, cuFFT headers);
+  `cuda_link_lib`: directory with an unversioned `libcurand.so` symlink to
+  `<nvidia_package_root>/curand/lib/libcurand.so.10`; `cutlass_path`: official CUTLASS
+  v3.5.1 checkout (commit `f7b19de32c5d1f3cedfc735c2849f12b537522ee`). The native
+  environment must provide `ninja`; the plugin adds its `bin` and the CUDA `bin` to the
+  worker `PATH`.
+
+The `assets` map must include a SHA256 for every file under these directories and for the
+installed PXDesignBench files checked in `adapter.py`. Complete first-run automatic
+downloads before use. Runtime preflight checks imports, source revision, a clean PXDesign
+checkout, assets and the exact MSA queries. With `trex prepare --certify` it also requires a
+GPU receipt bound to this plugin and host revision.
+
+Campaign `target.msa.<chain>` takes `unpaired`, optional `paired` and optional
+`pxdesign_unpaired` A3M paths. Add `pxdesign_msa_mode: query_only_fallback` explicitly for a
+query-only chain; omission means `searched`. An absent paired alignment is represented by its
+query, never by fabricated homolog pairing.
+
+## Outputs
+
+Each launch writes `pxdesign_input.yaml`, `pxdesign_input_metadata.json`,
+`native_pipeline.log` and the native tree under `native/` (ranked table
+`native/design_outputs/trex_design/summary.csv`). Each ranked output within `return_topk`
+yields `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<i>.json` (index
+zero-padded to four digits).
+
+Native metrics are prefixed `pxdesign_`: `af2_iptm`, `af2_ipAE`, `af2_plddt`,
+`af2_complex_pred_design_rmsd`, `ptx_iptm`, `ptx_iptm_binder`, `ptx_plddt`, `ptx_ptm_binder`,
+plus launch-level `upstream_ranked_count`, `return_topk`, `upstream_pass_count` and
+`upstream_pass_count_beyond_topk` (pass counts only when the summary has upstream success
+columns). `ptx_iptm` is whole-complex confidence, including target-target interfaces;
+`ptx_iptm_binder` is the pinned Protenix binder chain score (mean of its chain-pair ipTMs).
+Their values can differ markedly for multichain targets. None of these is canonical SU or a
+binding affinity. Native ranking and filters are unchanged.
+
+Upstream recommends 10000+ designs over many launches for production use. See the upstream
+licences of PXDesign, PXDesignBench, Protenix and the model weights.

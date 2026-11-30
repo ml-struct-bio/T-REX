@@ -1,0 +1,91 @@
+[
+  {
+    "hypothesis_id": "h-legacy-A",
+    "target_id": "legacy-A",
+    "tick_created": 1,
+    "claim": "Retain the historical reference and lifecycle interpretation",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "recommended_action_families": [
+      "proteinmpnn_redesign"
+    ],
+    "ttl_ticks": 10,
+    "status": "active",
+    "support_points": 0.0,
+    "contradiction_points": 0.0,
+    "descendants_evaluated": 0,
+    "last_evaluated_tick": null,
+    "config_delta_suggestions": {},
+    "reasoning_trace": {
+      "observed_signal": "",
+      "inference": "",
+      "action_implication": ""
+    },
+    "card_profile": "legacy_structural_v1",
+    "intent": "structural_improvement",
+    "decision_question": "",
+    "expected_information": "",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "execution_parent_ref": null,
+    "no_comparison_reason": "",
+    "requested_observations": [],
+    "outcomes": {},
+    "question_status": "unobserved",
+    "assessment_history": []
+  },
+  {
+    "hypothesis_id": "h-legacy-B",
+    "target_id": "legacy-B",
+    "tick_created": 1,
+    "claim": "Retain the historical reference and lifecycle interpretation",
+    "mode_affinity": null,
+    "evidence_refs": [
+      "evidence"
+    ],
+    "predicted_metric_changes": [],
+    "preserve_constraints": [],
+    "recommended_action_families": [
+      "proteinmpnn_redesign"
+    ],
+    "ttl_ticks": 10,
+    "status": "active",
+    "support_points": 0.0,
+    "contradiction_points": 0.0,
+    "descendants_evaluated": 0,
+    "last_evaluated_tick": null,
+    "config_delta_suggestions": {},
+    "reasoning_trace": {
+      "observed_signal": "",
+      "inference": "",
+      "action_implication": ""
+    },
+    "card_profile": "legacy_structural_v1",
+    "intent": "structural_improvement",
+    "decision_question": "",
+    "expected_information": "",
+    "comparison_refs": [],
+    "primary_comparison_ref": null,
+    "execution_parent_ref": null,
+    "no_comparison_reason": "",
+    "requested_observations": [],
+    "outcomes": {},
+    "question_status": "unobserved",
+    "reference_origin": {
+      "reference_view_id": "saved-view",
+      "aliases": {
+        "R1": {
+          "archive_id": "old",
+          "kind": "result",
+          "local_id": "r1",
+          "row_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    "assessment_history": []
+  }
+]

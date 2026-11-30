@@ -5,7 +5,7 @@ measure Supervisor ranking repeatability on synthetic campaign evidence. They
 correspond to the types of checks described in the Supplementary Methods.
 They do not generate molecules, measure binding or establish campaign throughput.
 
-Run from the repository root with T-REX installed and an existing LLM endpoint:
+Run from the repository root with T-REX installed and an authenticated Claude Code CLI:
 
 ```bash
 python -m benchmarks.llm_validation.planner_validation --help
@@ -15,18 +15,15 @@ python -m benchmarks.llm_validation.supervisor_repeatability --help
 
 | Module | Inputs | Output |
 | --- | --- | --- |
-| `planner_validation` | Five fixed evidence cases, endpoint/model and repeats | JSON parse/schema validity, confidence, latency and token summaries |
-| `supervisor_validation` | Four evidence cases with fixed hypotheses/candidate jobs | JSON validity, priority proportions and ranking checks |
-| `supervisor_repeatability` | Fixed five-candidate case, repeats and temperatures | Pairwise ranking agreement and allocation-proportion differences |
+| `planner_validation` | Five fixed evidence cases, model and repeats | JSON parse/schema validity, card counts, latency and per-call usage |
+| `supervisor_validation` | Four evidence cases with fixed hypotheses/candidate jobs | JSON validity and ranking checks |
+| `supervisor_repeatability` | Fixed five-candidate case, repeats at the provider default sampling configuration | Pairwise ranking agreement |
 
-Use `--base-url`, `--model` and `--out` explicitly for each command. Validation
-scripts default to one repeat; repeatability defaults to five with a temperature
-cycle of 0.5–0.9. To match the manuscript's repetition counts, use five repeats
-for each validation script, ten repeats with `--temperatures 0` for repeatability,
-or ten repeats with `--temperatures 0 0.05 0.10 0.15 0.20 0.25 0.30 0.35 0.40 0.45`
-for sampling sensitivity. Matching those counts alone does not reproduce the
-reported results: preserve the model/serving configuration and input/prompt
-identity as well. New model responses may differ.
+Use `--model` and `--out` explicitly. API/local-server routing is disabled.
+Temperature is unavailable through Claude Code CLI, so explicit temperature
+arguments are rejected. Repeatability means repeated calls with the same
+prompt/model and provider defaults. It does not reproduce the paper's Qwen
+temperature sweep. Reports must retain this distinction.
 
 The Planner's optional stress case is separate from the five standard cases.
 Reports contain synthetic input references and LLM outputs. Review validation

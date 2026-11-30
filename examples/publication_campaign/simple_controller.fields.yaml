@@ -1,0 +1,19 @@
+# Default method pool of a structural campaign (used when run.enabled_families is omitted).
+# Apply both sections to the copied campaign and use the full registry built with
+# plugin_contracts.json. See README.md, “Prepare the full method pool”.
+# Optional goal tools (ArcRefine, Proton-PottsMPNN) are separate explicit choices.
+run:
+  enabled_families:
+    - complexa_beam
+    - complexa_best_of_n
+    - complexa_fk_steering
+    - complexa_mcts
+    - bindcraft2
+    - rfd4_proteina
+    - pxdesign
+    - esmfold2_design
+    - proteinmpnn_redesign
+    - structure_refilter
+
+execution:
+  bindcraft2_settings_mode: adaptive

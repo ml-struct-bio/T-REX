@@ -1,12 +1,13 @@
 """Candidate construction and deterministic feasibility filtering phase."""
 
 from __future__ import annotations
+from ..output_identity import structure_file
 
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from ..candidate_builder import BuilderConfig, build_candidates
+from ..candidate_builder import build_candidates
 from ..schemas import (
     ActionCandidate,
     EvidenceSummary,
@@ -22,7 +23,6 @@ class CandidatePhaseRequest:
 
     hypotheses: Sequence[HypothesisCard]
     evidence: EvidenceSummary
-    builder_config: BuilderConfig
     include_warmstart: bool
     warmstart_completed_families: frozenset[str]
     results: Sequence[ResultRecord]
@@ -48,21 +48,7 @@ class CandidatePhaseResult:
 
 
 def _result_has_usable_structure(result: ResultRecord) -> bool:
-    artifacts = result.artifacts or {}
-    for artifact_key in ("pdb_path", "cif_path"):
-        artifact_path = artifacts.get(artifact_key)
-        if artifact_path and Path(artifact_path).exists():
-            return True
-
-    structure_directory = artifacts.get("pdb_dir")
-    if not structure_directory or not Path(structure_directory).exists():
-        return False
-    directory_path = Path(structure_directory)
-    return (
-        any(directory_path.glob("*.pdb"))
-        or any(directory_path.glob("*.cif"))
-        or any(directory_path.glob("*.mmcif"))
-    )
+    return structure_file(result.artifacts or {}) is not None
 
 
 def build_candidate_phase(request: CandidatePhaseRequest) -> CandidatePhaseResult:
@@ -74,12 +60,12 @@ def build_candidate_phase(request: CandidatePhaseRequest) -> CandidatePhaseResul
     structure_refilter_result_ids = {
         result.result_id
         for result in request.results
-        if result.backend_family == "structure_refilter"
+        if result.method_family == "structure_refilter"
     }
     known_result_ids = {result.result_id for result in request.results}
     structure_refilter_scored_source_ids: set[str] = set()
     for result in request.results:
-        if result.backend_family != "structure_refilter":
+        if result.method_family != "structure_refilter":
             continue
         bins = result.bins or {}
         possible_sources = [
@@ -93,25 +79,8 @@ def build_candidate_phase(request: CandidatePhaseRequest) -> CandidatePhaseResul
             if source_result_id and source_result_id in known_result_ids:
                 structure_refilter_scored_source_ids.add(source_result_id)
 
-    candidates = tuple(build_candidates(
-        list(request.hypotheses),
-        request.evidence,
-        cfg=request.builder_config,
-        include_warmstart=request.include_warmstart,
-        warmstart_completed_families=set(
-            request.warmstart_completed_families
-        ),
-        parent_pdb_available=parent_structure_available,
-        structure_refilter_result_ids=structure_refilter_result_ids,
-        structure_refilter_scored_source_ids=(
-            structure_refilter_scored_source_ids
-        ),
-    ))
-    feasible_candidates = tuple(
-        candidate
-        for candidate in candidates
-        if candidate.feasibility.all_ok()
-    )
+    candidates = tuple(build_candidates(list(request.hypotheses), request.evidence))
+    feasible_candidates = candidates
 
     launched_candidate_ids = {
         launch.candidate_id for launch in request.prior_launches
@@ -121,7 +90,7 @@ def build_candidate_phase(request: CandidatePhaseRequest) -> CandidatePhaseResul
         for candidate in request.existing_actions
         if candidate.candidate_id.startswith("chain_")
         and candidate.candidate_id not in launched_candidate_ids
-        and candidate.feasibility.all_ok()
+
     )
 
     return CandidatePhaseResult(

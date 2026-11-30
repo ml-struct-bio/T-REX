@@ -40,23 +40,31 @@ def test_summary_preserves_legacy_json_record_counts(record_archive, capsys) -> 
     assert main(["summary", "--archive-root", str(record_archive), "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
 
-    assert payload["schema_version"] == "trex.analysis-summary.v1"
+    assert payload["schema"] == 'trex.analysis-summary'
     assert payload == campaign_summary(record_archive)
     assert payload["llm_usage"] == {
         "calls": 3, "tokens_in": 40, "tokens_out": 11,
+        "unknown_input_token_calls": 0, "unknown_output_token_calls": 0,
+        "token_total_scope": "Sum of recorded counts only; missing counts are unknown, not free calls.",
         "by_role": {
             "planner": {
                 "calls": 1, "tokens_in": 40, "tokens_out": 11,
+                "unknown_input_token_calls": 0, "unknown_output_token_calls": 0,
+                "token_total_scope": "Sum of recorded counts only; missing counts are unknown, not free calls.",
                 "latency_s": 1.5, "parse_status": {"ok": 1}, "fallback_calls": 0,
             },
             "supervisor": {
                 "calls": 1, "tokens_in": 0, "tokens_out": 0,
+                "unknown_input_token_calls": 0, "unknown_output_token_calls": 0,
+                "token_total_scope": "Sum of recorded counts only; missing counts are unknown, not free calls.",
                 "latency_s": 0.0,
                 "parse_status": {"no_hypotheses_or_candidates": 1},
                 "fallback_calls": 1,
             },
             "critic": {
                 "calls": 1, "tokens_in": 0, "tokens_out": 0,
+                "unknown_input_token_calls": 0, "unknown_output_token_calls": 0,
+                "token_total_scope": "Sum of recorded counts only; missing counts are unknown, not free calls.",
                 "latency_s": 0.0, "parse_status": {"ok": 1}, "fallback_calls": 0,
             },
         },
@@ -94,8 +102,8 @@ def test_missing_evidence_is_not_reported_as_a_measured_zero(tmp_path) -> None:
 
     assert summary["latest_tick"] is None
     assert summary["endpoint"]["structure_unique_successes_tm_live"] is None
-    assert summary["endpoint"]["su_per_worker_wall_gpu_h"] is None
-    assert summary["budget"]["worker_wall_gpu_h"] is None
+    assert summary["endpoint"]["run_su_per_allocated_worker_gpu_h_total"] is None
+    assert summary["budget"]["allocated_worker_gpu_h_total"] is None
     assert summary["llm_usage"]["calls"] == 0
 
 

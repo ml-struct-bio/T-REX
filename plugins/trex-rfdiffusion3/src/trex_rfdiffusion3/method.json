@@ -1,0 +1,20 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "rfdiffusion3",
+  "role": "generator",
+  "runtime_bucket_id": "rb_rfd3_mpnn_v1",
+  "cost_class": "extended",
+  "notes": "RFdiffusion3 all-atom generation followed by binder-only ProteinMPNN sequence redesign. The official binder-recommended sampler (step_scale 3, gamma_0 0.2) is the default. Other sampler presets change one axis at a time and are exploratory, not validated as improvements. Full explicit 1-to-3-chain target and explicit author-numbered hotspots; native geometry metrics are NOT confidence or affinity. Canonical AF2 follow-up is required for SU. num_samples is the number of designs: the official engine default is 8 (diffusion_batch_size 8 x n_batches 1); other counts use the largest diffusion batch <= 8 that divides the count. No arbitrary custom gradient/reward hook.",
+  "setup": {},
+  "parameters": {
+    "num_samples": {"type": "integer", "min": 1, "max": 64, "default": 8},
+    "sampler_preset": {"type": "enum", "values": ["binder_recommended", "step_2p5", "step_3p5", "gamma_0p1", "gamma_0p3"], "default": "binder_recommended"}
+  },
+  "work_budget": {"parameters": ["num_samples"], "cap": 64},
+  "execution": {"hard_ceiling_seconds": 86400, "incremental_parse_interval_seconds": 60},
+  "advisory_scores": {"n_chainbreaks": "decrease", "max_ca_deviation": "decrease"},
+  "source_revision": "0932f1cb165ae7d413c11b1a7acc04ee31758817",
+  "target_support": {"min_chains": 1, "max_chains": 3, "conditioning": "structure", "hotspots": "optional", "forbidden_surfaces": false},
+  "length_range": [10, 250],
+  "evidence_kind": "native_diagnostic"
+}

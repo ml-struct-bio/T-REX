@@ -135,25 +135,3 @@ class GeminiClient(LLMClient):
             model=self.model,
             usage=usage,
         )
-
-    def format_tool_result(self, tool_call: ToolCall, result: str) -> dict:
-        # Store in canonical format with extra _tool_name for Gemini conversion
-        return {
-            "type": "tool_result",
-            "tool_use_id": tool_call.id,
-            "_tool_name": tool_call.name,
-            "content": result,
-        }
-
-    def format_assistant_message(self, response: LLMResponse) -> dict:
-        content = []
-        if response.text:
-            content.append({"type": "text", "text": response.text})
-        for tc in response.tool_calls:
-            content.append({
-                "type": "tool_use",
-                "id": tc.id,
-                "name": tc.name,
-                "input": tc.arguments,
-            })
-        return {"role": "assistant", "content": content}

@@ -1,22 +1,22 @@
-"""Optional advisory LLM Critic.
+"""Standalone advisory LLM Critic prompt (catalogued only).
 
-Reviews Planner output and campaign evidence. Flags are archived for later inspection
-and do not override selection decisions.
+Campaigns never run it: the controller rejects --enable-critic 1.
+Flags never override selection decisions.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
-import time
 from dataclasses import dataclass
 from typing import Any
 
-from trex.llm import create_client
 
-from . import SCHEMA_VERSION
-from .provenance import model_digest_from_env
-from .schemas import EvidenceSummary, LLMCallRecord, to_jsonable
+from .design_examples import lifetime_designs
+from .schemas import (
+    EvidenceSummary,
+    to_jsonable,
+    hypothesis_proposals,
+)
 
 
 CRITIC_SYSTEM = (
@@ -24,14 +24,8 @@ CRITIC_SYSTEM = (
     "you can identify SPECIFIC, EVIDENCE-CITED issues. Do not invent target "
     "characteristics you don't have evidence for.\n\n"
     "Categories (flag ONLY with specific evidence):\n"
-    "  (a) Target-prior contradicted by evidence: ONLY flag if "
-    "evidence.recipes contains strict_success entries from a family "
-    "DIFFERENT from the Planner's choice AND those successes are RECENT "
-    "(last 3 ticks). Do NOT speculate about whether the target 'should' "
-    "prefer a family you cannot verify from evidence.\n"
     "  (b) Deadline violation: cite remaining_wall_h vs expected method "
     "runtime.\n"
-    "  (c) Ignored recent failure: cite the matching joint_fail recipe.\n"
     "  (d) Default-bias: ONLY flag if the SAME family was proposed in "
     "the last 3 ticks across 3+ different target_classes with no "
     "rationale shift.\n\n"
@@ -43,23 +37,16 @@ CRITIC_SYSTEM = (
 
 @dataclass(frozen=True)
 class CriticCallConfig:
-    model: str = "vllm/Qwen/Qwen3.6-27B-FP8"
-    base_url: str = "http://127.0.0.1:8500/v1"
+    model: str = "claude-cli/claude-opus-5"
+    base_url: str = ""  # Compatibility field; no endpoint is used.
     max_tokens: int = 256
-    temperature: float = 0.3
+    temperature: float | None = None
     enable_thinking: bool = False
+    effort: str | None = None
+    capture_thinking: bool = False
     timeout_s: float = 30.0
+    max_retries: int = 1
     enabled: bool = False
-
-
-@dataclass(frozen=True)
-class CriticOutput:
-    flags: list[str]
-    raw_text: str
-    latency_s: float
-    tokens_in: int
-    tokens_out: int
-    error: str | None
 
 
 def build_critic_payload(
@@ -67,7 +54,6 @@ def build_critic_payload(
     planner_output: Any,  # PlannerOutput; avoid circular import
 ) -> dict:
     """Build the compact evidence view used by the advisory Critic."""
-    alt = getattr(evidence, "diagnostic_alt_model_scores", None) or {}
     return {
         "target_id": evidence.target_id,
         "target_class": getattr(evidence, "target_class", None),
@@ -76,36 +62,19 @@ def build_critic_payload(
         "axis_stats": {k: {"pass": v.pass_count, "near_pass": v.near_pass_count,
                              "fail": v.fail_count, "median": v.median_raw}
                          for k, v in evidence.axis_stats.items()},
-        "diagnostic_axis_stats": {k: {
-            "pass": v.pass_count, "near_pass": v.near_pass_count,
-            "fail": v.fail_count, "below_accept": v.below_accept_count,
-            "median": v.median_raw, "quality_threshold": v.quality_threshold,
-            "pass_threshold": v.pass_threshold,
-        } for k, v in evidence.diagnostic_axis_stats.items()},
-        "diagnostic_alt_model_scores": {
-            fam: {sk: sv.get("median") for sk, sv in scores.items()}
-            for fam, scores in alt.items()
-        },
-        "exemplar_diagnostic_blockers": [
-            {"result_id": e.result_id, "kind": e.kind, "family": e.family,
+        "diagnostic_metric_stats": to_jsonable(evidence.diagnostic_metric_stats),
+        "design_diagnostic_blockers": [
+            {"result_id": e.result_id, "selected_as": e.selected_as, "family": e.family,
              "diagnostic_blocking_axis": e.diagnostic_blocking_axis}
-            for e in (getattr(evidence, "exemplars", None) or [])
+            for e in lifetime_designs(evidence.design_examples)
             if e.diagnostic_blocking_axis
         ][:6],
-        "recipes": [{
-            "family": r.method_family, "class": r.recipe_class,
-            "config_delta": r.config_delta, "recency_tick": r.recency_tick,
-            "descendant_count": r.descendant_count,
-        } for r in evidence.recipes[:8]],
         "planner_proposal": {
             "valid": planner_output.valid,
             "abstain": planner_output.abstain,
             "rationale": (planner_output.rationale or "")[:500],
-            "cards": [{
-                "claim": (c.claim or "")[:300],
-                "mode_affinity": c.mode_affinity,
-                "recommended_action_families": c.recommended_action_families,
-            } for c in (planner_output.cards or [])[:4]],
+            "cards": [{"description": c.description, "proposals": hypothesis_proposals(c)}
+                      for c in (planner_output.cards or [])[:4]],
         },
     }
 
@@ -122,96 +91,4 @@ def build_critic_user_prompt(
         "Flag specific, evidence-cited issues per the categories above, or "
         "'no_flags'.\n\n"
         + json.dumps(payload, default=str, indent=2)
-    )
-
-
-def call_critic(
-    evidence: EvidenceSummary,
-    planner_output: Any,  # PlannerOutput; avoid circular import
-    cfg: CriticCallConfig,
-) -> CriticOutput:
-    """Call the critic. Returns parsed flags (empty if 'no_flags' or disabled)."""
-    if not cfg.enabled:
-        return CriticOutput(flags=[], raw_text="", latency_s=0.0,
-                             tokens_in=0, tokens_out=0, error=None)
-
-    user_text = build_critic_user_prompt(evidence, planner_output)
-
-    # Bound the call so an unresponsive model cannot indefinitely block worker
-    # supervision.
-    client = create_client(cfg.model, base_url=cfg.base_url,
-                           enable_thinking=cfg.enable_thinking,
-                           timeout=cfg.timeout_s, max_retries=1)
-    t0 = time.time()
-    try:
-        resp = client.chat(
-            [{"role": "user", "content": user_text}],
-            system=CRITIC_SYSTEM, max_tokens=cfg.max_tokens, temperature=cfg.temperature,
-        )
-        text = (resp.text or "").strip()
-        flags = _parse_flags(text)
-        return CriticOutput(
-            flags=flags, raw_text=text,
-            latency_s=round(time.time() - t0, 2),
-            tokens_in=(resp.usage or {}).get("input_tokens", 0),
-            tokens_out=(resp.usage or {}).get("output_tokens", 0),
-            error=None,
-        )
-    except Exception as exc:  # noqa: BLE001
-        return CriticOutput(
-            flags=[], raw_text="", latency_s=round(time.time() - t0, 2),
-            tokens_in=0, tokens_out=0,
-            error=f"{type(exc).__name__}: {exc}",
-        )
-
-
-def _parse_flags(text: str) -> list[str]:
-    """Parse explicit (a) through (d) flag markers. Log unrecognized responses and return
-    no flags.
-    """
-    if not text:
-        return []
-    if "no_flags" in text.lower()[:50]:
-        return []
-    flags: list[str] = []
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    for ln in lines:
-        if ln.startswith(("(a)", "(b)", "(c)", "(d)")):
-            flags.append(ln[:400])
-    if not flags:
-        # Strict mode: no recognized markers → treat as no_flags. Log
-        # the raw response (truncated) so audit can spot Critic drift.
-        print(
-            f"  [critic._parse_flags] no (a)..(d) markers — "
-            f"treating as no_flags. raw={text[:200]!r}",
-            flush=True,
-        )
-    return flags
-
-
-def critic_llm_record(
-    *,
-    tick_id: str,
-    cfg: CriticCallConfig,
-    out: CriticOutput,
-) -> LLMCallRecord:
-    """Build an LLMCallRecord for this critic call (audit trail)."""
-    prompt_hash = hashlib.sha256(CRITIC_SYSTEM.encode()).hexdigest()[:16]
-    parse_status = "timeout" if out.error else "ok"
-    return LLMCallRecord(
-        call_id=f"critic_{tick_id}",
-        tick_id=tick_id,
-        role="critic",
-        model=cfg.model,
-        model_digest=model_digest_from_env(),
-        prompt_hash=prompt_hash,
-        schema_version=SCHEMA_VERSION,
-        latency_s=out.latency_s,
-        tokens_in=out.tokens_in,
-        tokens_out=out.tokens_out,
-        parse_status=parse_status,  # type: ignore[arg-type]
-        confidence=None,
-        abstain=False,
-        fallback_triggered=False,
-        critic_flags=list(out.flags),
     )

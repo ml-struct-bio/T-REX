@@ -16,8 +16,16 @@ DEMO = ROOT / 'examples/analysis_demo'
 @pytest.fixture(scope='module')
 def completed_demo(tmp_path_factory):
     destination = tmp_path_factory.mktemp('analysis-example') / 'output'
+    # The demo and its `python -m` children import the tree under test, never an installed copy.
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith('TREX_') and key != 'PYTHONPATH'}
+    environment['PYTHONPATH'] = os.pathsep.join(
+        [str(ROOT), *(str(path) for path in sorted(ROOT.glob('plugins/*/src')))])
+    imported = subprocess.run(
+        [sys.executable, '-c', 'import trex; print(trex.__file__)'],
+        cwd=destination.parent, env=environment, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert Path(imported).resolve().parent == ROOT / 'trex'
     subprocess.run(
         [sys.executable, str(DEMO / 'run_demo.py'), '--out', str(destination)],
         cwd=destination.parent, env=environment, check=True, capture_output=True, text=True,
@@ -43,7 +51,7 @@ def test_example_preserves_missing_clustering_and_linked_start(completed_demo):
     assert any('Foldseek' in warning for warning in validation['warnings'])
     summary = json.loads((destination / 'analysis/summary.json').read_text())
     assert summary['endpoint']['foldseek_su_status'] == 'not_run'
-    assert summary['endpoint']['su_per_worker_wall_gpu_h'] is None
+    assert summary['endpoint']['run_su_per_allocated_worker_gpu_h_total'] is None
     trace = json.loads((destination / 'analysis/trace.json').read_text())['entries']
     assert trace[0]['hypotheses'][0]['hypothesis_id'] == 'demo_hypothesis_001'
     assert trace[0]['launches'][0]['candidate_id'] == 'demo_candidate_001'

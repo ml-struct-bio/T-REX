@@ -84,6 +84,6 @@
   ],
   "model_name": "AF2",
   "n_files": 16,
-  "schema_version": "v7.3.3_model_manifest_v1",
+  "schema": "trex.model-manifest",
   "total_bytes": 5587956571
 }
