@@ -2306,8 +2306,8 @@ def _main(
     return _loop_exit_code(tranche_loop)
 
 
-#: A campaign whose planning stopped permanently (repeated planning-tick errors, an LLM
-#: auth/context health stop or a context-integrity stop) drains admitted work, then exits
+#: A campaign whose planning stopped permanently (an LLM auth/context health stop or a
+#: context-integrity stop) drains admitted work, then exits
 #: with this code so the launch loop and Slurm do not report it as a completed campaign.
 PLANNING_STOP_EXIT_CODE = 3
 
@@ -3261,8 +3261,8 @@ def _context_integrity_stop(exc, archive, tranches) -> str | None:
 def _record_planning_stop(archive, reason: str) -> None:
     """The planning-stop receipt (``context_integrity_stop.json``); its reason names the cause.
 
-    Written by the context-integrity stop and by the stop after
-    ``MAX_CONSECUTIVE_LOOP_ERRORS`` consecutive planning-tick exceptions."""
+    Written by the context-integrity stop. Repeated planning-tick exceptions do not
+    stop planning; they are recorded in ``planning_fault.json`` and retried."""
     from .identity import atomic_json
     atomic_json(archive.root / "context_integrity_stop.json", {
         "status": "stopped", "reason": reason, "observed_at": time.time(),

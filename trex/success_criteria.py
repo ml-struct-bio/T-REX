@@ -36,10 +36,10 @@ from .evaluation_policy import StructuralBaseline, baseline
 
 # ---------------------------------------------------------------------------
 # Strict success rule -- AF2-Multimer protein-complex gate (3 axes below).
-# Applied identically to canonical AF2 verifier metrics. Complexa families emit
-# these axes directly from canonical af2folding; diagnostic-only generators
-# (BindCraft/ProteinMPNN) chain through structure_refilter before they
-# can mint strict/SU credit.
+# Applied identically to canonical AF2 verifier metrics. Every generator,
+# Complexa included, earns strict/SU credit only through its canonical
+# structure_refilter evaluation; a method's own scores (for Complexa, the
+# complexa_native_* metrics) are diagnostics and evaluation priority only.
 # ---------------------------------------------------------------------------
 #
 # A result is `strict_success` iff ALL three axes pass:

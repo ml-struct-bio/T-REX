@@ -44,8 +44,11 @@ def endpoint(tmp_path, monkeypatch):
         port = (root/'port').read_text()
         if owned:
             monkeypatch.setattr(local_server, '_OWNED_SERVER', {'proc': proc, 'log': str(root/'server.log')})
+        import httpx
+        # As in production (trex.llm.registry): a local server is never reached through a proxy.
         client = openai_client.OpenAIClient(model='Qwen/Qwen3.6-27B-FP8',
             base_url=f'http://127.0.0.1:{port}/v1', api_key='local-only',
+            http_client=httpx.Client(trust_env=False),
             check_local_context=True, max_retries=1, timeout=20)
         monkeypatch.setattr('trex.llm.context_guard.check_context', lambda *a, **kw: {})
         return client, root, proc
