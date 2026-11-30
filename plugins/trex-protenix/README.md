@@ -14,18 +14,30 @@ The evaluation is independent evidence about a parent complex; it does not creat
 
 ## Runtime
 
-`TREX_METHODS_RUNTIME` names an operator-owned JSON file with a `methods.protenix_v2` entry:
+The native runtime is an operator-owned JSON file with a `methods.protenix_v2` entry:
 
 - `repo` (clean checkout at the pinned commit; `protenix` must import from it), `python`,
   `assets` (path -> SHA256).
 - `data_root` with `checkpoint/protenix-v2.pt`, `common/components.cif` and
   `common/components.cif.rdkit_mol.pkl` (all in `assets`); exported as `PROTENIX_ROOT_DIR`.
 - `target_msas`: SHA256(target sequence) -> A3M path (in `assets`); the A3M query must equal
-  the full target sequence.
+  the full target sequence. This maps each key to one A3M path. It is not the PXDesign
+  `target_msas` format, and campaign `target.msa` does not fill it.
 - `cuda_home` (with `bin/nvcc`), `cxx` (C++ compiler) and optional `cuda_include_dirs`
   (absolute directories); the interpreter's directory must contain `ninja`. Protenix may build
   its CUDA extension on first use, into the launch's `torch_extensions/`.
 - Optional `ipsae_script` (asset-pinned) and, with `trex prepare --certify`, `gpu_qualification`.
+
+For a prepared run, list this file in the runtime registry as
+`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
+([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
+run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
+`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
+`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
+
+To be selected by `trex prepare`, the family also needs an execution contract,
+`methods.protenix_v2.execution_contract`, in the runtime registry. The contract may narrow the
+parameters listed below; the LLMs can only choose values inside the contract's ranges.
 
 ## Inputs and protocol
 

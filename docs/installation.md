@@ -125,8 +125,12 @@ the environment inside a GPU allocation with at least 64 GB host memory:
 ```bash
 external/Proteina-Complexa/.venv/bin/python scripts/check_complexa_env.py \
   --repo external/Proteina-Complexa --gpu \
-  --checkpoint-root /absolute/path/to/T-REX-assets/checkpoints --report complexa-check.json
+  --checkpoint-root /absolute/path/to/T-REX-assets/checkpoints \
+  --report /absolute/path/outside/the/checkout/complexa-check.json
 ```
+
+Keep the report outside the checkout: an untracked file in the checkout makes
+`trex prepare` refuse to prepare a run.
 
 This checks PyTorch and JAX on the GPU, AF2 parameter loading and loading the
 Complexa generator and autoencoder. It does not generate a binder. Without `--gpu`

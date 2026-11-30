@@ -15,7 +15,7 @@ scores are geometry diagnostics, not confidence or affinity; SU comes only from 
 
 ## Runtime
 
-`TREX_METHODS_RUNTIME` names an operator-owned JSON file with a `methods.rfdiffusion3` entry:
+The native runtime is an operator-owned JSON file with a `methods.rfdiffusion3` entry:
 
 - `repo` (clean Foundry checkout at the pinned commit; `rfd3` must import from
   `models/rfd3/src/rfd3`, and `foundry`, `torch` and `Bio` must import), `python`, `assets`
@@ -25,6 +25,17 @@ scores are geometry diagnostics, not confidence or affinity; SU comes only from 
   `vanilla_model_weights/v_48_020.pt` (all in `assets`); `mpnn_revision`: its 40-character
   commit, which must match and have no local changes.
 - `gpu_qualification` when using `trex prepare --certify`.
+
+For a prepared run, list this file in the runtime registry as
+`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
+([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
+run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
+`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
+`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
+
+To be selected by `trex prepare`, the family also needs an execution contract,
+`methods.rfdiffusion3.execution_contract`, in the runtime registry. The contract may narrow the
+parameters listed below; the LLMs can only choose values inside the contract's ranges.
 
 ## Inputs and parameters
 
@@ -42,8 +53,8 @@ scores are geometry diagnostics, not confidence or affinity; SU comes only from 
 
 `rfd3_input.json`, the native outputs under `native/`, and per design `native_<i>.cif`,
 `backbone_<i>.pdb`, `mpnn_<i>/`, `redesigned_<i>.pdb` (binder backbone only after sequence
-design), `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<i>.json` (index zero-padded to
-four digits). The launch fails if the output count differs from `num_samples` or if a design's
+design), `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<iiii>.json` (only the
+completion marker is zero-padded to four digits, for example `completed_0000.json`). The launch fails if the output count differs from `num_samples` or if a design's
 fixed target moved by more than 0.25 Å CA RMSD (or 0.5 Å for any CA) after rigid alignment.
 Metrics: `rfdiffusion3_n_chainbreaks`,
 `rfdiffusion3_max_ca_deviation`, `rfdiffusion3_fixed_target_ca_rmsd_angstrom` and

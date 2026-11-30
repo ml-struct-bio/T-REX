@@ -1,9 +1,11 @@
 # Upstream software and citations
 
 Cite T-REX using the code repository's `CITATION.cff`. Also credit the software,
-models and data used in your work. The repositories below are official sources;
-release-specific commits and model snapshots are recorded in `VERSIONS.json`
-and `manifest.json` in the asset collection. A citation does not replace a license.
+models and data used in your work. The repositories below are official sources.
+The software revisions of this release are recorded in
+[config/reproducibility/](../config/reproducibility/); model snapshots are recorded in
+the asset collection's `VERSIONS.json` and `manifest.json`, which were written for
+asset release `0.1.3-publication`. A citation does not replace a license.
 
 | Component | Official source | Research reference |
 | --- | --- | --- |

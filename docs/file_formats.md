@@ -12,8 +12,6 @@ package has its own ordinary package version. Actual scientific protocol IDs
 identify the evaluation or method contract used for a measurement.
 
 `trex-analyze schema --json` describes archive streams, fields and joins directly.
-It has no separate archive-layout revision number. New EvidenceSummary and
-LLMCallRecord rows do not repeat a global release tag.
 
 Current presentation settings use names that describe their behavior:
 
@@ -25,15 +23,17 @@ Current presentation settings use names that describe their behavior:
 | `reference_profile` | `full_refs`, `aliases` |
 | `assessment_profile` | `advisory`, `legacy` |
 
-State assessment uses the common six-label vocabulary; it has no separate presentation profile.
+`assessment_profile: advisory` adds the Planner's optional advisory assessments of its
+hypotheses (`unresolved`, `supported`, `contradicted` or `mixed`); `legacy` leaves them
+out. The Planner's state assessment always uses the common six-label vocabulary; no
+presentation setting changes it.
 
 `core` and `goals` expand into the existing presentation fields. Individual fields
 are alternatives to a preset, not additional overrides. These names select
 presentation behavior; they do not change native methods, success thresholds,
 resource budgets or enable a goal tool.
 
-Readers accept only the names in the table above; other names are rejected and
-not translated. `goals` is a presentation preset: it does not declare secondary
+Readers accept only the names in the table above; other names are rejected. `goals` is a presentation preset: it does not declare secondary
 goals. The preset definitions and field validators are in
 [context_profiles.py](../trex/context_profiles.py).
 
@@ -63,8 +63,8 @@ A Supervisor candidate review uses `candidate_id`, `mode`, `evidence_refs`,
 the rank is a positive JSON integer and the trace explains the priority and
 what the action is expected to achieve or clarify.
 
-When reading a stored row, the typed archive reader rejects extra keys such as
-`expected_signal` and `stop_or_downgrade_if`. If `global_rank` or
+When reading a stored row, the typed archive reader rejects keys that the record
+type does not define. If `global_rank` or
 `reasoning_trace` is absent, the dataclass defaults are `None` and an empty
 string, respectively. These defaults describe missing archive data. See the
 [record types](../trex/schemas.py) and [reader](../trex/record_reconstruction.py).
@@ -74,7 +74,7 @@ string, respectively. These defaults describe missing archive data. See the
 Current Supervisor actions use one nonblank reason string connecting justification
 with useful anticipated outcome/information. The six common required members are
 `request_id`, `action`, `snapshot_id`, `subject_ref`, `reason_refs` and `reason`. Verb-specific execution
-fields remain. No separate expected_information is required or filled with null.
+fields remain.
 CandidateDecision.reasoning_trace belongs to a candidate review; actions[].reason
 belongs to a command, including controls with no new candidate.
 
@@ -105,7 +105,6 @@ See the [launch attribution tests](../trex/tests/test_report_launch_integrity.py
 A `LaunchDecision` records six fields: `launch_id`, `tick_id`, `candidate_id`,
 `status`, `mode`, and `system_reason`. Its `status` is either `selected` or
 `rejected`. Only `selected` counts as a decision to execute the candidate.
-The value `launched` is not a selection.
 
 To confirm that a worker started, look for a linked `DispatchRecord` with
 `status = "started"`. A selection alone does not establish that the worker ran.
@@ -122,8 +121,7 @@ then fails to start. Each record explains a different part of that sequence.
 | `LaunchDecision.system_reason` | A system reason for the selection or rejection | `null` for an ordinary Supervisor selection |
 | `DispatchRecord.system_reason` | What happened during dispatch | `OSError: executable missing` |
 
-The dispatch reader reads only `system_reason`. An old row containing only
-`why` supplies no dispatch reason through this reader.
+The dispatch reader reads only `system_reason`.
 
 The report attaches Supervisor reasoning to a launch only when the ledger's
 approved launch matches the full launch record, the batch and approved candidate
@@ -179,8 +177,8 @@ original dispatch row and a reason; they do not claim execution by the displayed
 proposal. These are report-only values, not new archive fields or execution rules.
 Valid dispatches from a different selection are not borrowed.
 
-Offline archive validation accepts `selected` and `rejected` for
-`LaunchDecision.status`; `launched` is a schema error.
+Offline archive validation accepts only `selected` and `rejected` for
+`LaunchDecision.status`.
 A dispatch with a nonempty `launch_id` absent from the launch records produces
 an unknown-ID warning. An omitted, null or empty dispatch `launch_id` leaves
 the source unresolved without that warning. Duplicate IDs in the launch records
@@ -199,8 +197,8 @@ parse_failed records failure to collect or interpret a worker's output. A later
 start appends another event and does not overwrite a prior deferral.
 
 Only a recorded `dispatch_deferred` status identifies a deferral. For example,
-a row with status `dispatch_failed` and reason `high_cost_inflight_cap: active=1`
-counts as a failure. Reports classify certain `dispatch_failed` rows, such as
+a row with status `dispatch_failed` and reason
+`dispatch_fn returned None after bounded retries` counts as a failure. Reports classify certain `dispatch_failed` rows, such as
 cancelled stale prefetches, as `cancelled_before_start` while preserving the
 recorded status. A deferral event
 does not establish worker execution or add a native worker charge; allocated
@@ -232,9 +230,9 @@ writer records `null`. The controller manages retry limits separately.
 
 Archive validation accepts explicit `null` and positive integers. In the HTML
 report, `null` appears as "not applicable" for a deferral and "unknown" otherwise.
-If an older row omits the key entirely, reconstructing a typed `DispatchRecord`
-supplies the default `1`. The raw archive and `report.json` retain the omission,
-so that default is not evidence of an observed first attempt.
+T-REX writes the key in every row. A row without it reconstructs as a typed
+`DispatchRecord` with the default `1`; the raw archive and `report.json` keep the
+omission, so that default is not evidence of an observed first attempt.
 
 See the [dispatch event tests](../trex/tests/test_dispatch_attempt_writers.py),
 [archive validation tests](../trex/tests/test_dispatch_attempt_validation.py),
@@ -242,7 +240,7 @@ and [report tests](../trex/tests/test_dispatch_attempt_presentation.py).
 
 ## Launch flags
 
-The `LaunchDecision` constructor rejects the fields `fallback` and `is_control`. Its `status` records whether the system selected or rejected a
+`LaunchDecision.status` records whether the system selected or rejected a
 candidate. To check whether a worker started, follow the matching `launch_id`
 to its `DispatchRecord`.
 

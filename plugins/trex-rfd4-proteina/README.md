@@ -37,11 +37,24 @@ The runtime interpreter must import `rfproteina` from the checkout's `src/` (edi
 install) together with `torch`, `cuequivariance_torch`, `atomworks` and `Bio`, and
 provide the `rfd4-generate` console script next to it.
 
-`TREX_METHODS_RUNTIME` names an operator-owned JSON file with this entry:
+The native runtime is an operator-owned JSON file with this entry:
 `{"methods": {"rfd4_proteina": {"repo", "python", "model_bundle", "hf_revision",
 "compile_cache_blob", "assets": {<path>: <sha256>}}}}`. `hf_revision` is the 40-character
 weight revision; `assets` must include both bundle files; `compile_cache_blob` is the
 persistent `torch.compile` cache file. Add `gpu_qualification` when certifying.
+
+For a prepared run, list this file in the runtime registry as
+`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
+([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
+run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
+`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
+`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
+
+To be selected by `trex prepare`, the family also needs an execution contract,
+`methods.rfd4_proteina.execution_contract`, in the runtime registry. The contract may narrow the
+[action parameters](#action-parameters); the LLMs can only choose values inside the contract's
+ranges. [plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json) has an
+example.
 
 ## Recipe
 
@@ -93,7 +106,8 @@ target (no atom replaced). Invalid or missing designs are listed in `rejected_ou
 Per launch: `rfd4_input.json`, `rfd4_hotspots.json`, `rfd4_sampling.json` (effective
 settings, schedule, total passes and preset-file hash), `rfd4_target.cif` and
 `native_pipeline.log`. Per design: `framed_<i>.cif`, `complex_<i>.pdb`, `assessment_<i>.json`
-and `completed_<i>.json` (index zero-padded to four digits). Native metrics:
+and `completed_<iiii>.json` (only the completion marker is zero-padded to four digits, for
+example `completed_0000.json`). Native metrics:
 `rfd4_proteina_target_backbone_ca_rmsd_angstrom`,
 `rfd4_proteina_target_backbone_ca_max_displacement_angstrom` and, when the binder contacts
 the target, `rfd4_proteina_target_interface_sidechain_rmsd_angstrom`. They are geometry

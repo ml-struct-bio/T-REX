@@ -22,14 +22,18 @@ modified or untracked files, are rejected.
    ```
 
    This registers the `trex.backends` entry point
-   `bindcraft2 = trex_bindcraft2.adapter:create_adapter`. Alternatively, register it
-   explicitly with `TREX_BACKEND_PLUGINS=trex_bindcraft2.adapter:create_adapter`; use
+   `bindcraft2 = trex_bindcraft2.adapter:create_adapter`. For checks in a shell, such as
+   `trex-backend list`, you can instead register it explicitly with
+   `TREX_BACKEND_PLUGINS=trex_bindcraft2.adapter:create_adapter`; use
    one route only, because a family registered twice is an error
-   (`TREX_DISABLE_ENTRYPOINT_BACKENDS=1` turns off entry-point discovery).
+   (`TREX_DISABLE_ENTRYPOINT_BACKENDS=1` turns off entry-point discovery). Do not set
+   either variable in an installation profile: `trex prepare` sets both for the run and
+   rejects a profile that sets them.
 2. Install BindCraft2 at the pinned commit into its own Python 3.12+ environment
    with CUDA JAX, following the upstream instructions.
-3. Set the native runtime paths (installation profile or controller environment).
-   All must be absolute:
+3. Set the native runtime paths in the installation profile; `launch.sbatch` clears
+   `TREX_*` variables exported in the submitting shell. For `trex-backend validate`,
+   export them in the shell as well. All must be absolute:
 
    | Variable | Value |
    |---|---|
@@ -44,7 +48,16 @@ modified or untracked files, are rejected.
 ## Enable in a campaign
 
 Add `bindcraft2` (and `structure_refilter`, which scores its designs) to
-`run.enabled_families`. `execution.bindcraft2_settings_mode` (exported to the
+`run.enabled_families`. To be selected by `trex prepare`, the family also needs an
+execution contract, `methods.bindcraft2.execution_contract`, in the runtime registry
+([runtime registry](../../docs/running.md#runtime-registry));
+[plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json) has an
+example. The contract may narrow the [action parameters](#action-parameters); the LLMs can
+only choose values inside the contract's ranges. The registry must also name a
+`methods_runtime` file, as for every plugin method, although BindCraft2 reads nothing from it;
+`{"methods": {}}` is enough when no other plugin is selected.
+
+`execution.bindcraft2_settings_mode` (exported to the
 controller as `TREX_BINDCRAFT2_SETTINGS_MODE`) controls which BindCraft2 settings the
 Planner may change:
 
@@ -141,8 +154,9 @@ affinities or SU.
 
 Set `TREX_BINDCRAFT2_TARGET_PROFILE` to an absolute JSON file to design one shared
 binder sequence against two structured targets (for example, two species
-orthologues). `trex prepare` rejects an installation profile that sets this
-variable, so use it only with a directly launched controller.
+orthologues). A prepared run cannot use a two-target profile: `trex prepare` rejects an
+installation profile that sets this variable, and `launch.sbatch` clears `TREX_*` variables
+exported in the submitting shell.
 
 ```json
 {

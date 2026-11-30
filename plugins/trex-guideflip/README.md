@@ -13,21 +13,34 @@ diagnostic; SU comes only from canonical AF2.
 
 ## Runtime
 
-`TREX_METHODS_RUNTIME` names an operator-owned JSON file with a `methods.guideflip` entry:
+The native runtime is an operator-owned JSON file with a `methods.guideflip` entry:
 
 - `repo` (clean checkout at the pinned revision, containing `design.py`), `python`, `assets`
   (path -> SHA256).
 - `prior_checkpoint` (ADFlip prior file) and `af2_params` (AF2 parameter directory); every file
   must be in `assets`.
 - `guideflip_validation_protocol`: `native_af3_v1` (default; AF2, AF3 and AF2-monomer validation)
-  or `af2_esmfold2_v1` (AF2 and AF2-monomer, plus an `esmfold2_full` runtime from
-  `trex-esmfold2`). The latter is not equivalent to the AF3 protocol.
+  or `af2_esmfold2_v1` (AF2 and AF2-monomer validation). `af2_esmfold2_v1` also needs
+  `trex-esmfold2` and a `methods.esmfold2_full` entry in the same file. Its results list
+  `esmfold2_full` as a pending downstream assessment, but T-REX does not schedule that
+  evaluation automatically. It is not equivalent to the AF3 protocol.
 - `af3` with `python`, `script` and `model_dir` (required for `native_af3_v1`; script and model
   files must be in `assets`).
 - Optional `jax_memory_fraction` (0.1–0.95, default 0.9), passed as `XLA_CLIENT_MEM_FRACTION`.
 - With `trex prepare --certify`: `gpu_qualification`, plus `guideflip_profile_qualifications` with
-  a passed receipt for every objective profile. `af2_esmfold2_v1` then also requires
-  `execution.require_esmfold2: true`.
+  a passed receipt for every objective profile. Certified runs cannot use `af2_esmfold2_v1`: it
+  then requires `execution.require_esmfold2: true`, which campaigns reject.
+
+For a prepared run, list this file in the runtime registry as
+`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
+([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
+run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
+`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
+`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
+
+To be selected by `trex prepare`, the family also needs an execution contract,
+`methods.guideflip.execution_contract`, in the runtime registry. The contract may narrow the
+parameter ranges listed below; the LLMs can only choose values inside the contract's ranges.
 
 ## Inputs and parameters
 
@@ -45,7 +58,8 @@ diagnostic; SU comes only from canonical AF2.
 A design is published only after every validator of the selected protocol completed. The native
 tree is kept under `native/` (`design/`, `filter/<validator>/`). Per design: the first model of the
 five-model native AF2 ensemble as `guideflip_af2_first_<i>.pdb`, `complex_<i>.pdb`,
-`assessment_<i>.json` and `completed_<i>.json` (index zero-padded to four digits). Metrics are
+`assessment_<i>.json` and `completed_<iiii>.json` (only the completion marker is zero-padded
+to four digits, for example `completed_0000.json`). Metrics are
 five-model means from the native AF2 validation: `guideflip_interface_ptm`,
 `guideflip_binder_plddt`, `guideflip_ipae_min` and `guideflip_irmsd`.
 

@@ -9,8 +9,9 @@ TREX_RUN_ARCHIVE="$RUN_DIR/archive"
 
 The archive contains the JSONL records; the run directory also contains the frozen
 source, inputs and controller logs ([run directory](running.md#run-directory)).
-Every JSON document names its format in `schema`; [file formats](file_formats.md)
-lists them.
+Most JSON documents name their format in `schema`. `trex-analyze schema --json`
+describes the archive streams; [file formats](file_formats.md) explains selected
+record fields.
 
 ## Files to inspect
 

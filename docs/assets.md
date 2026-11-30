@@ -52,10 +52,13 @@ production-controller asset collection.
 
 A public ZIP is available from the file-specific Google Drive link below.
 The release size and SHA256 are pinned in
-[assets_release.json](../config/reproducibility/assets_release.json).
+[assets_release.json](../config/reproducibility/assets_release.json). Run these
+commands from the checkout with the controller environment active and uv 0.11.1 on
+`PATH`; `.venv-serving` has no pip. In a pip-based environment, use
+`python -m pip install -e '.[assets]'` instead of the first line.
 
 ```bash
-python -m pip install -e '.[assets]'
+uv pip install --python "$(command -v python)" -e '.[assets]'
 TREX_ASSET_DRIVE_URL='https://drive.google.com/file/d/1QkXn7AoHD-pasiHoIx5o08TlTrWjrqKx/view?usp=share_link'
 python scripts/manage_assets.py fetch --root ../T-REX-assets \
   --drive-url "$TREX_ASSET_DRIVE_URL"

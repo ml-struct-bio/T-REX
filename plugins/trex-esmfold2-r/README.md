@@ -19,11 +19,18 @@ canonical AF2 metrics, SU, binding or pH evidence.
 
 ## Runtime
 
-`TREX_METHODS_RUNTIME` needs a `methods.esmfold2_r_multichain` entry with the same fields as
+The native runtime JSON file needs a `methods.esmfold2_r_multichain` entry with the same fields as
 `esmfold2_full` in [trex-esmfold2](../trex-esmfold2/README.md): `repo`, `python`, `assets`,
 `models` (including `biohub/ESMFold2` and `biohub/ESMC-6B`), `hf_hub_cache` and `ccd_path`.
 `design_source_overlay` is rejected. If the observation's sample plan includes the Fast
 checkpoint, `biohub/ESMFold2-Fast` must also be pinned.
+
+For a prepared run, list this file in the runtime registry as
+`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
+([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
+run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
+`TREX_METHODS_RUNTIME`. For standalone checks, export `TREX_METHODS_RUNTIME` with the file's
+path in the shell.
 
 ## Inputs and protocol
 
@@ -41,7 +48,8 @@ checkpoint, `biohub/ESMFold2-Fast` must also be pinned.
 
 Per sample `i`: `sample_<i>.cif`, `confidence_<i>.npz` (`pae`, `plddt_fraction` and, when the
 model returns it, `pair_chains_iptm`), `complex_<i>.pdb`, `assessment_<i>.json` and
-`completed_<i>.json` (index zero-padded to four digits). Metrics:
+`completed_<iiii>.json` (only the completion marker is zero-padded to four digits, for example
+`completed_0000.json`). Metrics:
 `esmfold2_r_multichain_iptm`, `esmfold2_r_multichain_ptm` and
 `esmfold2_r_multichain_binder_plddt_fraction`.
 

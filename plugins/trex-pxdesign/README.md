@@ -10,8 +10,10 @@ selected complexes independently with canonical AF2.
 uv pip install --python "$(command -v python)" -e plugins/trex-pxdesign
 ```
 
-Alternatively register it with `TREX_BACKEND_PLUGINS=trex_pxdesign.adapter:create_adapter`
-(not both).
+For checks in a shell, such as `trex-backend list`, you can register it with
+`TREX_BACKEND_PLUGINS=trex_pxdesign.adapter:create_adapter` instead (not both). Do not set this
+variable in an installation profile: `trex prepare` sets it for the run and rejects a profile
+that sets it.
 
 ## Scientific choices
 
@@ -44,7 +46,7 @@ Alternatively register it with `TREX_BACKEND_PLUGINS=trex_pxdesign.adapter:creat
 
 PXDesignBench requires the GPU-binding overlay pinned in
 `config/reproducibility/runtime_overlays.json`. Apply it to a private checkout at
-the specified base commit with
+the overlay's base commit, `f6d0d72496c23ca1374df5943754f3454ae8c549`, with
 `python -m trex.runtime_overlays pxdesignbench_gpu /path/to/private/PXDesignBench`.
 The native interpreter must import this patched checkout, and its source files
 (including `tools/base.py`) must be included in the asset hashes. Do not patch a shared
@@ -53,7 +55,7 @@ CUDA indices through the inherited device mask: worker mask `3` plus local index
 on GPU `3`. Out-of-range indices fail instead of selecting another GPU, and preflight
 rejects the unpatched dependency.
 
-`TREX_METHODS_RUNTIME` must point to an operator-owned JSON object with a `methods.pxdesign`
+The native runtime is an operator-owned JSON file with a `methods.pxdesign`
 entry. It requires the standard native-method fields `repo` (clean PXDesign checkout at the
 pinned commit), `python` and `assets` (plus `gpu_qualification` when certifying), and:
 
@@ -84,24 +86,45 @@ pinned commit), `python` and `assets` (plus `gpu_qualification` when certifying)
   environment must provide `ninja`; the plugin adds its `bin` and the CUDA `bin` to the
   worker `PATH`.
 
-The `assets` map must include a SHA256 for every file under these directories and for the
-installed PXDesignBench files checked in `adapter.py`. Complete first-run automatic
+The `assets` map must include a SHA256 for every file under `checkpoint_dir`,
+`af2_params_dir`, `mpnn_weights_dir`, `protenix_checkpoint_dir`, `ccd_dir` and each `msa_dir`,
+for every file directly in `jax_cudnn_dir`, and for the installed PXDesignBench files checked in
+`adapter.py`. The CUDA and CUTLASS paths (`cuda_home`, `nvidia_package_root`, `cuda_link_lib`,
+`cutlass_path`) are checked, not hashed. Complete first-run automatic
 downloads before use. Runtime preflight checks imports, source revision, a clean PXDesign
 checkout, assets and the exact MSA queries. With `trex prepare --certify` it also requires a
 GPU receipt bound to this plugin and host revision.
 
+For a prepared run, list this file in the runtime registry as
+`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
+([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
+run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
+`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
+`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
+
+To be selected by `trex prepare`, the family also needs an execution contract,
+`methods.pxdesign.execution_contract`, in the runtime registry. The contract may narrow the
+parameter ranges above; the LLMs can only choose values inside the contract's ranges.
+[plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json) has an
+example.
+
+Keep `TMPDIR` at most 73 characters: PXDesign imports Protenix, which makes a longer `TMPDIR`
+hang the worker, so `trex prepare` refuses longer values
+([installation profile](../../docs/running.md#installation-profile)).
+
 Campaign `target.msa.<chain>` takes `unpaired`, optional `paired` and optional
 `pxdesign_unpaired` A3M paths. Add `pxdesign_msa_mode: query_only_fallback` explicitly for a
 query-only chain; omission means `searched`. An absent paired alignment is represented by its
-query, never by fabricated homolog pairing.
+query, never by fabricated homolog pairing. If the campaign sets `target.msa`, prepare replaces
+`target_msas` with records built from those alignments in a run-local copy of the runtime file.
 
 ## Outputs
 
 Each launch writes `pxdesign_input.yaml`, `pxdesign_input_metadata.json`,
 `native_pipeline.log` and the native tree under `native/` (ranked table
 `native/design_outputs/trex_design/summary.csv`). Each ranked output within `return_topk`
-yields `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<i>.json` (index
-zero-padded to four digits).
+yields `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<iiii>.json` (only the
+completion marker is zero-padded to four digits, for example `completed_0000.json`).
 
 Native metrics are prefixed `pxdesign_`: `af2_iptm`, `af2_ipAE`, `af2_plddt`,
 `af2_complex_pred_design_rmsd`, `ptx_iptm`, `ptx_iptm_binder`, `ptx_plddt`, `ptx_ptm_binder`,

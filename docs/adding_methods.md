@@ -327,6 +327,12 @@ def test_build_run_and_parse(tmp_path):
     assert all(set(r.metrics) == {"example_generator_fake_score"} for r in records)
 ```
 
+The controller environment that `trex setup` creates (`.venv-serving`) has no pytest
+and no pip. Add pytest with uv 0.11.1 on `PATH`,
+`uv pip install --python "$(command -v python)" 'pytest>=8.0'`, while no campaign uses
+that environment, or run this step in a separate development environment as in
+[CONTRIBUTING](../CONTRIBUTING.md#run-the-checks). Then run the test:
+
 ```bash
 export PYTHONPATH="$PWD:$PWD/plugins/trex-example-generator/src"
 TREX_DISABLE_ENTRYPOINT_BACKENDS=1 TREX_BACKEND_PLUGINS= \
@@ -552,10 +558,12 @@ the closest related tool.
 ### Tests
 
 Run the plugin tests together with the T-REX suite from the checkout. The suite
-expects the development extras and every package under `plugins/` installed, as in
-[CONTRIBUTING](../CONTRIBUTING.md#run-the-checks):
+expects the development extras and every package under `plugins/` installed. Use a
+separate pip-based development environment, as in
+[CONTRIBUTING](../CONTRIBUTING.md#run-the-checks), not `.venv-serving`, which has no pip:
 
 ```bash
+python3 -m venv .venv-dev && source .venv-dev/bin/activate
 python -m pip install -e '.[dev,qwen]'
 python -m pip install $(for plugin in plugins/*/; do printf -- '-e %s ' "$plugin"; done)
 python -m pytest -q trex/tests plugins/trex-example-generator/tests

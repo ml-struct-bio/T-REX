@@ -12,11 +12,14 @@ sampling and asynchronous execution make runs differ.
 
 The LLM prompt catalog of the default campaign profile, rendered without a campaign
 context, is [trex/data/docs/all_prompts_snapshot.txt](../trex/data/docs/all_prompts_snapshot.txt).
-Regenerate it from the checkout with:
+To view the catalog, print it from the checkout:
 
 ```bash
-python scripts/all_prompts.py > trex/data/docs/all_prompts_snapshot.txt
+python scripts/all_prompts.py | less
 ```
+
+Contributors regenerate the snapshot as described in
+[CONTRIBUTING](../CONTRIBUTING.md#prompt-snapshots).
 
 The prompts a run actually sent are saved in its archive (`llm_inputs/`, referenced
 by hash from `llm_call_records.jsonl`).
@@ -32,8 +35,9 @@ source revisions installed by
 `trex setup` are in [production_stack.json](../config/reproducibility/production_stack.json);
 the patched backend overlays and their base commits are in
 [runtime_overlays.json](../config/reproducibility/runtime_overlays.json).
-`trex design --verify-backend-revisions` checks the installed backend revisions
-against the reviewed pins.
+`trex-validate --target <target> --enabled-families ... --require-backends
+--verify-backend-revisions` ([check the installation](installation.md#check-the-installation))
+checks the installed backend revisions against the reviewed pins.
 
 ## Configuration and output semantics
 
@@ -50,6 +54,15 @@ each evaluation). The model, recycle, initial-guess, multimer and seed defaults
 (`model_1_multimer_v3`, 3, the designed complex, `--use-multimer`, 0) are the campaign
 defaults; `--no-use-multimer` turns multimer off. The campaign command, built in
 [`trex/backends/af2.py`](../trex/backends/af2.py), passes every option explicitly.
+
+Run the rescore on a GPU node with the Complexa interpreter (`TREX_COMPLEXA_PYTHON`),
+which has JAX and ColabDesign; the controller environment has neither. Put the
+checkout on `PYTHONPATH`, as campaigns do:
+
+```bash
+PYTHONPATH=/absolute/path/to/T-REX "$TREX_COMPLEXA_PYTHON" -m trex.af2_refilter_runner \
+  --input-pdb design.pdb --out-dir rescore
+```
 
 `trex-analyze summary` reports the latest online evidence. A best-N export or a
 panel is not the campaign result; the final SU is `final_su.json` from
@@ -71,8 +84,10 @@ do not transfer to another.
 Dependency checks, checkpoint loading, model inference and a completed campaign
 are separate checks. Installation and representative inference (Complexa
 generation, canonical AF2 evaluation and ProteinMPNN redesign) have been tested.
-The machine-readable
-validation scope is in the asset collection's `VERSIONS.json`.
+The asset collection's `VERSIONS.json` records the validation scope of asset release
+`0.1.3-publication`; its BindCraft and BoltzGen environment entries describe
+environments that this release does not create. The software pins of this release are
+in [config/reproducibility/](../config/reproducibility/).
 
 Reconstructing the paper's tables additionally requires its campaign archives and
 analyses; the asset bundle contains the input structures of the seven primary

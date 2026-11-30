@@ -6,9 +6,12 @@ include tests for behavioral changes.
 
 ## Run the checks
 
-From the repository root, using Python 3.10–3.12 (CI tests 3.10, 3.11 and 3.12):
+From the repository root, in a pip-based virtual environment with Python 3.10–3.12
+(CI tests 3.10, 3.11 and 3.12). Do not use the controller environment `.venv-serving`
+that `trex setup` creates: it has no pip.
 
 ```bash
+python3 -m venv .venv-dev && source .venv-dev/bin/activate
 python -m pip install -e '.[dev,qwen]'   # without qwen, its tests are skipped
 python -m pip install $(for plugin in plugins/*/; do printf -- '-e %s ' "$plugin"; done)   # one call, as in CI
 python -m pip check
@@ -16,8 +19,8 @@ bash scripts/release_check.sh python
 ```
 
 `scripts/release_check.sh` compiles the package, runs `scripts/check_architecture.py`
-(including the prompt snapshot check), the test suite (`trex/tests`, `tests` for
-the scripts in `scripts/`, and `plugins/*/tests`), the deterministic policy checks,
+(including the prompt snapshot check), the test suite (`trex/tests` and
+`plugins/*/tests`), the deterministic policy checks,
 shell syntax checks, a whitespace check and an installed-wheel smoke test outside
 the checkout. It needs Git and a package index or populated cache. These CPU checks
 use synthetic inputs and mocked external processes; they do not establish

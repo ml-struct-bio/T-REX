@@ -4,7 +4,7 @@
   "hotspots": ["A42", "A77"],
   "forbidden_surfaces": [],
   "chain_ids": ["A"],
-  "assay_geometry": {},
+  "assay_geometry": null,
   "developability_filters": {},
   "panel_size_K": 8
 }

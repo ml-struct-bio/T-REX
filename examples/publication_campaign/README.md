@@ -14,7 +14,7 @@ README: [minimal first run](../../README.md#minimal-first-run-cd45).
 | `runtime_registry.json` | Execution contracts of the built-in generators (`trex prepare --runtime-registry`) | Only to add methods |
 | `installation.env.example` | Backend, Foldseek, MMseqs2 and Claude paths (`trex prepare --installation-profile`) | Copy and fill in (`trex setup` writes the backend paths to `installation.env` in the checkout) |
 | `qwen.fields.yaml` | Fields to switch to a local Qwen model | Optional |
-| `simple_controller.fields.yaml` | Selection and BindCraft2 mode for the full method pool | For full-pool runs |
+| `simple_controller.fields.yaml` | The full method pool (`run.enabled_families`: the eight de novo generators, ProteinMPNN redesign and canonical AF2) and `execution.bindcraft2_settings_mode` | For full-pool runs |
 | `plugin_contracts.json` | Execution contracts for BindCraft2, RFD4-Proteina, PXDesign and ESMFold2-design | For full-pool runs |
 | `target_goals.fields.yaml` | Example of optional secondary goals and tools | Optional |
 | `target_panel.fields.json`, [target_panel.md](target_panel.md) | Optional same-binder comparison across target states | Optional |
@@ -114,7 +114,8 @@ variant:
 
 Optimizers (ArcRefine, Proton-PottsMPNN) and target diagnostics are never enabled by
 a goal's wording; select them explicitly and give them their execution contracts and
-target inputs. [target_goals.fields.yaml](target_goals.fields.yaml) shows the fields
+target inputs ([optional optimizers](../../docs/goals.md#optional-optimizers)).
+[target_goals.fields.yaml](target_goals.fields.yaml) shows the fields
 for a pH-dependence goal with Proton-PottsMPNN and an ortholog-binding goal with an
 ortholog AF2 observation; its values are illustrations, not recommendations.
 
@@ -130,14 +131,33 @@ cluster. Add the protocols to `common.template.json` under `optional`:
 
 ```json
 {
-  "observations": {
-    "esmfold2_complex_prediction": {"kind": "complex_prediction", "lane": "optional"},
-    "protenix_complex_prediction": {"kind": "complex_prediction", "lane": "optional"}
+  "optional": {
+    "observations": {
+      "esmfold2_complex_prediction": {"kind": "complex_prediction", "lane": "optional",
+                                      "config": {"attempt_cap_s": 1800, "sample_models": ["esmfold2_fast"]}},
+      "protenix_complex_prediction": {"kind": "complex_prediction", "lane": "optional",
+                                      "config": {"attempt_cap_s": 1800}}
+    }
   }
 }
 ```
 
-and set in `campaign.yaml`:
+Each protocol needs `config.attempt_cap_s`, the per-attempt cap in seconds; without it
+prepare marks the protocol unavailable. The 1800-second value is an illustration: measure
+a suitable cap on your hardware. `sample_models` must include the model that
+`automatic_observation` names; the ESMFold2 protocol's default plan is `esmfold2_full` only.
+
+The ESMFold2 protocol runs through the plugins: install `plugins/trex-esmfold2` and
+`plugins/trex-esmfold2-r`, and add a `methods.esmfold2_r_multichain` entry to the
+`methods_runtime` file named in the runtime registry
+([ESMFold2-R](../../plugins/trex-esmfold2-r/README.md)). The Protenix protocol needs a
+registry entry `observations.protenix_complex_prediction` whose
+`execution_contract.predictor_runtime` describes the installed official Protenix, with the
+fields listed in step 4 of [target_panel.md](target_panel.md). With `--certify`, each
+protocol needs a qualification receipt (`{path, sha256}`) under `observations` instead
+([runtime registry](../../docs/running.md#runtime-registry)).
+
+Then set in `campaign.yaml`:
 
 ```yaml
 execution:
@@ -153,8 +173,6 @@ execution:
         seed: 101
 ```
 
-Each protocol also needs an `observations` entry in the runtime registry
-([runtime registry](../../docs/running.md#runtime-registry)). These
-predictions are advisory: they report their own confidence and pose diagnostics and
+These predictions are advisory: they report their own confidence and pose diagnostics and
 never earn strict or SU credit. One Protenix prediction keeps all five native poses
 as one observation. The LLMs can also request configured observations explicitly.

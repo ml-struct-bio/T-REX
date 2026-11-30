@@ -14,12 +14,14 @@ T-REX method plugin for ESMFold2 ([Biohub/esm](https://github.com/Biohub/esm), p
 uv pip install --python "$(command -v python)" -e plugins/trex-esmfold2
 ```
 
-All native scores are diagnostic; SU comes only from canonical AF2. `execution.require_esmfold2: true`
-adds `esmfold2_full` to the enabled families.
+All native scores are diagnostic; SU comes only from canonical AF2. To use a family, list it in
+`run.enabled_families` and give it an execution contract (see [Runtime](#runtime)). Campaigns
+reject `execution.require_esmfold2: true`: they use sequence evaluation batches, which do not
+allow it.
 
 ## Runtime
 
-`TREX_METHODS_RUNTIME` names an operator-owned JSON file with one `methods.<family>` entry per
+The native runtime is an operator-owned JSON file with one `methods.<family>` entry per
 family used. Each entry has `repo` (clean checkout at the pinned commit; `esm` must import from
 it), `python`, `assets` (path -> SHA256 for every file used), `models` (model ID -> 40-character
 Hugging Face commit), `hf_hub_cache` (offline cache whose `refs/main` matches each pinned commit;
@@ -34,11 +36,26 @@ Required models: `esmfold2_full` needs `biohub/ESMFold2`, `esmfold2_fast` needs
 models listed in `src/trex_esmfold2/constants.py`; all three also need `biohub/ESMC-6B`. The worker sets
 `ESMCFOLD_CCD_PATH`, `HF_HUB_CACHE` and `HUGGINGFACE_HUB_CACHE` from the entry.
 
+For a prepared run, list this file in the runtime registry as
+`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
+([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
+run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
+`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
+`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
+
+To be selected by `trex prepare`, each family also needs an execution contract,
+`methods.<family>.execution_contract`, in the runtime registry. The contract may narrow the
+parameter ranges listed below; the LLMs can only choose values inside the contract's ranges.
+[plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json) has an
+example for `esmfold2_design`.
+
 ## esmfold2_design
 
 - Target: one to three chains, full target sequence; no structure conditioning. Hotspots are
   optional and mapped to sequence positions. For repeated identical target chains, only the
   hotspots of the first copy that carries any are used; dropped hotspots are recorded.
+  `execution.sequence_only_hotspots` in the campaign YAML names this anchor explicitly:
+  `esmfold2_design` then receives exactly those hotspots, each of which must be a target hotspot.
 - Binder: one exact length (25–250 residues) per launch. A proposal may give an integer, an
   inclusive range or no length; the candidate builder resolves a range or omission to one
   integer (deterministic from the campaign seed and proposal identity) before the Supervisor
@@ -62,7 +79,8 @@ models listed in `src/trex_esmfold2/constants.py`; all three also need `biohub/E
   with `ipsae_script`, `ipsae_pae10_dist10`.
 
 Every completed output also has `complex_<i>.pdb`, `assessment_<i>.json` and
-`completed_<i>.json` (index zero-padded to four digits).
+`completed_<iiii>.json`; only the completion marker is zero-padded to four digits (for example
+`complex_0.pdb` and `completed_0000.json`).
 
 ## Licence
 

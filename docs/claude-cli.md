@@ -16,7 +16,9 @@ correct malformed role output; it does not invent scientific choices.
    environment.
 3. In the campaign YAML select `llm.profile: opus5_32k_medium` or
    `sonnet55_32k_medium` and `run.llm_gpu: null`. Set `TREX_CLAUDE_BINARY` in the
-   installation profile if `claude` is not on the compute nodes' `PATH`.
+   installation profile to the output of `command -v claude`. `trex prepare` resolves
+   it on the host that runs prepare and pins the resolved executable (and its version)
+   into the run, so that path must be readable from the compute nodes.
 
 A Claude-only controller needs only T-REX's base dependencies; it does not call
 vLLM or an API SDK. Subscription availability, model access and provider rate

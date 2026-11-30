@@ -86,9 +86,10 @@ prediction or SU calculation takes place. See [the demo](examples/analysis_demo/
 - Linux x86_64 with NVIDIA GPUs and Slurm. Recorded validation used NVIDIA H100 80 GB.
 - Storage visible from both login and compute nodes for the checkout, environments,
   model weights and runs.
-- For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `uv` 0.11.1
-  and an NVIDIA driver compatible with CUDA 12.8. A CUDA toolkit (`nvcc`) is needed
-  only to serve a local Qwen model.
+- For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc` 1.68 or later
+  and `uv` 0.11.1.
+- On the GPU nodes: an NVIDIA driver compatible with CUDA 12.8. Serving a local Qwen
+  model also needs a CUDA toolkit (`nvcc`); see [LLM access](#llm-access).
 - Run the installer on a host with outbound network access for Git checkouts,
   package downloads and weights. A network-enabled login node can prepare the
   shared installation for the compute nodes.
@@ -113,7 +114,9 @@ uv run --locked --python 3.12.13 --extra assets trex setup \
 ```
 
 `pipx install 'uv==0.11.1'` works as well. A plain `python3 -m pip install uv` can
-land in `~/.local/bin`, which is often not on `PATH`.
+land in `~/.local/bin`, which is often not on `PATH`. Put the asset folder outside the
+checkout (for example next to it): files inside the checkout make `trex prepare`
+refuse it as having uncommitted changes.
 
 **Caches and downloads.** By default uv and the build tools write under your home
 directory. To keep them elsewhere, export these before `trex setup`, on storage that
@@ -124,10 +127,11 @@ then hardlinks files into the environments instead of copying them):
 |---|---|---|
 | `UV_CACHE_DIR` | `~/.cache/uv` | uv package cache, about 20 GB |
 | `UV_PYTHON_INSTALL_DIR` | `~/.local/share/uv/python` | uv's Python 3.12.13, the base interpreter of `.venv-serving` and the Complexa environment; must stay readable from compute nodes |
-| `CARGO_HOME` | `~/.cargo` | Rust packages fetched while building MMseqs2 |
+| `CARGO_HOME` | `~/.cargo` | Rust packages fetched while building Foldseek and MMseqs2 |
 | `XDG_CACHE_HOME` | `~/.cache` | Other tool caches, such as pip and Hugging Face |
 
-`trex setup` performs these steps and can be rerun after an interruption:
+`trex setup` performs these steps and can be rerun after an interruption, as long as
+the runtime overlay (next section) has not been applied yet:
 
 1. Checks out the pinned [Proteina-Complexa](https://github.com/NVIDIA-BioNeMo/Proteina-Complexa),
    [BindCraft](https://github.com/martinpacesa/BindCraft), [Foldseek](https://github.com/steineggerlab/foldseek)
@@ -139,7 +143,9 @@ then hardlinks files into the environments instead of copying them):
    AF2 and ProteinMPNN weights, the Qwen3.6-27B-FP8 snapshot and seven benchmark
    target structures such as CD45), verifies every file's SHA256 and links the
    weights into the backend checkouts. Use `--asset-zip` for a ZIP you already
-   downloaded. Contents and download alternatives: [assets](docs/assets.md).
+   downloaded. Setup always installs the whole bundle, including the Qwen snapshot
+   (30.9 GB) and the BoltzGen cache (8.4 GB), which a Claude-only installation does
+   not use. Contents and download alternatives: [assets](docs/assets.md).
 3. Creates `.venv-serving` (Python 3.12.13, vLLM 0.19.0, T-REX itself). This is the
    controller environment used below.
 4. Creates the Complexa/AF2/ProteinMPNN environment `external/Proteina-Complexa/.venv`.
@@ -171,7 +177,11 @@ records AF2 evaluation events and checkpoints; see the
 [patch table](#third-party-tools-and-licences)) and prints `applied`, or
 `already_applied` if it was applied before. `trex setup` does not apply it, and a
 campaign does not check for it at launch, so run it once after `trex setup` has
-finished. Details: [runtime overlays](docs/installation.md#runtime-overlays).
+finished. Apply it last: once it is applied, a rerun of `trex setup` stops at step 4
+because the Complexa checkout has tracked changes. Details:
+[runtime overlays](docs/installation.md#runtime-overlays). To check the installation,
+including the overlay, before using GPU time, see
+[check the installation](docs/installation.md#check-the-installation).
 
 `trex prepare` records the Python that runs it as the campaign's controller Python
 (override with `--python`), so that interpreter must be visible from compute
@@ -197,14 +207,17 @@ the native runtime registry and target alignment for PXDesign as described in th
 | `rfd4_proteina` | `plugins/trex-rfd4-proteina` | [RFD4-Proteina](plugins/trex-rfd4-proteina/README.md) |
 | `pxdesign` | `plugins/trex-pxdesign` | [PXDesign](plugins/trex-pxdesign/README.md) |
 | `esmfold2_design`, `esmfold2_full`, `esmfold2_fast` | `plugins/trex-esmfold2` | [ESMFold2](plugins/trex-esmfold2/README.md) |
-| ESMFold2 multichain observation | `plugins/trex-esmfold2-r` | [ESMFold2-R](plugins/trex-esmfold2-r/README.md) |
+| `esmfold2_r_multichain` (observation only) | `plugins/trex-esmfold2-r` | [ESMFold2-R](plugins/trex-esmfold2-r/README.md) |
 | `rfdiffusion3` | `plugins/trex-rfdiffusion3` | [RFdiffusion3](plugins/trex-rfdiffusion3/README.md) |
-| GuideFlip | `plugins/trex-guideflip` | [GuideFlip](plugins/trex-guideflip/README.md) |
-| Protenix-v2 | `plugins/trex-protenix` | [Protenix](plugins/trex-protenix/README.md) |
+| `guideflip` | `plugins/trex-guideflip` | [GuideFlip](plugins/trex-guideflip/README.md) |
+| `protenix_v2` (refilter) | `plugins/trex-protenix` | [Protenix](plugins/trex-protenix/README.md) |
 
 ```bash
 uv pip install --python "$(command -v python)" -e plugins/trex-bindcraft2
 ```
+
+Run it with the controller environment active and uv 0.11.1 on `PATH` (as in step 1);
+`.venv-serving` has no `pip`.
 
 BindCraft2 is T-REX's supported BindCraft integration. The original BindCraft
 (v1) is not built in; like any other method it can be added as a plugin
@@ -257,6 +270,11 @@ the Qwen3.6-27B-FP8 snapshot (`T-REX-assets/checkpoints/Qwen3.6-27B-FP8`),
 `llm.server.model_manifest` the [model manifest](config/trex/qwen3_6_27b_fp8_model_manifest.json),
 and `llm.base_url` a free local port (`http://127.0.0.1:PORT/v1`). The serving GPU
 is not counted in the SU per GPU-hour denominator; report it separately.
+`qwen.fields.yaml` also sets three workers, one serving GPU and 12 hours. For a
+smaller run keep the GPU indices consecutive, for example `run.worker_gpus: ['0']`,
+`run.llm_gpu: '1'`, `llm.server.gpu: '1'` and `run.charged_worker_gpus: 1`. The first
+server start builds GPU kernels with `nvcc`: if `nvcc` is not on the compute nodes'
+default `PATH`, add `CUDA_HOME=<CUDA toolkit directory>` to your installation profile.
 
 ## Minimal first run (CD45)
 
@@ -278,8 +296,8 @@ CD45 structure from the asset bundle and the installation profile from your chec
 | `target_residue_map.tsv` | Residue numbering of the 88-residue CD45 crop |
 | `target.context.json` | Exact target sequence, its SHA256 and the SU-only objective |
 | `common.template.json` | Canonical evaluation attempt cap and outage limit |
-| `runtime_registry.json` | Execution contracts of the built-in generators |
-| `installation.env.example` | Paths of your installed backends |
+| `runtime_registry.json` | Execution contracts of the built-in Complexa modes and ProteinMPNN redesign |
+| `installation.env.example` | Template for backend paths, the Claude Code path and `TMPDIR` |
 
 **1. Copy the example outside the checkout and add the structure.** `trex prepare`
 refuses a checkout with uncommitted changes, so keep your study files elsewhere.
@@ -292,6 +310,10 @@ cp -a examples/publication_campaign "$STUDY_DIR"
 cp "$ASSETS/targets/bindcraft_targets/CD45.pdb" "$STUDY_DIR/CD45.pdb"
 cp installation.env "$STUDY_DIR/installation.env"   # written by trex setup
 ```
+
+Without `trex setup`, copy `$STUDY_DIR/installation.env.example` to
+`$STUDY_DIR/installation.env` instead of the last command and set each path to your
+installation.
 
 The bundled CD45 structure has SHA256
 `ea9e068e7f44d29d51e05e639bb361015350e26b4efdf45a67f8fc62c624efaa`; the residue map
@@ -307,9 +329,7 @@ and context in the example match exactly this file.
   `installation.env.example`. If your compute nodes reach the Claude service only
   through an environment module (for example a site HTTPS proxy module), also set
   `TREX_CLAUDE_PROXY_MODULE` to that module; `launch.sbatch` loads it before the
-  controller starts ([Claude Code CLI](docs/claude-cli.md)). If you installed the
-  backends without `trex setup`, copy `$STUDY_DIR/installation.env.example` instead
-  and replace `/path/to/T-REX` with your checkout's absolute path.
+  controller starts ([Claude Code CLI](docs/claude-cli.md)).
 
 Nothing else needs to change for this run.
 
@@ -336,10 +356,17 @@ a goal optimizer), it writes the derived definition files next to the YAML, as
 `trex prepare` does (see [goals](docs/goals.md)). `trex prepare` copies the checkout into
 `$RUN_DIR/source`, checks the target files and method contracts, records the
 executables it will use, writes the run directory and verifies it with the copied
-code. It prints
-`"status": "prepared"` and exits 0 when the run can be launched; otherwise read
-`$RUN_DIR/prepare_report.json`. Set `--gpu-type` to your cluster's GPU name in
-`--gres=gpu:<type>:<count>`. `--provider-max-attempts` caps the number of LLM calls.
+code. It prints `"status": "prepared"` and exits 0 when the run directory is
+complete. If a check fails before the run directory exists (for example a missing
+file, uncommitted changes in the checkout, or `--runs-root` different from
+`run.archive_root`), prepare prints the reason and creates nothing; a later failure
+writes the reasons to `$RUN_DIR/prepare_report.json`. Prepare never reuses a run
+directory: after a failure, fix the cause and prepare again with a new `RUN_ID`, or
+delete the failed run directory first. Backend and model availability are checked
+when the job starts. Prepare records the exact Claude Code executable; if it changes
+or is removed before the job starts, the job stops at launch and you prepare a new
+run. `launch.sbatch` always requests `--gres=gpu:<type>:<count>`; set `--gpu-type` to
+your cluster's GPU type name. `--provider-max-attempts` caps the number of LLM calls.
 
 **4. Launch.**
 
@@ -372,8 +399,9 @@ It includes the four plugin execution contracts and checks that every requested 
 
 ## Configure a campaign
 
-`campaign.yaml` (schema `trex.campaign`) is the only file you edit for a run; it
-references the target files, the template and the target context. Relative paths
+`campaign.yaml` (schema `trex.campaign`) defines a run; it references the target
+files, the template and the target context. Installation paths stay in the
+installation profile. Relative paths
 resolve next to the YAML file. Fields you normally change:
 
 | Field | Meaning |
@@ -385,11 +413,10 @@ resolve next to the YAML file. Fields you normally change:
 | `run.seed` | Campaign seed |
 | `run.enabled_families` | Methods the LLMs may use; must include `structure_refilter` |
 | `llm.profile` | One of the [LLM profiles](#llm-access) |
-| `llm.max_cost_usd` | `null`, or a ceiling on the provider-reported cost of LLM calls |
-| `policy.foldseek_su_tm_score` | TM-score threshold for SU clustering (0.6) |
-| `execution.evaluation_tranche_size` | Designs per launch in the first canonical AF2 round (1 in the publication example) |
+| `llm.max_cost_usd` | `null`, or a ceiling on the provider-reported cost of LLM calls (Claude profiles only; refused for Qwen) |
+| `execution.evaluation_tranche_size` | Unique sequences per launch reserved for canonical AF2 evaluation at launch, and the default size of later evaluation requests (1 in the publication example) |
 | `execution.binder_length_limits` | Binder length search domain for all methods (`[10, 250]`) |
-| `execution.binder_length_request` | Binder length range written into the Complexa target configuration (`[50, 120]`) |
+| `execution.binder_length_request` | Default binder length range requested from every generator unless a launch sets its own (`[lo, hi]`, or per method); also written into the Complexa target configuration (`[50, 120]`) |
 | `execution.strict_thresholds` | Optional per-run strict cutoffs ([definitions](#strict-success)) |
 | `execution.automatic_observation` | `null`, or optional cross-model predictions for new SU ([example](examples/publication_campaign/README.md#optional-cross-model-observations)) |
 | `memory.target_context_path` | Target context JSON (sequence, objective, background claims) |
@@ -397,7 +424,8 @@ resolve next to the YAML file. Fields you normally change:
 Keep the other `execution` and `policy` values of the example: they select the
 current campaign profile (`structural_campaign`), the canonical evaluation
 (`canonical_af2_binder_aligned`, `af2_refold`) and the structural-diversity profile
-(`tm_score_0_6`). After a run is prepared, its inputs are frozen; to change
+(`tm_score_0_6`), which fixes the SU and collapse Foldseek thresholds
+(`policy.foldseek_su_tm_score`, `policy.foldseek_collapse_tm_score`) at TM-score 0.6. After a run is prepared, its inputs are frozen; to change
 anything, prepare a new run.
 
 Optional secondary goals (for example affinity or pH dependence), optional
@@ -411,10 +439,11 @@ Goals guide the LLMs but never change strict success or SU.
 optional certification path are described in
 [preparing and running a campaign](docs/running.md). Common points:
 
-- `--config`, `--runtime-registry`, `--installation-profile`, `--run-id`,
-  `--runs-root` and the Slurm values `--provider-max-attempts`, `--cpus-per-task`,
-  `--mem-gb`, `--account`, `--partition` are required. Worker GPUs, wall time and
-  seed come from `campaign.yaml` unless given on the command line.
+- `--config`, `--runtime-registry`, `--installation-profile`, `--run-id`, either
+  `--runs-root` or `--run-root`, and the Slurm values `--provider-max-attempts`,
+  `--cpus-per-task`, `--mem-gb`, `--account`, `--partition` are required. Worker GPUs,
+  the LLM GPU, wall time and seed come from `campaign.yaml` unless given on the
+  command line; the worker GPU-hour budget defaults to workers × wall time.
 - The run directory must not exist; prepare never overwrites a run.
 - The installation profile holds only installation paths; prepare rejects keys
   that it sets itself.
@@ -438,7 +467,7 @@ tail -n 60 "$RUN_DIR"/logs/controller-*.log
 `trex report RUN_DIR [OUTPUT_DIR] [--tick TICK_ID]` writes `index.html` and
 `report.json` into a new directory outside the archive: recorded progress, method
 costs, the LLM decisions with their cited evidence and stated reasons, dispatches,
-outcomes and LLM usage. Rerun it with a new output directory to refresh. Copy the
+outcomes and LLM usage. Rerun it to refresh; without `OUTPUT_DIR` each call writes a new directory. Copy the
 folder to your workstation if the cluster has no browser.
 
 | What you see | What it means |
@@ -448,6 +477,9 @@ folder to your workstation if the cluster has no browser.
 | `PARTIAL ARCHIVE` in a report | A JSONL line is truncated or malformed; counts cover readable records only. The archive is never repaired in place. |
 | Exit code 4 at startup | Configuration or binding error; fix it and prepare a new run. |
 | `llm_auth_stop_*.json` or `llm_context_stop_*.json` in the archive | Planning stopped because of LLM authentication or an oversized context; the controller is not restarted automatically. Check the login and the controller log. |
+| `context_integrity_stop.json` in the archive, controller exit 3 | Planning stopped because the evidence view was inconsistent; admitted evaluations drain and the controller is not restarted. |
+| `planning_fault.json` in the archive | Planning has failed repeatedly; approved work keeps running and planning is retried with a growing delay (up to 15 minutes). |
+| Job exit 2 with `launch verification failed` in `logs/controller_restarts.log` | The launch check failed (for example a changed or missing pinned executable, or an unavailable backend or model); the controller was not started. The log line gives the reason. |
 | A queued observation or evaluation | Admitted but not finished; missing measurements are not zeros. |
 
 To stop generating new designs while letting admitted evaluations and observations
@@ -458,9 +490,10 @@ python scripts/tranche_operator.py --archive-root "$RUN_DIR/archive" \
   stop-generation --note "reason"
 ```
 
-To end the allocation immediately, `scancel` the job; the controller handles
-SIGTERM and records its state. In both cases run `trex readout` afterwards. A run
-whose admitted work did not settle reports a provisional count.
+To stop immediately, `scancel` the job; the controller handles SIGTERM and records
+its state. Before the GPU-hour budget is used up, this pauses the run: resubmitting
+the same `launch.sbatch` resumes it, and a readout of a paused run is always
+`provisional_cutoff`. In both cases run `trex readout` afterwards.
 
 ## Results
 
@@ -472,7 +505,7 @@ CPU with the Foldseek binary bound at preparation and writes
 
 | Field | Meaning |
 |---|---|
-| `status` | `final_at_cutoff`: the allocation ended and all admitted work settled; `provisional_cutoff`: work was still pending, the count may change; `clustering_incomplete` or `unknown`: no count (see `unknown_reasons`) |
+| `status` | `final_at_cutoff`: the allocation closed with no evaluation or decision still running, and the archive is unchanged since; admitted evaluations that never started are left out as unmeasured (not as failures). `provisional_cutoff`: the cutoff record is missing (for example after `scancel`), not closed, or the archive changed after it; the count may change. `clustering_incomplete`: no count, because the Foldseek pass at `objective_tm` failed or did not cover every strict success (see `by_tm`). `unknown`: no count (see `unknown_reasons`) |
 | `su` | **Headline SU**: number of Foldseek clusters of strict successes at `objective_tm` |
 | `objective_tm` | The run's SU TM-score threshold (`policy.foldseek_su_tm_score`) |
 | `run_su_per_allocated_worker_gpu_h_total` | **Headline rate**: `su` / `allocated_worker_gpu_h_total` |
@@ -556,7 +589,9 @@ inter-chain template information removed). Designs from every method, Complexa
 included, are evaluated this way; the methods' own scores are kept only as
 diagnostics. Only completed canonical evaluations can earn strict-success credit.
 Each evaluation attempt is limited by
-`canonical_evaluation_attempt_cap_s` in `common.template.json` (180 s).
+`canonical_evaluation_attempt_cap_s` in `common.template.json` (180 s;
+`trex prepare --l-attempt-cap-s` overrides it and the override is recorded). An
+evaluation is retried once, and only after a transient failure.
 
 ### Structurally unique successes (SU)
 
@@ -569,9 +604,9 @@ cover every strict success, no SU is reported (not a lower number).
 
 ### GPU-hour denominator
 
-`allocated_worker_gpu_h_total` = controller elapsed wall time until the campaign stop
-or allocation cutoff (including worker cleanup in the same allocation) × number of
-worker GPUs. Idle worker time, canonical evaluation and optional observations are
+`allocated_worker_gpu_h_total` = wall time of the run's Slurm allocations (from each
+job's start to the campaign stop or allocation cutoff, including startup and worker
+cleanup, summed over resubmissions) × number of worker GPUs. Idle worker time, canonical evaluation and optional observations are
 included; the Qwen serving GPU and CPU-only readout are not.
 
 ## Extending T-REX
@@ -590,7 +625,8 @@ trex-backend init --package --family my_method \
 # fill in method.json and adapter.py, commit, then:
 uv pip install --python "$(command -v python)" -e plugins/trex-my-method
 trex-backend list | grep my_method
-# add my_method to run.enabled_families and its contract to the runtime registry
+# add my_method to run.enabled_families, and its execution contract and native
+# runtime entry (methods_runtime) to the runtime registry
 ```
 
 **Secondary goals.** The objective stays SU per worker GPU-hour; goals such as
@@ -611,7 +647,7 @@ variant:
 v1.0.0 is the version used for the T-REX paper and stays available as the Git tag
 `v1.0.0` (`git clone --branch v1.0.0 https://github.com/ml-struct-bio/T-REX.git`).
 v1.1.0 keeps the objective (SU per worker GPU-hour) and the default strict-success
-cutoffs. It changes how a campaign is prepared, run and read out:
+cutoff values. It changes how a campaign is prepared, run, evaluated and read out:
 
 - **Prepared runs.** `trex prepare` checks the target files and method contracts,
   copies the source and freezes every input into a run directory, which you launch
@@ -626,9 +662,12 @@ cutoffs. It changes how a campaign is prepared, run and read out:
   PXDesign, ESMFold2, RFdiffusion3, GuideFlip and Protenix are optional plugins under
   `plugins/`; `trex-backend init --package` starts a new one
   ([adding methods](docs/adding_methods.md)).
-- **One evaluation protocol.** Designs from every method, Complexa included, are
-  re-predicted with one canonical AF2 protocol, and only that evaluation counts toward
-  strict success.
+- **One evaluation protocol.** Designs admitted for evaluation, from every method
+  (Complexa included), are re-predicted with one canonical AF2 protocol, and only
+  that evaluation counts toward strict success. `binder_scRMSD` is now measured after
+  superposing the binder onto itself; v1.0.0 used ColabDesign's RMSD after
+  superposing the target, which is never smaller for the same prediction. SU counts
+  from v1.1.0 are therefore not directly comparable with those reported for v1.0.0.
 - **Results.** `trex readout` reclusters all strict successes after a run and writes
   `final_su.json` (SU, SU per worker GPU-hour, a TM-score sweep and a final or
   provisional status). `trex report` writes an HTML/JSON snapshot of a run, and the
@@ -636,29 +675,39 @@ cutoffs. It changes how a campaign is prepared, run and read out:
 - **Targets and goals.** A campaign names its own target files (structure,
   constraints, residue map, target context with the exact sequence). Optional
   secondary goals guide the LLMs but never change strict success or SU.
-- **Scheduling.** While the LLMs deliberate, free workers can take queued AF2
-  evaluations and funded jobs. The clustering that runs before each decision uses up
-  to 16 Foldseek threads and re-clusters after every 10 new strict successes or 30
-  minutes; in between, the live SU shown during a run is carried forward, and the
-  final readout always reclusters everything. A repeated error while preparing a
-  decision no longer stops a campaign. The effect of these changes on GPU idle time
-  is still being measured.
+- **Scheduling.** While the LLMs deliberate, free workers can start queued AF2
+  evaluations and design launches that were already approved; when that queue is
+  empty, the controller can repeat the setup behind the most recent new SU once. The
+  clustering that runs before each decision uses up to 16 Foldseek threads and
+  re-clusters after every 10 new strict successes or 30 minutes; in between, the live
+  SU shown during a run is carried forward, and the final readout always reclusters
+  everything. If planning fails repeatedly, approved work keeps running, planning is
+  retried with a growing delay (up to 15 minutes) and the run records
+  `planning_fault.json`. The effect of these changes on GPU idle time is still being
+  measured.
 - **Installation.** `trex setup` installs one design environment (Complexa, AF2,
   ProteinMPNN) and the LLM serving environment, and writes `installation.env` for
   `trex prepare`.
 
 **Upgrading from v1.0.0.** v1.0.0 campaign files and commands do not run unchanged:
 
-- `trex init`, `trex check`, `trex submit` (and `--resume`) and `slurm/T-REX.slurm`
-  are removed; use `trex prepare` and `sbatch RUN_DIR/launch.sbatch`, and resubmit
-  the same `launch.sbatch` to continue a run.
+- `trex init`, `trex check`, `trex submit` (and `--resume`), `trex campaign init`,
+  `trex campaign run` and `slurm/T-REX.slurm` are removed; use `trex prepare` and
+  `sbatch RUN_DIR/launch.sbatch`. Resubmit the same `launch.sbatch` to continue a run
+  that was cancelled or interrupted before its GPU-hour budget was used. `trex design`
+  runs only a prepared run.
 - Campaign files start with `schema: trex.campaign` (was `schema_version`). A local
   Qwen server is selected with a Qwen `llm.profile`, and its model paths move to
-  `llm.server`. `policy.critic: true` and the `policy.selector_*` keys are no longer
-  accepted. Start from `examples/publication_campaign/campaign.yaml`.
-- The `bindcraft` and `boltzgen` method families and their `TREX_BINDCRAFT_*` /
-  `TREX_BOLTZGEN_*` variables are gone; use the BindCraft2 plugin or add a method as
-  a plugin. The root `.env` is replaced by `installation.env`.
+  `llm.server`. `run.worker_gpus`, `run.llm_gpu` (`null` for Claude) and
+  `run.max_wall_hours` must be set explicitly, and an `execution` section (with
+  `tranche_config_path`) is required. `policy.critic: true`,
+  `policy.selector_quota_realization` and `policy.selector_adaptive_mode_window_k`
+  are no longer accepted. Start from `examples/publication_campaign/campaign.yaml`.
+- The `bindcraft` and `boltzgen` method families, their `backends.bindcraft_*` and
+  `backends.boltzgen_*` keys and the `TREX_BINDCRAFT_REPO`, `TREX_BINDCRAFT_ENV` and
+  `TREX_BOLTZGEN_*` variables are gone; use the BindCraft2 plugin or add a method as a
+  plugin. `backends.qwen_model_path` and `backends.qwen_model_manifest` are refused
+  (use `llm.server`). The root `.env` is replaced by `installation.env`.
 - A run's records are in `RUN_DIR/archive/`, and `trex export` writes
   `<archive>_best<N>_export/` beside the archive.
 
@@ -678,10 +727,11 @@ below only where this repository records them; otherwise see the upstream licenc
 | BindCraft2 | [PacesaLab/BindCraft2](https://github.com/PacesaLab/BindCraft2) | BindCraft2 Source-Available License (Hosting-Restricted): offering it, or a service built on it, to third parties as a hosted service needs a separate commercial licence |
 | RFD4-Proteina | [RosettaCommons/RFD4-Proteina](https://github.com/RosettaCommons/RFD4-Proteina) | See the upstream licence |
 | RFdiffusion3 (Foundry) | [RosettaCommons/foundry](https://github.com/RosettaCommons/foundry) | See the upstream licence |
-| PXDesign, PXDesignBench | [bytedance/PXDesign](https://github.com/bytedance/PXDesign) | See the upstream licence |
+| PXDesign, PXDesignBench | [bytedance/PXDesign](https://github.com/bytedance/PXDesign) | PXDesignBench code: Apache-2.0. PXDesign: see the upstream licence |
 | Protenix | [bytedance/Protenix](https://github.com/bytedance/Protenix) | See the upstream licence |
 | ESMFold2, ESM-C | [Biohub/esm](https://github.com/Biohub/esm) | See the upstream licence |
 | Boltz-2 | [jwohlwend/boltz](https://github.com/jwohlwend/boltz) | See the upstream licence |
+| BoltzGen (model cache in the asset ZIP; not used by T-REX campaigns) | [HannesStark/boltzgen](https://github.com/HannesStark/boltzgen) | Weights: MIT |
 | ArcRefine | [ken-osumi/ArcRefine](https://github.com/ken-osumi/ArcRefine) | PolyForm Noncommercial 1.0.0 for FoldArc-authored code; commercial use needs permission from FoldArc |
 | Proton-PottsMPNN | [christian-creator/ProtonPottsMPNN](https://github.com/christian-creator/ProtonPottsMPNN) | See the upstream licence |
 | GuideFlip | see its [plugin README](plugins/trex-guideflip/README.md) | See the upstream licence |
@@ -709,7 +759,7 @@ and [production_stack.json](config/reproducibility/production_stack.json).
 | `proteina_complexa-runtime-v1.patch` | Proteina-Complexa (Apache-2.0) | `5ae24b055d828918296f2aad63616b1f4cc0e491` | Records AF2 evaluation events and checkpoints in `src/proteinfoundation/` |
 | `complexa-dependencies.patch` | Proteina-Complexa (Apache-2.0) | `5ae24b055d828918296f2aad63616b1f4cc0e491` | Dependency pins in `pyproject.toml` |
 | `bindcraft-production.patch` | BindCraft (MIT) | `b971db42ba6e091afab63ccb30ae02215150a990` | Executable mode bits of `functions/DAlphaBall.gcc` and `functions/dssp` |
-| `pxdesignbench-gpu-binding-v1.patch` | PXDesignBench (see upstream) | `f6d0d72496c23ca1374df5943754f3454ae8c549` | Resolves child-process CUDA indices through the inherited visible-device list (`pxdbench/tools/base.py` and its callers) |
+| `pxdesignbench-gpu-binding-v1.patch` | PXDesignBench (Apache-2.0) | `f6d0d72496c23ca1374df5943754f3454ae8c549` | Resolves child-process CUDA indices through the inherited visible-device list (`pxdbench/tools/base.py` and its callers) |
 
 ## Citation, licence and contributing
 
@@ -718,10 +768,10 @@ and [production_stack.json](config/reproducibility/production_stack.json).
   ```bibtex
   @article{jeon2026agentic,
     title={Agentic campaign control for high-throughput de novo binder design},
-    author={Jeon, Minkyu and Song, Jinyeop and Kim, Jina and Zhong, Ellen D},
-    journal={BioRxiv},
-    pages={2026--09},
+    author={Jeon, Minkyu and Song, Jinyeop and Kim, Jina and Zhong, Ellen D.},
+    journal={bioRxiv},
     year={2026},
+    doi={10.64898/2026.09.22.753604},
     publisher={Cold Spring Harbor Laboratory}
   }
   ```

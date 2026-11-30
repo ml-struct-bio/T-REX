@@ -21,7 +21,7 @@ registry, the run directory and the controller settings.
 | `--config PATH` | yes | Campaign YAML (`schema: trex.campaign`) |
 | `--runtime-registry PATH` (alias `--receipts`) | yes | [Runtime registry](#runtime-registry) |
 | `--installation-profile PATH` | yes | [Installation profile](#installation-profile) |
-| `--run-id ID` | yes | 3–96 characters `[A-Za-z0-9_.-]`; the run directory name |
+| `--run-id ID` | yes | 3–96 characters `[A-Za-z0-9_.-]`, starting with a letter or digit; the run directory name |
 | `--runs-root DIR` or `--run-root DIR` | one of them | Parent of the run directory, or the run directory itself (must end in the run ID). Must be the campaign's `run.archive_root` unless `--dry-run` |
 | `--provider-max-attempts N` | yes | Maximum number of LLM call attempts for the run |
 | `--cpus-per-task N` | yes | Slurm CPUs; at least the number of worker GPUs |
@@ -43,8 +43,11 @@ campaign, checks the target structure, residue map and context, selects every
 enabled method that has a valid execution contract, writes the run directory and
 verifies it with the copied code. It prints a JSON summary and exits 0 with
 `"status": "prepared"`. Methods without a valid contract are listed under
-`unavailable` with the reason; prepare fails if no core method remains. A failed
-preparation writes `prepare_report.json` with the `fatal` reasons and renames the
+`unavailable` with the reason; prepare fails if no core method remains. If prepare
+fails before it creates the run directory (invalid arguments, configuration, target or
+registry errors, run-owned installation-profile keys, a long `TMPDIR`, a dirty
+checkout), it prints `trex: <reason>` and exits with code 2 without a report. A later
+failure writes `prepare_report.json` with the `fatal` reasons and renames the
 launch and configuration files to `*.failed`, so nothing launchable remains.
 
 ## Runtime registry
@@ -60,7 +63,8 @@ is a working example for the built-in generators. Allowed top-level keys:
 | `methods_runtime` | required as soon as a plugin method or plugin observation is selected | `{"path": ABSOLUTE_PATH, "sha256": HEX}` of a JSON file `{"methods": {family: {...}}}` with the native runtime of each plugin that reads one (see the plugin READMEs) |
 | `evaluator` | optional | `canary_input`: `{path, file_sha256, reference_path, reference_sha256, chain_map}` of a known input used to re-check the evaluator after an outage |
 | `notes` | optional | Free text |
-| `campaign`, `target_structure_sha256`, `acceptance`, `llm_provider`, `proton` | `--certify` | Qualification records |
+| `proton` | Proton-PottsMPNN runs | `runtime_manifest` and `python`, each `{path, sha256}`, and an optional `ph_p1_qualification` receipt (`{path, sha256}`). Without `runtime_manifest` and `python` the family is unavailable. The campaign template also needs an `optional.proton` section ([optional optimizers](goals.md#optional-optimizers)) |
+| `campaign`, `target_structure_sha256`, `acceptance`, `llm_provider` | `--certify` | Qualification records |
 
 Entries for methods that are not enabled are not used, but an unknown family name
 is an error. All referenced files must be given by absolute path and are
@@ -72,7 +76,7 @@ never guesses a missing field:
 | Field | Content |
 |---|---|
 | `native_parameters` | Parameter → rule: `{"type": "integer", "minimum": a, "maximum": b}`, `{"minimum": a, "maximum": b}` for real values, or `{"enum": [...]}`. Optional `"required": true`. Each rule must lie inside the method's declared native API; the LLM can only choose values inside these ranges |
-| `output_bound_semantics` | `bounded_initial_tranche` reserves the campaign’s `evaluation_tranche_size`; its `initial_unique_limit` records the declared historical limit (1–16). With `qualified_exact_parameter_bound`, the method’s output count also bounds the reservation. For PXDesign, both the raw sample count and `return_topk` bound it. |
+| `output_bound_semantics` | `{"kind": "bounded_initial_tranche", "initial_unique_limit": n}` reserves the campaign’s `evaluation_tranche_size`; `n` (1–16) records the declared limit. `{"kind": "qualified_exact_parameter_bound", "parameter": "<count parameter>", "default": n}` also bounds the reservation by the method’s output count: the explicit value of that parameter, else the integer `default`. For PXDesign, both the raw sample count and `return_topk` bound it. |
 | `control_support` | `{"stop": bool, "extend_current_process_lease": bool, "checkpoint_resume": bool, "change_running_sample_count": bool}`: which Supervisor controls the running job supports |
 | `length_domain` | `{"minimum": a, "maximum": b}` binder lengths the method accepts; must overlap `execution.binder_length_limits`. Required for generators that need one. For a method that takes one exact binder length (PXDesign, ESMFold2-design), prepare checks only this domain; the exact length is enforced at dispatch (`trex/length_policy.py`), which refuses a launch without one integer `binder_length` inside the domains |
 
@@ -99,7 +103,9 @@ Prepare evaluates it once and freezes the values in `RUN_DIR/installation.env`.
   `TREX_FOLDSEEK_BIN`, `TREX_MMSEQS_BIN`.
 - Claude: `TREX_CLAUDE_BINARY`; optional `TREX_CLAUDE_PROXY_MODULE` (an environment
   module that `launch.sbatch` loads for network access) and `TREX_CLAUDE_TOKEN_FILE`.
-- Plugins: the keys listed in each plugin README.
+- Plugins: the installation-profile keys a plugin README lists (for example
+  `TREX_BINDCRAFT2_*`). Plugin native runtimes go in the registry's `methods_runtime`
+  file, not in the profile.
 - `TMPDIR`: at most 73 characters. Without it, the run uses `RUN_DIR/tmp`, which
   must then be at most 73 characters long.
 
@@ -120,6 +126,8 @@ example `PYTHONPATH`, `TREX_REPO_ROOT`, `TREX_BACKEND_PLUGINS`, `TREX_METHODS_RU
 | `installation.env`, `installation.source.env`, `runtime.env`, `runtime_executables.json` | Frozen installation values and the bound executables (with hashes) |
 | `native_inputs/` | Generated native inputs, such as the Complexa target configuration |
 | `launch.sbatch` | The campaign job |
+| `post_drain.sbatch`, `methods_runtime.json` (when the registry names one), `observation_protocols.json`, `proton_config.json`, `operational_values.json`, `controller_config.draft.json`, `activation.draft.json` | Further files written by prepare; `run_manifest.json` lists them under `files` |
+| `approval.json` | Written by `trex approve` ([optional certification](#optional-certification)) |
 | `logs/controller-<jobid>.log`, `logs/controller_restarts.log` | Controller output and restart decisions |
 | `archive/` | All campaign records ([outputs and analysis](outputs-and-analysis.md)) |
 | `final_su.json` | Written by `trex readout` |
@@ -127,9 +135,11 @@ example `PYTHONPATH`, `TREX_REPO_ROOT`, `TREX_BACKEND_PLUGINS`, `TREX_METHODS_RU
 
 `launch.sbatch` verifies the frozen run, then runs `trex design` from `source/`. If
 the controller crashes, it is restarted up to 5 times, 120 s apart, while more than
-1200 s of the allocation remain (`CONTROLLER_MAX_RESTARTS`,
+1200 s of the allocation would remain after the 120 s back-off (`CONTROLLER_MAX_RESTARTS`,
 `CONTROLLER_RESTART_BACKOFF_S`, `CONTROLLER_RESTART_MIN_LEFT_S`); an intentional
-end, a stop signal or an LLM authentication or context stop is not restarted.
+end, a stop signal or an LLM authentication or context stop is not restarted. A run
+that starts its own local LLM server (`llm.server`) is not restarted after a SIGKILL
+or SIGSEGV (exit code 137 or 139), because the orphaned server keeps its port.
 `post_drain.sbatch` is not used for these runs: it only reports that no separate GPU
 drain is authorized; resubmit `launch.sbatch` to continue the same campaign, or read
 out on CPU. Do not edit files in a prepared run; prepare a new run instead.

@@ -92,10 +92,34 @@ List order is priority. A goal stays unassessed until a measurement exists; the
 LLMs are told that structural predictions and proxies cannot confirm an assay
 endpoint. Tools are never chosen from a goal's wording: select them with `tools`
 (or the variant's `optimizers`) and give each its execution contract in the runtime
-registry and its target inputs. A tool listed for several goals is available once,
+registry and its target inputs ([optional optimizers](#optional-optimizers)). A tool
+listed for several goals is available once,
 for any goal. [target_goals.fields.yaml](../examples/publication_campaign/target_goals.fields.yaml)
 shows a pH-dependence goal with Proton-PottsMPNN and an ortholog-binding goal with
 an ortholog AF2 observation.
+
+## Optional optimizers
+
+ArcRefine (`arcrefine`) and Proton-PottsMPNN (`proton_pottsmpnn_redesign`) are built-in
+method families that redesign an existing parent design. Their native scores earn no
+strict or SU credit. Selecting one through a goal's `tools` or the variant's
+`optimizers` adds it to `run.enabled_families`. `trex prepare` then needs:
+
+| | ArcRefine | Proton-PottsMPNN |
+|---|---|---|
+| Installation profile | `TREX_ARCREFINE_REPO`: checkout of the [upstream source](citations.md) at commit `ac471a904057defe7f9650705e2366a27b233fb1`, without tracked changes. `TREX_ARCREFINE_PYTHON`: an interpreter that runs `python -m structural_carryover.cli` with the checkout's `src` on `PYTHONPATH`. Both absolute | None |
+| Runtime registry | `methods.arcrefine.execution_contract` | `methods.proton_pottsmpnn_redesign.execution_contract`, and the `proton` section with `runtime_manifest` and `python` ([runtime registry](running.md#runtime-registry)) |
+| Campaign template | Nothing | An `optional.proton` section in `common.template.json` |
+| Campaign YAML (optional) | `execution.arcrefine.native_parameters`; omitted options keep the pinned upstream defaults | `execution.proton_design` and `execution.proton_parent_criteria` |
+
+ArcRefine declares three parameters, which its execution contract may narrow:
+`max_outputs` (exactly 1), `phase_effort` (`light`, `standard` or `extended`) and
+`gradient_samples` (2, 4 or 8).
+[target_goals.fields.yaml](../examples/publication_campaign/target_goals.fields.yaml)
+shows the optional campaign-YAML fields. This release does not include a complete setup
+guide for either optimizer: their native installation, example execution contracts, the
+files of the `proton` registry section and the content of `optional.proton` are not
+documented here.
 
 ## Diagnostics groups
 
@@ -111,6 +135,11 @@ take effect when at least one secondary goal is set. Two groups exist:
 Select them with `diagnostics.enabled_groups` in the target context, or with
 `variant.target_goals.diagnostics.enabled_groups`; a variant uses only its own
 selection, not the base context's.
+
+The controller environment that `trex setup` creates (`.venv-serving`) has no pip.
+Install the `diagnostics` extra there with uv 0.11.1 on `PATH`:
+`uv pip install --python "$(command -v python)" -e '.[diagnostics]'`, from the checkout
+with that environment active.
 
 ## Target-context claims and `goal_ids`
 
