@@ -1492,6 +1492,7 @@ dependencies = [
     { name = "httpx" },
     { name = "openai" },
     { name = "pyyaml" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
 
 [package.optional-dependencies]
@@ -1523,11 +1524,12 @@ requires-dist = [
     { name = "google-genai", marker = "extra == 'providers'", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "httpx", marker = "extra == 'qwen'", specifier = "==0.28.1" },
-    { name = "openai", specifier = ">=1.0" },
+    { name = "openai", specifier = ">=1.45" },
     { name = "openai", marker = "extra == 'qwen'", specifier = "==2.32.0" },
     { name = "propka", marker = "extra == 'diagnostics'", specifier = "==3.5.1" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=1.1" },
 ]
 provides-extras = ["diagnostics", "qwen", "assets", "providers", "dev"]
 

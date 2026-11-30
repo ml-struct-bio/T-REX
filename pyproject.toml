@@ -28,8 +28,9 @@ classifiers = [
 dependencies = [
   "biopython>=1.80",
   "httpx>=0.28.1",
-  "openai>=1.0",
+  "openai>=1.45",
   "PyYAML>=6.0",
+  "tomli>=1.1; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
