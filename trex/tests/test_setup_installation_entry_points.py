@@ -131,10 +131,11 @@ def test_asset_configuration_writes_the_qwen_paths():
 def test_original_provider_extras_are_declared():
     try:
         import tomllib
-    except ModuleNotFoundError:  # Python 3.10: the same parser as ``tomli`` (a pytest dependency there)
+    except ModuleNotFoundError:  # Python 3.10: the same parser as ``tomli`` (declared below 3.11)
         tomllib = pytest.importorskip("tomli")
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    assert "openai>=1.0" in project["dependencies"]
+    assert "openai>=1.45" in project["dependencies"]  # max_completion_tokens
+    assert "tomli>=1.1; python_version < '3.11'" in project["dependencies"]
     assert project["optional-dependencies"]["providers"] == ["anthropic>=0.40", "google-genai>=1.0"]
     assert {"diagnostics", "qwen", "assets", "dev"} <= set(project["optional-dependencies"])
 
