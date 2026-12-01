@@ -289,3 +289,32 @@ To stop immediately, `scancel` the job; the controller handles SIGTERM and recor
 its state. Before the GPU-hour budget is used up, this pauses the run: resubmitting
 the same `launch.sbatch` resumes it, and a readout of a paused run is always
 `provisional_cutoff`. In both cases run `trex readout` afterwards.
+
+## All commands
+
+| Command | Description |
+|---|---|
+| `trex setup` | Install pinned backends, environments, tools, checkpoints and profiles |
+| `trex campaign profile` | Check a campaign's inputs and print the target identity |
+| `trex prepare` | Write and verify a source-frozen run directory with its `launch.sbatch` |
+| `trex approve` | Review and activate a prepared run (only with `trex prepare --certify`) |
+| `trex design` | Run a prepared campaign inside the current GPU allocation |
+| `trex status` | Summarize progress and archive integrity |
+| `trex report` | Write a read-only HTML and JSON report of a run |
+| `trex readout` | Final SU on CPU after the allocation ends (`final_su.json`) |
+| `trex export` | Write a ranked manifest and copy selected structures |
+| `trex campaign show`, `preflight`, `status` | Show the effective controller input, validate it, summarize records |
+| `trex task` | Profile-driven evidence and portfolio review |
+| `trex-analyze` | Validate, summarize, trace and describe an archive (`validate`, `summary`, `trace`, `schema`) |
+| `trex-validate` | Installation and target checks without GPU or LLM |
+| `trex-export` | Standalone best-N export |
+| `trex-panel` | Select a structurally diverse panel |
+| `trex-provenance` | Reproducibility metadata of a run |
+| `trex-target` | Resolve, inspect and scaffold target inputs |
+| `trex-target-diagnostics` | Sequence-bound structural diagnostics |
+| `trex-backend` | Inspect and scaffold method plugins |
+| `trex-methods` | Check a method family's preflight or prepare an inspectable worker command |
+| `trex-assess` | Read-only candidate assessment |
+| `trex-controller` | Run an asynchronous design campaign for one target |
+
+Run `trex --help` or `<command> --help` for all options.

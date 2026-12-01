@@ -12,7 +12,8 @@ Princeton University · Massachusetts Institute of Technology
 </p>
 
 <p align="center"><em>Figure 1 of the paper. It shows the paper's (v1.0.0) method set;
-version 1.1.0 changes the method pool (see <a href="#whats-new-in-110">What's New in 1.1.0</a>).</em></p>
+version 1.1.0 changes the method pool (see
+<a href="#whats-new-in-110">What's New in 1.1.0</a>).</em></p>
 
 _Abstract._ Progress in artificial intelligence has produced a rapidly growing
 ecosystem of methods for *de novo* protein design. With access to many specialized
@@ -32,91 +33,31 @@ compute-efficient binder design workflows.
 
 ## What's New in 1.1.0
 
-v1.0.0 is the version described in the paper. v1.1.0 keeps the objective (structurally
-unique strict successes, SU, per worker GPU-hour) and the default strict-success cutoffs,
-and changes how the agents decide, what they see and how GPU time is controlled.
+v1.0.0 is the version described in the paper
+(`git clone --branch v1.0.0 https://github.com/ml-struct-bio/T-REX.git`). v1.1.0 keeps
+the objective (structurally unique strict successes, SU, per worker GPU-hour) and the
+default strict-success cutoffs. The main changes:
 
-**Decision loop**
+- **The LLMs decide in the background and control the jobs.** One Planner and Supervisor
+  decision runs at a time while results are collected and approved work runs. Design jobs
+  start only on the Supervisor's approval, under a GPU-hour lease it can extend or stop;
+  a failed decision starts no new work.
+- **New setups come from the Planner's hypotheses.** No fixed warm-start jobs, R/E/X
+  quotas or rule-based fallback allocation.
+- **One evaluator for every method.** Designs from every method, Complexa included, are
+  re-predicted with one canonical AF2 protocol, and only that evaluation counts toward
+  strict success. `binder_scRMSD` is now measured after superposing the binder onto
+  itself, so SU counts are not directly comparable with v1.0.0.
+- **Method plugins.** Built in: four Complexa search modes, ProteinMPNN and canonical AF2.
+  BindCraft2, RFD4-Proteina, PXDesign, ESMFold2, RFdiffusion3, GuideFlip and Protenix are
+  optional plugins; BindCraft (v1) and BoltzGen are removed.
+- **Prepared runs and a final readout.** `trex prepare` freezes the inputs and a copy of
+  the source into a run directory; `trex readout` writes the final SU to `final_su.json`;
+  the exact LLM inputs are saved in the archive.
+- **LLM choice.** Claude Opus 5 or Sonnet 5.5 through Claude Code (no LLM GPU), or a local
+  Qwen3.6-27B-FP8.
 
-- **Asynchronous planning.** v1.0.0 called the Planner and Supervisor synchronously in the
-  controller loop; v1.1.0 runs one LLM decision at a time in the background while results
-  are collected and approved work is dispatched.
-- **No warm start.** v1.0.0 opened every campaign with fixed seed jobs (Complexa beam, BoltzGen,
-  BindCraft) and later added rule-based candidates; in v1.1.0 new design setups come only from
-  the Planner's hypothesis cards.
-- **The Supervisor starts and controls jobs.** In v1.0.0 the Supervisor advised and code chose
-  the starts; in v1.1.0 design jobs start on the Supervisor's `continue` (or a startup grant),
-  `extend` and `stop` control running jobs, and `evaluate_more` requests more evaluation.
-- **A failed decision authorizes nothing.** v1.0.0 fell back to rule-based allocation after an
-  invalid LLM output; in v1.1.0 a failed or abstaining decision starts no new work, while
-  approved jobs and evaluations finish. Campaigns no longer run the optional Critic.
-
-**Planner and Supervisor**
-
-- **Simpler hypothesis cards.** v1.0.0 cards carried R/E/X weights, predicted metric changes and
-  an automatic supported/contradicted/retired lifecycle; v1.1.0 cards hold an intent, a free-text
-  description, cited evidence and concrete method, settings and parent proposals.
-- **One ranking, no R/E/X quotas.** v1.0.0's Supervisor returned an R/E/X mixture with per-mode
-  and global ranks, which a deterministic selector turned into starts; v1.1.0's Supervisor labels
-  each candidate R/E/X for the record and ranks all candidates once, with no mixture or quota.
-- **Leases instead of fixed time limits.** v1.0.0 stopped jobs at fixed per-method ceilings and
-  disabled methods after repeated timeouts; in v1.1.0 the Supervisor gives each design job a
-  GPU-hour and time lease, reserved against a frozen GPU-hour budget, which bounds the job.
-
-**Evidence and memory**
-
-- **Campaign state is an LLM assessment.** v1.0.0 assigned one of seven states with a
-  deterministic classifier that also steered fallback allocation; v1.1.0 has six states
-  (`strict_duplicate_collapse` removed), chosen by the Planner and used only as advice.
-- **"Recent" means the last 1.5 hours.** v1.0.0 computed recent statistics over the latest 60
-  result records; v1.1.0 uses the results of the last 1.5 h of wall time (`recent_window_h`),
-  with recent rates per allocated worker GPU-hour.
-- **Shared task context.** Both roles receive the same context: objective and optional goals,
-  target chains and hotspots (v1.0.0 withheld target identity), method descriptions with allowed
-  settings, the action schema and remaining budget; they can look up archived details.
-- **Explicit memory.** Per-setup tables of launches, evaluations, successes, SU and GPU-hours
-  (long-term) and recent decisions with their outcomes (short-term) replace v1.0.0's card
-  lifecycle, recent-tick history and method-health summaries in the LLM input.
-
-**Evaluation**
-
-- **One evaluator for every method.** v1.0.0 counted Complexa's built-in AF2 metrics directly;
-  v1.1.0 re-predicts designs from every method, Complexa included, with one canonical AF2
-  protocol, and only these evaluations earn strict success and SU.
-- **Which designs are evaluated.** v1.0.0 allowed 4 AF2 evaluations per route, raised to 8, 16,
-  32, 64 and beyond only after improvement; v1.1.0 reserves each launch's first N unique sequences
-  (`evaluation_tranche_size`) and by default evaluates the rest as budget allows. With
-  `evaluation_tail_policy: supervisor`, further designs need the Supervisor's `evaluate_more`.
-
-**Methods**
-
-- **Method plugins.** BindCraft2, RFD4-Proteina, PXDesign, ESMFold2, RFdiffusion3, GuideFlip and
-  Protenix are plugins; each enabled method runs under an execution contract and is described to
-  both LLMs. Built in: four Complexa modes, ProteinMPNN, canonical AF2. BindCraft (v1) and BoltzGen are removed.
-- **Goals and observations.** Optional secondary goals (for example affinity or pH dependence),
-  goal tools and cross-model predictions guide the LLMs but never change strict success or SU.
-
-**Scheduling**
-
-- **Less idle GPU time.** While the LLMs deliberate, free workers start admitted evaluations and
-  pre-approved jobs; when nothing is queued, the controller can repeat the setup behind the most
-  recent new SU once. Idle worker time is recorded by cause.
-
-**Running and results**
-
-- **Prepared runs.** `trex prepare` validates the inputs and freezes them, with a copy of the
-  source, into a run directory started with `sbatch RUN_DIR/launch.sbatch`; it replaces
-  `trex init`, `trex check` and `trex submit`.
-- **Results and audit.** `trex readout` writes the final SU and SU per worker GPU-hour to
-  `final_su.json`; `trex report` shows the LLM decisions and their reasons; the exact LLM inputs
-  are saved in the archive (v1.0.0 kept prompt hashes only).
-- **LLM choice.** Claude (Opus 5 or Sonnet 5.5 through Claude Code, no LLM GPU) or a local
-  Qwen3.6-27B-FP8 with thinking on or off; v1.0.0 used local Qwen with thinking off.
-- **Upgrading.** v1.0.0 campaign files and commands do not run unchanged, v1.1.0's archive
-  validator rejects v1.0.0 records, and v1.0.0 behaviour is not a setting. The paper version
-  stays available: `git clone --branch v1.0.0 https://github.com/ml-struct-bio/T-REX.git`.
-
-What to change in v1.0.0 campaign files and commands, and the full list of changes:
+v1.0.0 campaign files and commands do not run unchanged. All changes and how to upgrade:
 [what's new in 1.1.0](docs/whats_new_1.1.0.md).
 
 ## Installation
@@ -129,7 +70,8 @@ Code, or one additional GPU for a local Qwen model. Run the installer on a host 
 outbound network access. Full list: [requirements](docs/installation.md#requirements).
 
 **1. Clone T-REX and install uv 0.11.1** (a small virtual environment that holds only
-uv; `pipx install 'uv==0.11.1'` works as well):
+uv; `pipx install 'uv==0.11.1'` works as well; skip the last three lines if uv 0.11.1
+is already on your `PATH`):
 
 ```bash
 git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
@@ -247,7 +189,7 @@ the Claude Code path and a short temporary directory in `installation.env`:
 ```bash
 sed -i "s|/REPLACE/absolute/path/to/trex-runs|$RUNS_ROOT|" "$STUDY_DIR/campaign.yaml"
 echo "TREX_CLAUDE_BINARY=$(command -v claude)" >> "$STUDY_DIR/installation.env"
-echo "TMPDIR=/tmp" >> "$STUDY_DIR/installation.env"   # at most 73 characters
+echo "TMPDIR=/tmp" >> "$STUDY_DIR/installation.env"   # at most 73 characters (socket path limit)
 ```
 
 If compute nodes reach the Claude service only through a site proxy module, also add
@@ -328,7 +270,7 @@ of the archive on CPU with the Foldseek binary bound at preparation and writes
 
 | Field | Meaning |
 |---|---|
-| `status` | `final_at_cutoff`: the allocation closed with no evaluation or decision still running, and the archive is unchanged since; admitted evaluations that never started are left out as unmeasured (not as failures). `provisional_cutoff`: the cutoff record is missing (for example after `scancel`), not closed, or the archive changed after it; the count may change. `clustering_incomplete`: no count, because the Foldseek pass at `objective_tm` failed or did not cover every strict success (see `by_tm`). `unknown`: no count (see `unknown_reasons`) |
+| `status` | `final_at_cutoff`, `provisional_cutoff`, `clustering_incomplete` or `unknown` (below) |
 | `su` | **Headline SU**: number of Foldseek clusters of strict successes at `objective_tm` |
 | `objective_tm` | The run's SU TM-score threshold (`policy.foldseek_su_tm_score`) |
 | `run_su_per_allocated_worker_gpu_h_total` | **Headline rate**: `su` / `allocated_worker_gpu_h_total` |
@@ -337,6 +279,13 @@ of the archive on CPU with the Foldseek binary bound at preparation and writes
 | `strict_canonical_L_rows` | Number of strict successes clustered |
 | `denominator` | Elapsed wall hours, worker GPU count and their source |
 | `last_live_tick` | Last SU count the controller saw during the run |
+
+| `status` | Meaning |
+|---|---|
+| `final_at_cutoff` | The allocation closed with no evaluation or decision still running, and the archive is unchanged since. Admitted evaluations that never started are left out as unmeasured, not as failures |
+| `provisional_cutoff` | The cutoff record is missing (for example after `scancel`), not closed, or the archive changed after it; the count may change |
+| `clustering_incomplete` | No count: the Foldseek pass at `objective_tm` failed or did not cover every strict success (see `by_tm`) |
+| `unknown` | No count (see `unknown_reasons`) |
 
 Use `su` and `run_su_per_allocated_worker_gpu_h_total` from a `final_at_cutoff`
 readout as the result of a run. `trex status` and `trex-analyze summary` show the
@@ -360,27 +309,17 @@ manifest beside the archive, and `trex-panel` selects a structurally diverse pan
 | `trex setup` | Install pinned backends, environments, tools, checkpoints and profiles |
 | `trex campaign profile` | Check a campaign's inputs and print the target identity |
 | `trex prepare` | Write and verify a source-frozen run directory with its `launch.sbatch` |
-| `trex approve` | Review and activate a prepared run (only with `trex prepare --certify`) |
-| `trex design` | Run a prepared campaign inside the current GPU allocation |
 | `trex status` | Summarize progress and archive integrity |
 | `trex report` | Write a read-only HTML and JSON report of a run |
 | `trex readout` | Final SU on CPU after the allocation ends (`final_su.json`) |
 | `trex export` | Write a ranked manifest and copy selected structures |
-| `trex campaign show`, `preflight`, `status` | Show the effective controller input, validate it, summarize records |
-| `trex task` | Profile-driven evidence and portfolio review |
 | `trex-analyze` | Validate, summarize, trace and describe an archive (`validate`, `summary`, `trace`, `schema`) |
 | `trex-validate` | Installation and target checks without GPU or LLM |
-| `trex-export` | Standalone best-N export |
 | `trex-panel` | Select a structurally diverse panel |
-| `trex-provenance` | Reproducibility metadata of a run |
-| `trex-target` | Resolve, inspect and scaffold target inputs |
-| `trex-target-diagnostics` | Sequence-bound structural diagnostics |
 | `trex-backend` | Inspect and scaffold method plugins |
-| `trex-methods` | Check a method family's preflight or prepare an inspectable worker command |
-| `trex-assess` | Read-only candidate assessment |
-| `trex-controller` | Run an asynchronous design campaign for one target |
 
-Run `trex --help` or `<command> --help` for all options.
+Every command, including certification, campaign inspection and target tools:
+[all commands](docs/running.md#all-commands). Run `<command> --help` for its options.
 
 ## Documentation
 
@@ -393,7 +332,7 @@ Run `trex --help` or `<command> --help` for all options.
 | [Claude Code CLI](docs/claude-cli.md) | Login on compute nodes, proxies, token file |
 | [First run (CD45)](docs/first_run.md) | Step-by-step minimal run and scaling up |
 | [Configuration](docs/configuration.md) | `campaign.yaml` fields |
-| [Preparing and running](docs/running.md) | `trex prepare`, runtime registry, run directory, controller settings, monitor and stop, operator commands |
+| [Preparing and running](docs/running.md) | `trex prepare`, runtime registry, run directory, controller settings, monitor and stop, operator commands, all commands |
 | [Outputs and analysis](docs/outputs-and-analysis.md) | Archive files, monitoring, export, panels, interpreting results |
 | [Definitions](docs/definitions.md) | Strict success, canonical AF2 evaluation, SU, GPU-hour denominator |
 | [New target](docs/new_target.md) | Structure, constraint, residue map and target context |

@@ -32,7 +32,8 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
   prompts a run sent are saved in its archive.
 - **Targets and goals.** A campaign names its own target files (structure,
   constraints, residue map, target context with the exact sequence). Optional
-  secondary goals guide the LLMs but never change strict success or SU.
+  secondary goals (for example affinity or pH dependence), goal tools and
+  cross-model predictions guide the LLMs but never change strict success or SU.
 - **Scheduling.** While the LLMs deliberate, free workers can start queued AF2
   evaluations and design launches that were already approved; when that queue is
   empty, the controller can repeat the setup behind the most recent new SU once. The
@@ -41,14 +42,72 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
   planning fails repeatedly, approved work keeps running, planning is retried with a
   growing delay (up to 15 minutes) and the run records
   `planning_fault.json`. The effect of these changes on GPU idle time is still being
-  measured.
+  measured. Idle worker time is recorded by cause.
 - **Installation.** `trex setup` installs one design environment (Complexa, AF2,
   ProteinMPNN) and the LLM serving environment, and writes `installation.env` for
   `trex prepare`.
 
+## How the agent framework changed
+
+**Decision loop**
+
+- **Asynchronous planning.** v1.0.0 called the Planner and Supervisor synchronously in the
+  controller loop; v1.1.0 runs one LLM decision at a time in the background while results
+  are collected and approved work is dispatched.
+- **No warm start.** v1.0.0 opened every campaign with fixed seed jobs (Complexa beam, BoltzGen,
+  BindCraft) and later added rule-based candidates; in v1.1.0 new design setups come only from
+  the Planner's hypothesis cards.
+- **The Supervisor starts and controls jobs.** In v1.0.0 the Supervisor advised and code chose
+  the starts; in v1.1.0 design jobs start on the Supervisor's `continue` (or a startup grant),
+  `extend` and `stop` control running jobs, and `evaluate_more` requests more evaluation.
+- **A failed decision authorizes nothing.** v1.0.0 fell back to rule-based allocation after an
+  invalid LLM output; in v1.1.0 a failed or abstaining decision starts no new work, while
+  approved jobs and evaluations finish. Campaigns no longer run the optional Critic.
+
+**Planner and Supervisor**
+
+- **Simpler hypothesis cards.** v1.0.0 cards carried R/E/X weights, predicted metric changes and
+  an automatic supported/contradicted/retired lifecycle; v1.1.0 cards hold an intent, a free-text
+  description, cited evidence and concrete method, settings and parent proposals.
+- **One ranking, no R/E/X quotas.** v1.0.0's Supervisor returned an R/E/X mixture with per-mode
+  and global ranks, which a deterministic selector turned into starts; v1.1.0's Supervisor labels
+  each candidate R/E/X for the record and ranks all candidates once, with no mixture or quota.
+- **Leases instead of fixed time limits.** v1.0.0 stopped jobs at fixed per-method ceilings and
+  disabled methods after repeated timeouts; in v1.1.0 the Supervisor gives each design job a
+  GPU-hour and time lease, reserved against a frozen GPU-hour budget, which bounds the job.
+
+**Evidence and memory**
+
+- **Campaign state is an LLM assessment.** v1.0.0 assigned one of seven states with a
+  deterministic classifier that also steered fallback allocation; v1.1.0 has six states
+  (`strict_duplicate_collapse` removed), chosen by the Planner and used only as advice.
+- **"Recent" means the last 1.5 hours.** v1.0.0 computed recent statistics over the latest 60
+  result records; v1.1.0 uses the results of the last 1.5 h of wall time (`recent_window_h`),
+  with recent rates per allocated worker GPU-hour.
+- **Shared task context.** Both roles receive the same context: objective and optional goals,
+  target chains and hotspots (v1.0.0 withheld target identity), method descriptions with allowed
+  settings, the action schema and remaining budget; they can look up archived details.
+- **Explicit memory.** Per-setup tables of launches, evaluations, successes, SU and GPU-hours
+  (long-term) and recent decisions with their outcomes (short-term) replace v1.0.0's card
+  lifecycle, recent-tick history and method-health summaries in the LLM input.
+
+**Evaluation**
+
+- **Which designs are evaluated.** v1.0.0 allowed 4 AF2 evaluations per route, raised to 8, 16,
+  32, 64 and beyond only after improvement; v1.1.0 reserves each launch's first N unique sequences
+  (`evaluation_tranche_size`) and by default evaluates the rest as budget allows. With
+  `evaluation_tail_policy: supervisor`, further designs need the Supervisor's `evaluate_more`.
+
+**LLMs**
+
+- **LLM choice.** Claude (Opus 5 or Sonnet 5.5 through Claude Code, no LLM GPU) or a local
+  Qwen3.6-27B-FP8 with thinking on or off; v1.0.0 used local Qwen with thinking off. The exact
+  LLM inputs are saved in the archive (v1.0.0 kept prompt hashes only).
+
 ## Upgrading from v1.0.0
 
-v1.0.0 campaign files and commands do not run unchanged:
+v1.0.0 campaign files and commands do not run unchanged, v1.1.0's archive validator
+rejects v1.0.0 records, and v1.0.0 behaviour is not a setting:
 
 - `trex init`, `trex check`, `trex submit` (and `--resume`), `trex campaign init`,
   `trex campaign run` and `slurm/T-REX.slurm` are removed; use `trex prepare` and
