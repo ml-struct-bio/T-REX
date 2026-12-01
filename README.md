@@ -51,8 +51,8 @@ flowchart LR
 - **Workers** run one job per GPU. While the LLMs deliberate, a free worker can
   start an admitted AF2 evaluation or a funded generation job from the queue.
   If the queue empties, the controller can repeat the setup behind the most recent
-  confirmed new SU once. Free workers with nothing queued can then take copies of
-  setups that produced a confirmed new SU in the last two hours, at most four per
+  confirmed new SU once. While a decision is being made, free workers with nothing
+  queued can then take copies of setups that produced a confirmed new SU in the last two hours, at most four per
   setup. Both are subject to the budget. Only completed canonical AF2
   evaluations count toward strict success and SU. See [dispatch order and eligibility](docs/running.md#controller-settings).
 
@@ -679,14 +679,14 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
   secondary goals guide the LLMs but never change strict success or SU.
 - **Scheduling.** While the LLMs deliberate, free workers can start queued AF2
   evaluations and design launches that were already approved; when that queue is
-  empty, the controller can repeat the setup behind the most recent new SU once and
-  fill free workers with copies of setups that produced a new SU in the last two
-  hours. The LLMs see the worker capacity expected until the next decision, and
-  standby offers are capped at twice the worker count. The Foldseek clustering that
-  runs before each decision and the structural-root clustering run in parallel, each
-  with up to 8 threads (half of the CPUs). If planning fails repeatedly, approved work
-  keeps running, planning is
-  retried with a growing delay (up to 15 minutes) and the run records
+  empty, the controller can repeat the setup behind the most recent new SU once and,
+  while a decision is being made, fill free workers with copies of setups that
+  produced a new SU in the last two hours. The LLMs see the worker capacity expected
+  until the next decision, and standby offers are capped at twice the worker count.
+  The Foldseek clustering that runs before each decision and the structural-root
+  clustering run in parallel, each with up to 8 threads (half of the CPUs). If
+  planning fails repeatedly, approved work keeps running, planning is retried with a
+  growing delay (up to 15 minutes) and the run records
   `planning_fault.json`. The effect of these changes on GPU idle time is still being
   measured.
 - **Installation.** `trex setup` installs one design environment (Complexa, AF2,

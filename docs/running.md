@@ -220,8 +220,8 @@ allocation and stop rules apply. The ledger identifies the source result and the
 controller's reason for the new job. The next decision sees the running batch
 and can leave it running, extend its lease or stop it.
 
-If nothing is queued and no standby offer can start, each remaining free worker
-can take one idle fill per pass. An idle fill copies a generation setup (method,
+While a decision is being made, if nothing is queued and no standby offer can start,
+each remaining free worker can take one idle fill per pass. An idle fill copies a generation setup (method,
 settings and execution parent) behind a confirmed new SU published in the last two
 hours. Setups with the fewest controller copies go first. Among them, the highest
 SU per generation GPU-hour goes first: the SU founders of the setup and its copies

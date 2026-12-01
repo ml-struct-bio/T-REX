@@ -2895,7 +2895,8 @@ class _TrancheLoop:
 
     def _dispatch_standby(self) -> None:
         """Fill otherwise free GPU slots from the ranked pool, then one confirmed SU repeat, then,
-        when nothing was queued, one idle fill per remaining free worker (``idle_fill``)."""
+        while a decision is in flight and nothing was queued, one idle fill per remaining free
+        worker (``idle_fill``)."""
         pool = self.ready_pool
         if pool is None or self.llm_stop is not None or self.runner._outcome is not None:
             return
@@ -2944,8 +2945,9 @@ class _TrancheLoop:
                 committed_ids.append(repeat.candidate_id)
                 self.last_repeat_anchor = anchor
                 print(f"  [su_repeat] {repeat.candidate_id} from SU result {self.last_repeat_anchor}", flush=True)
-        if room and not pool and not queued and publication is not None:
-            # Nothing was queued and no standby offer remains: one fill per free worker.
+        if room and not pool and not queued and publication is not None and self.runner.busy:
+            # While a decision is in flight, nothing was queued and no standby offer remains:
+            # one fill per free worker. Between decisions the next decision's launches go first.
             from .execution.idle_fill import try_idle_fill
             evidence = publication[0]
             while room > 0:

@@ -287,3 +287,12 @@ def test_a_refused_fill_ends_the_pass(hook):
     loop = hook.make(free=3)
     _TrancheLoop._dispatch_standby(loop)
     assert loop.dispatched == ["fill-1"] and hook.fills == ["tick005"]
+
+
+def test_no_fill_between_decisions(hook):
+    """Fills use the time a decision is being made; between decisions the next decision's launches go first."""
+    from trex.controller import _TrancheLoop
+    loop = hook.make(free=2)
+    loop.runner.busy = False
+    _TrancheLoop._dispatch_standby(loop)
+    assert loop.dispatched == [] and hook.fills == []
