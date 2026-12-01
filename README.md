@@ -52,8 +52,8 @@ flowchart LR
   start an admitted AF2 evaluation or a funded generation job from the queue.
   If the queue empties, the controller can repeat the setup behind the most recent
   confirmed new SU once. While a decision is being made, free workers with nothing
-  queued can then take copies of setups that produced a confirmed new SU in the last two hours, at most four per
-  setup. Both are subject to the budget. Only completed canonical AF2
+  queued can then take copies of setups that produced a confirmed new SU in the last two hours: four per
+  setup, plus four more for each new SU one of its copies finds. Both are subject to the budget. Only completed canonical AF2
   evaluations count toward strict success and SU. See [dispatch order and eligibility](docs/running.md#controller-settings).
 
 The LLMs cannot execute tools themselves. Every action is checked against the

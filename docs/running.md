@@ -226,8 +226,9 @@ settings and execution parent) behind a confirmed new SU published in the last t
 hours. Setups with the fewest controller copies go first. Among them, the highest
 SU per generation GPU-hour goes first: the SU founders of the setup and its copies
 divided by their charged generation GPU-hours. A tie goes to the newest founder.
-A setup gets at most four controller copies, the SU repeat included, and none
-after a stop request on the setup. The funding, the blocks and the next
+A setup gets four controller copies, the SU repeat included, plus four more for
+every confirmed new SU founder that one of its copies found, and none after a stop
+request on the setup. The funding, the blocks and the next
 decision's controls are those of the SU repeat.
 The ledger records `idle_fill` with the origin result ID, the reason and the
 setup's founders and GPU-hours. If there is no eligible setup or the budget cannot

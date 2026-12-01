@@ -10,8 +10,12 @@ it (SU repeat or idle fill) share one setup.
 Rules:
 
 - Eligible: a setup behind a confirmed new SU founder whose publication snapshot is at most
-  ``WINDOW_S`` old, whose source batch and copies have no stop request, and which has fewer than
-  ``MAX_COPIES`` controller copies (the SU repeat counts).
+  ``WINDOW_S`` old, whose source batch and copies have no stop request, and which has fewer
+  controller copies (the SU repeat counts) than its allowance: ``BASE_COPIES`` plus
+  ``COPIES_PER_COPY_FOUNDER`` for every confirmed new SU founder attributed to one of its
+  controller copies. A setup whose copies keep finding new SU keeps its workers; one whose copies
+  stop finding new SU stops after its allowance. A publication names one founder per decision,
+  so the allowance undercounts copies that found several new SU at once.
 - Order: fewest controller copies first (rotation), then the highest SU per generation GPU-h of
   the setup (founders attributed to the setup and its copies divided by their charged generation
   GPU-h; a setup without charged GPU-h sorts after measured ones), then the newest founder.
@@ -39,8 +43,10 @@ from .tranches import generation_block_reason
 IDLE_FILL = "idle_fill"
 #: Founders published within this much wall time make their setup eligible.
 WINDOW_S = 2 * 3600.
-#: Controller copies of one setup, the SU repeat included.
-MAX_COPIES = 4
+#: Controller copies of one setup, the SU repeat included, before any copy found a new SU.
+BASE_COPIES = 4
+#: Further copies earned by each confirmed new SU founder attributed to a controller copy.
+COPIES_PER_COPY_FOUNDER = 4
 
 
 def setup_key(approved_candidate: dict) -> str:
@@ -64,6 +70,11 @@ class Setup:
     generation_gpu_h: float
     su_per_gpu_h: float | None
     copies: int          # controller copies committed so far (SU repeat and idle fills)
+    copy_founders: int = 0   # confirmed founders attributed to controller copies of the setup
+
+    @property
+    def allowance(self) -> int:
+        return BASE_COPIES + COPIES_PER_COPY_FOUNDER * self.copy_founders
 
 
 def _founder_batches(state) -> dict:
@@ -94,23 +105,29 @@ def eligible_setups(adapter, state, *, now: float) -> list[Setup]:
     by_setup = _setup_batches(state)
     key_of = {bid: key for key, bids in by_setup.items() for bid in bids}
     founders: dict = {}
+    copy_founders: dict = {}
     newest: dict = {}
     for item in stream.discoveries:
-        key = key_of.get(founder_batch.get(item.anchor))
+        bid = founder_batch.get(item.anchor)
+        key = key_of.get(bid)
         if key is None:
             continue
         founders[key] = founders.get(key, 0) + 1
+        if copy_kind(state["batches"][bid]) is not None:
+            copy_founders[key] = copy_founders.get(key, 0) + 1
         if item.at is not None and 0 <= now - item.at <= WINDOW_S:
             newest[key] = item  # publication order: the last one is the newest
     setups = []
     for key, item in newest.items():
         batches = [state["batches"][bid] for bid in by_setup[key]]
         copies = sum(copy_kind(b) is not None for b in batches)
-        if copies >= MAX_COPIES or any(b.get("stop_requested") for b in batches):
+        setup = Setup(key, item.anchor, item.tick_id, item.at, founders[key], 0., None, copies,
+                      copy_founders.get(key, 0))
+        if copies >= setup.allowance or any(b.get("stop_requested") for b in batches):
             continue
         gpu_h = sum(float(b.get("charged_gpu_h") or 0.) for b in batches)
         setups.append(Setup(key, item.anchor, item.tick_id, item.at, founders[key], gpu_h,
-                            founders[key] / gpu_h if gpu_h > 0 else None, copies))
+                            founders[key] / gpu_h if gpu_h > 0 else None, copies, setup.copy_founders))
     return sorted(setups, key=lambda s: (s.copies, s.su_per_gpu_h is None, -(s.su_per_gpu_h or 0.), -s.at))
 
 
@@ -157,13 +174,14 @@ def try_idle_fill(adapter, evidence, *, tick_id) -> LaunchDecision | None:
         cid = CANDIDATE_ID_PREFIX + digest([IDLE_FILL, adapter.origin, setup.key, setup.copies])[:24]
         rate = "unmeasured" if setup.su_per_gpu_h is None else f"{setup.su_per_gpu_h:.3g}"
         reason = (f"Controller idle fill: a free worker had no queued work; copy {setup.copies + 1} of "
-                  f"{MAX_COPIES} of generation {bid}, setup of SU founder {setup.anchor} published at "
-                  f"{setup.tick_id} ({setup.founders} founder(s), {setup.generation_gpu_h:.3g} generation GPU-h, "
-                  f"SU per GPU-h {rate}).")
+                  f"{setup.allowance} of generation {bid}, setup of SU founder {setup.anchor} published at "
+                  f"{setup.tick_id} ({setup.founders} founder(s), {setup.copy_founders} from copies, "
+                  f"{setup.generation_gpu_h:.3g} generation GPU-h, SU per GPU-h {rate}).")
         launch = LaunchDecision(f"{LAUNCH_ID_PREFIX}{tick_id}:{cid}", tick_id, cid, "selected", None, reason)
         extra = {"kind": IDLE_FILL, "origin_result_id": setup.anchor, "reason": reason,
                  "setup_sha256": setup.key, "copy_index": setup.copies,
-                 "setup_founders": setup.founders, "setup_generation_gpu_h": setup.generation_gpu_h,
+                 "setup_founders": setup.founders, "setup_copy_founders": setup.copy_founders,
+                 "setup_copy_allowance": setup.allowance, "setup_generation_gpu_h": setup.generation_gpu_h,
                  "setup_su_per_gpu_h": setup.su_per_gpu_h}
 
         def still_valid(current, setup=setup):

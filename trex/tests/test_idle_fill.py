@@ -8,7 +8,8 @@ import pytest
 from trex.execution import campaign_runtime as runtime
 from trex.execution import idle_fill
 from trex.execution.active_work import project as active_work
-from trex.execution.idle_fill import MAX_COPIES, WINDOW_S, copy_kind, eligible_setups, setup_key, try_idle_fill
+from trex.execution.idle_fill import (BASE_COPIES, COPIES_PER_COPY_FOUNDER, WINDOW_S, copy_kind, eligible_setups,
+                                      setup_key, try_idle_fill)
 from trex.execution.su_repeat import Discovery, _Publications, record_su_publication, try_su_repeat
 from trex.schemas import EvidenceSummary, to_jsonable
 from trex.tests.fixtures.campaign_control import action, bridge, built, campaign, launch  # noqa: F401
@@ -58,12 +59,12 @@ def test_fill_copies_the_recent_setup_with_the_source_budget_and_records_idle_fi
     assert pending == [cid]
 
 
-def test_copies_stop_at_four_per_setup_including_the_su_repeat(successful):
+def test_without_a_founder_from_a_copy_copies_stop_at_four_per_setup_including_the_su_repeat(successful):
     adapter, source, evidence = successful
     repeat = try_su_repeat(adapter, evidence, tick_id="tick006")
     assert repeat is not None
-    fills = [try_idle_fill(adapter, evidence, tick_id=f"tick{7 + n:03d}") for n in range(MAX_COPIES - 1)]
-    assert all(fills) and len({f.candidate_id for f in fills} | {repeat.candidate_id}) == MAX_COPIES
+    fills = [try_idle_fill(adapter, evidence, tick_id=f"tick{7 + n:03d}") for n in range(BASE_COPIES - 1)]
+    assert all(fills) and len({f.candidate_id for f in fills} | {repeat.candidate_id}) == BASE_COPIES
     state = adapter.ledger.read()
     assert [state["batches"][f.candidate_id]["su_repeat_origin"]["copy_index"] for f in fills] == [1, 2, 3]
     assert copy_kind(state["batches"][repeat.candidate_id]) == "su_repeat"  # no kind: an SU repeat
@@ -151,7 +152,7 @@ def _state(now):
     add("D0", "D", charged=.1)
     founder("fD", "D0")
     add("E0", "E", charged=.1)
-    for n in range(MAX_COPIES):
+    for n in range(BASE_COPIES):
         add(f"E{n + 1}", "E", charged=.1, copy="idle_fill")
     founder("fE", "E0")
     add("F0", "F", charged=.1)
@@ -192,6 +193,34 @@ def test_a_copy_rotates_the_setup_behind_less_copied_ones():
     names = {_key(s): s for s in "ABCDEFG"}
     # A now has one copy and 2 founders / 1.0 GPU-h; B (one copy, 5 SU per GPU-h) precedes it.
     assert [names[s.key] for s in eligible_setups(adapter, state, now=now)] == ["C", "G", "B", "A"]
+
+
+def test_each_founder_from_a_copy_earns_four_more_copies():
+    now = 1e9
+    adapter, state = _state(now)
+    names = {_key(s): s for s in "ABCDEFG"}
+    # E has its four base copies; its only founder came from the source batch: not eligible.
+    assert "E" not in [names[s.key] for s in eligible_setups(adapter, state, now=now)]
+    # A founder from copy E1 earns four more copies.
+    state["obligations"]["o-fE1"] = {"receipt_ref": {"local_id": "fE1"}, "status": "complete",
+                                     "canonical_primary": True, "batch_id": "E1"}
+    adapter._su_repeat_publication.discoveries.append(Discovery("fE1", "t9", now - 10))
+    e = next(s for s in eligible_setups(adapter, state, now=now) if names[s.key] == "E")
+    assert (e.copies, e.copy_founders, e.allowance) == (BASE_COPIES, 1, BASE_COPIES + COPIES_PER_COPY_FOUNDER)
+    assert (e.founders, e.anchor) == (2, "fE1")
+    # The earned copies are used up like the base ones.
+    for n in range(BASE_COPIES, BASE_COPIES + COPIES_PER_COPY_FOUNDER):
+        state["batches"][f"E{n + 1}"] = {"approved_candidate": {"candidate_id": f"E{n + 1}", "method_family": "E"},
+                                         "charged_gpu_h": .1, "su_repeat_origin": {"kind": "idle_fill"}}
+    assert "E" not in [names[s.key] for s in eligible_setups(adapter, state, now=now)]
+
+
+def test_the_fill_records_the_copy_allowance(successful):
+    adapter, _, evidence = successful
+    launch_ = try_idle_fill(adapter, evidence, tick_id="tick006")
+    origin = adapter.ledger.read()["batches"][launch_.candidate_id]["su_repeat_origin"]
+    assert (origin["setup_copy_founders"], origin["setup_copy_allowance"]) == (0, BASE_COPIES)
+    assert f"copy 1 of {BASE_COPIES} " in origin["reason"] and "0 from copies" in origin["reason"]
 
 
 def test_without_a_publication_stream_nothing_is_eligible():
