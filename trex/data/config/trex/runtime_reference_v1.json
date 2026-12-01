@@ -10,7 +10,7 @@
         "summary": "End-only output. pMHC: 8 samples 0.07-0.15 GPU-h, 16 ~0.14-0.21; median lease can yield 0. Finals appear only when the launch finishes (no partial output). Median worker GPU-h per launch on pMHC (3-chain target): 8 samples 0.07-0.08 (default steps) to 0.145 (nsteps 80); 16 samples 0.14-0.21; 32 samples 0.25-0.27; 64 samples 0.52. Homotrimer, 8 samples nsteps 80: 0.26. A lease equal to the median can end with no finals (pMHC: 7 launches with a 0.15 GPU-h lease ended with none).",
         "observations": [
           {
-            "job_id": "pMHC Opus SU-only run: 194 launches",
+            "job_id": "pMHC reference campaign: 194 launches",
             "target": "pMHC",
             "settings": {
               "num_samples": 8,
@@ -20,7 +20,7 @@
             "outcome": "median of 194 completed launches, 8 finals each"
           },
           {
-            "job_id": "pMHC Sonnet Goals run: 111 launches",
+            "job_id": "pMHC reference campaign: 111 launches",
             "target": "pMHC",
             "settings": {
               "num_samples": 16,
@@ -30,7 +30,7 @@
             "outcome": "median of 111 completed launches, 16 finals each"
           },
           {
-            "job_id": "pMHC Qwen Goals run: 1 launch",
+            "job_id": "pMHC reference campaign: 1 launch",
             "target": "pMHC",
             "settings": {
               "num_samples": 64
@@ -39,7 +39,7 @@
             "outcome": "completed, 64 finals"
           },
           {
-            "job_id": "Homotrimer Sonnet Goals run: 1 launch",
+            "job_id": "Homotrimer reference campaign: 1 launch",
             "target": "homotrimer target",
             "settings": {
               "num_samples": 8,
@@ -58,7 +58,7 @@
         "summary": "End-only output. pMHC w4/n2: 0.72 GPU-h; homotrimer >0.5 (>1.5 with refinement), 0 finals. Finals appear only when the search finishes (rewards file written at the end). pMHC, beam_width 4, nsamples 2, no refinement: 0.72 worker GPU-h for 8 finals. On the homotrimer the same search did not finish within 0.5 GPU-h, and beam_width 2 with sequence_hallucination refinement (15 greedy iterations, nsteps 400) did not finish within 1.5 GPU-h.",
         "observations": [
           {
-            "job_id": "pMHC Sonnet Goals run: launch f1253b6e",
+            "job_id": "pMHC reference campaign: one launch",
             "target": "pMHC",
             "settings": {
               "beam_width": 4,
@@ -77,7 +77,7 @@
         "summary": "End-only output. pMHC n4: ~0.09 GPU-h for 8; homotrimer n4 ~0.1, n8 ~0.19, n16 ~0.37 GPU-h. Finals appear only when the launch finishes. pMHC, nsamples 4, replicas 2: 0.08-0.10 worker GPU-h for 8 finals. Homotrimer: nsamples 4 about 0.10-0.11 GPU-h (2-3 finals), nsamples 8 about 0.18-0.19, nsamples 16 about 0.37.",
         "observations": [
           {
-            "job_id": "pMHC Opus Goals run: complexa_best_of_n",
+            "job_id": "pMHC reference campaign: complexa_best_of_n",
             "target": "pMHC",
             "settings": {
               "nsamples": 4,
@@ -87,7 +87,7 @@
             "outcome": "completed, 8 finals"
           },
           {
-            "job_id": "Homotrimer Opus SU-only run: complexa_best_of_n",
+            "job_id": "Homotrimer reference campaign: complexa_best_of_n",
             "target": "homotrimer target",
             "settings": {
               "nsamples": 16,
@@ -106,7 +106,7 @@
         "summary": "End-only output. Homotrimer w2/b2/n4: ~0.47 GPU-h for 6; pMHC w4/n2: not done in 0.5 GPU-h. Finals appear only when the search finishes. Homotrimer, beam_width 2, n_branch 2, nsamples 4, nsteps 400: 0.45-0.48 worker GPU-h for 6 finals. pMHC, beam_width 4, nsamples 2: not finished within 0.5 GPU-h.",
         "observations": [
           {
-            "job_id": "Homotrimer Opus Goals run: complexa_fk_steering",
+            "job_id": "Homotrimer reference campaign: complexa_fk_steering",
             "target": "homotrimer target",
             "settings": {
               "beam_width": 2,
@@ -127,7 +127,7 @@
         "summary": "Incremental output. pMHC: 16 finals in 3.0, 10 in 1.0 GPU-h; 0 finals in 0.5-2.0 (4 runs). Accepted designs are written as they are found, so a lease cut keeps them; how long the first one takes varies widely. pMHC: 16 finals in 3.0 GPU-h and 10 in 1.0 GPU-h, but 0 finals in 0.5, 1.0 and 2.0 GPU-h launches.",
         "observations": [
           {
-            "job_id": "pMHC Opus Goals run: bindcraft2",
+            "job_id": "pMHC reference campaign: bindcraft2",
             "target": "pMHC",
             "settings": {
               "max_trajectories": 200,
@@ -137,7 +137,7 @@
             "outcome": "lease 3.0 GPU-h expired, 16 finals kept"
           },
           {
-            "job_id": "pMHC Sonnet SU-only run: bindcraft2",
+            "job_id": "pMHC reference campaign: bindcraft2",
             "target": "pMHC",
             "settings": {
               "number_of_final_designs": 8
@@ -155,7 +155,7 @@
         "summary": "Incremental output, ~0.16-0.21 GPU-h per design (pMHC, homotrimer); 4 designs ~0.7 GPU-h. Designs are written one at a time (a lease cut keeps finished ones); about 0.16-0.21 worker GPU-h per design on pMHC and the homotrimer, so 4 designs need about 0.7 GPU-h.",
         "observations": [
           {
-            "job_id": "pMHC Opus Goals run: esmfold2_design",
+            "job_id": "pMHC reference campaign: esmfold2_design",
             "target": "pMHC",
             "settings": {
               "binder_length": 60,
@@ -166,7 +166,7 @@
             "outcome": "completed, 4 finals"
           },
           {
-            "job_id": "Homotrimer Opus SU-only run: esmfold2_design",
+            "job_id": "Homotrimer reference campaign: esmfold2_design",
             "target": "homotrimer target",
             "settings": {
               "binder_length": 80,
@@ -176,7 +176,7 @@
             "outcome": "completed, 4 finals"
           },
           {
-            "job_id": "Homotrimer Opus Goals run: launch f6e4413d",
+            "job_id": "Homotrimer reference campaign: one launch",
             "target": "homotrimer target",
             "settings": {
               "binder_length": 85,
@@ -195,7 +195,7 @@
         "summary": "End-only, after re-scoring every sample. pMHC 100x400: top 8 at 1.0-1.1 GPU-h. Finals appear only at the end, after every raw sample is re-scored (Protenix and AF2) and ranked. Two full runs of the same pMHC launch (100 samples x 400 steps, top 8) completed with return code 0: 1.00 GPU-h with a query-only target MSA, 1.10 GPU-h with the searched target MSA. The pMHC 685ee384 campaign launches returned 0 finals because PXDesign hung at start on a stale GPU-kernel build lock (since removed), so they are not runtime evidence.",
         "observations": [
           {
-            "job_id": "pMHC Sonnet Goals run: launch 59fc553d, full replay 1",
+            "job_id": "pMHC reference campaign: one launch, full replay 1",
             "target": "pMHC",
             "settings": {
               "num_samples": 100,
@@ -207,7 +207,7 @@
             "outcome": "completed (return code 0), all 100 samples ranked, top 8 returned; query-only target MSA"
           },
           {
-            "job_id": "pMHC Sonnet Goals run: launch 59fc553d, full replay 2",
+            "job_id": "pMHC reference campaign: one launch, full replay 2",
             "target": "pMHC",
             "settings": {
               "num_samples": 100,
