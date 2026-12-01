@@ -133,6 +133,19 @@ def _encode(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
 
+def _encode_members(state: dict) -> dict:
+    """``_encode`` of a string-keyed object, kept per top-level member so that one member
+    (the revision) can be re-encoded alone; ``_join_members`` gives the same bytes as
+    ``_encode(state)``."""
+    if not all(isinstance(key, str) for key in state):
+        raise TypeError("ledger state keys must be strings")
+    return {key: _encode(key) + ":" + _encode(value) for key, value in state.items()}
+
+
+def _join_members(members: dict) -> str:
+    return "{" + ",".join(members[key] for key in sorted(members)) + "}"
+
+
 def _file_identity(st) -> tuple:
     """The identity of one written ledger file: an atomic replace gives every commit a new one."""
     return st.st_ino, st.st_mtime_ns, st.st_size
@@ -930,11 +943,14 @@ class TrancheLedger:
                 # Core work refused only by the unused pH reservation takes it (yield_to_core).
                 if self._yield_ph_to_core(state, before, transaction=event, refusal=str(exc)) is None:
                     raise ReservationRejected(str(exc)) from exc
-            # A successful evaluation claim always appends an attempt.
-            if event != "claim_evaluation" and _encode(state) == raw:
+            # A successful evaluation claim always appends an attempt. The state is encoded
+            # once; only the revision member is encoded again for the commit.
+            members = _encode_members(state)
+            if event != "claim_evaluation" and _join_members(members) == raw:
                 return result
             state["revision"] += 1
-            text = _encode(state)
+            members["revision"] = _encode("revision") + ":" + _encode(state["revision"])
+            text = _join_members(members)
             with storage_write("tranche ledger commit"):
                 self._append_events([{"revision": state["revision"], "event": event, "time": time.time(),
                                       "payload": payload}])
