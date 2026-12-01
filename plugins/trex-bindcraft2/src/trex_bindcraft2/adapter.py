@@ -58,7 +58,8 @@ def check_runtime() -> tuple[Path, Path, Path]:
         options = [parameters / f"params_{name}.npz", parameters / "params" / f"params_{name}.npz"]
         if not any(p.is_file() and p.stat().st_size >= 100 * 1024**2 for p in options):
             raise ValueError(f"Missing/incomplete AF2 checkpoint: {name}")
-    mpnn = repo / "bindcraft/weights/proteinmpnn/weights_negative/v_48_020.npz"
+    # The worker uses the neutral variant (BindCraft2's default; worker.py sets BINDCRAFT_MPNN_WEIGHTS).
+    mpnn = repo / "bindcraft/weights/proteinmpnn/weights_neutral/v_48_020.npz"
     if not mpnn.is_file() or mpnn.stat().st_size < 1024**2:
         raise ValueError("Missing/incomplete BC2 ProteinMPNN checkpoint")
     return repo, python, parameters
