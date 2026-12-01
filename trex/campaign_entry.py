@@ -2552,6 +2552,10 @@ def readout(args) -> int:
     from . import controller, final_su
     from .execution import cutoff
     run = Path(args.run).resolve()
+    if not (run / FILES["controller_config"]).is_file():
+        raise PrepareError(f"{run} is not a prepared run directory (no {FILES['controller_config']})")
+    if not (run / "archive").is_dir():
+        raise PrepareError(f"{run} has no archive: the run has not been launched")
     if not cutoff.enabled(_json(run / FILES["controller_config"])):
         raise PrepareError("Historical campaign: use its recorded POST drain/readout procedure")
     lock = controller._acquire_controller_lock(run / "archive")
