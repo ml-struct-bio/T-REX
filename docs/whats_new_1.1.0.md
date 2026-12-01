@@ -68,10 +68,13 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
 
 - **Simpler hypothesis cards.** v1.0.0 cards carried R/E/X weights, predicted metric changes and
   an automatic supported/contradicted/retired lifecycle; v1.1.0 cards hold an intent, a free-text
-  description, cited evidence and concrete method, settings and parent proposals.
-- **One ranking, no R/E/X quotas.** v1.0.0's Supervisor returned an R/E/X mixture with per-mode
-  and global ranks, which a deterministic selector turned into starts; v1.1.0's Supervisor labels
-  each candidate R/E/X for the record and ranks all candidates once, with no mixture or quota.
+  description, cited evidence and concrete method, settings and parent proposals. The R/E/X
+  choice moves to the Supervisor (next item).
+- **R/E/X decisions without quotas.** Every start is still a rescue, explore or exploit (R/E/X)
+  decision. v1.0.0's Supervisor returned an R/E/X mixture with per-mode and global ranks, which a
+  deterministic selector turned into starts; v1.1.0's Supervisor assigns each candidate its R/E/X
+  mode and ranks all candidates in one list, and starts follow that ranking with no mixture or
+  per-mode quota.
 - **Leases instead of fixed time limits.** v1.0.0 stopped jobs at fixed per-method ceilings and
   disabled methods after repeated timeouts; in v1.1.0 the Supervisor gives each design job a
   GPU-hour and time lease, reserved against a frozen GPU-hour budget, which bounds the job.

@@ -42,8 +42,10 @@ default strict-success cutoffs. The main changes:
   decision runs at a time while results are collected and approved work runs. Design jobs
   start only on the Supervisor's approval, under a GPU-hour lease it can extend or stop;
   a failed decision starts no new work.
-- **New setups come from the Planner's hypotheses.** No fixed warm-start jobs, R/E/X
-  quotas or rule-based fallback allocation.
+- **New setups come from the Planner's hypotheses.** No fixed warm-start jobs or
+  rule-based fallback allocation. Every start is still a rescue, explore or exploit
+  (R/E/X) decision, now chosen by the Supervisor for each candidate within one ranking
+  instead of through per-mode R/E/X quotas.
 - **One evaluator for every method.** Designs from every method, Complexa included, are
   re-predicted with one canonical AF2 protocol, and only that evaluation counts toward
   strict success. `binder_scRMSD` is now measured after superposing the binder onto
