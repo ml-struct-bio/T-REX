@@ -63,7 +63,7 @@ The demo needs no GPU, model weights, LLM account or backend installation. From 
 fresh clone, with Python 3.10–3.12:
 
 ```bash
-git clone --branch v1.1.1 --depth 1 https://github.com/ml-struct-bio/T-REX.git
+git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
 cd T-REX
 python3 -m venv .venv-reader
 source .venv-reader/bin/activate
@@ -104,7 +104,7 @@ prediction or SU calculation takes place. See [the demo](examples/analysis_demo/
 From a fresh clone (the run copies the checkout, so keep it a clean Git clone):
 
 ```bash
-git clone --branch v1.1.1 --depth 1 https://github.com/ml-struct-bio/T-REX.git
+git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
 cd T-REX
 python3 -m venv /absolute/path/to/uv-0.11.1          # a small venv only for uv
 /absolute/path/to/uv-0.11.1/bin/python -m pip install 'uv==0.11.1'
@@ -647,8 +647,7 @@ variant:
 v1.0.0 is the version used for the T-REX paper and stays available as the Git tag
 `v1.0.0` (`git clone --branch v1.0.0 https://github.com/ml-struct-bio/T-REX.git`).
 v1.1 keeps the objective (SU per worker GPU-hour) and the default strict-success
-cutoff values. It changes how a campaign is prepared, run, evaluated and read out
-(v1.1.1 corrects the v1.1.0 documentation and declares two missing dependencies):
+cutoff values. It changes how a campaign is prepared, run, evaluated and read out:
 
 - **Prepared runs.** `trex prepare` checks the target files and method contracts,
   copies the source and freezes every input into a run directory, which you launch
