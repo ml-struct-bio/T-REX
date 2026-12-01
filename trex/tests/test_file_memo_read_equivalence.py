@@ -393,12 +393,15 @@ def test_invalid_thread_counts_raise(bad):
         easy_cluster_options(0.6, 1, bad)
 
 
-def test_root_pool_uses_sixteen_threads_or_fewer_cpus(monkeypatch):
+def test_root_pool_uses_eight_threads_or_half_the_cpus(monkeypatch):
     import os
-    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(32)))
-    assert structural_roots.root_foldseek_threads() == 16
-    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2})
-    assert structural_roots.root_foldseek_threads() == 3
+    from trex.foldseek_clusterer import live_pool_foldseek_threads
+    for cpus in (1, 3, 16, 32):
+        monkeypatch.setattr(os, "sched_getaffinity", lambda pid, n=cpus: set(range(n)))
+        roots, pools = structural_roots.root_foldseek_threads(), live_pool_foldseek_threads()
+        assert roots == max(1, min(8, cpus // 2))
+        # The two clusterings run at the same time; together they stay within the CPUs.
+        assert roots + pools <= max(2, cpus)
 
 
 def test_cache_key_and_call_are_unchanged_for_one_thread(monkeypatch, tmp_path):

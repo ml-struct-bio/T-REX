@@ -678,10 +678,10 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
 - **Scheduling.** While the LLMs deliberate, free workers can start queued AF2
   evaluations and design launches that were already approved; when that queue is
   empty, the controller can repeat the setup behind the most recent new SU once. The
-  Foldseek clustering that runs before each decision uses up to 16 threads, and the
-  structural-root clustering runs in parallel with the rest of the evidence
-  preparation. If planning fails repeatedly, approved work keeps running, planning is
-  retried with a growing delay (up to 15 minutes) and the run records
+  Foldseek clustering that runs before each decision and the structural-root
+  clustering run in parallel, each with up to 8 threads (half of the CPUs). If
+  planning fails repeatedly, approved work keeps running, planning is retried with a
+  growing delay (up to 15 minutes) and the run records
   `planning_fault.json`. The effect of these changes on GPU idle time is still being
   measured.
 - **Installation.** `trex setup` installs one design environment (Complexa, AF2,

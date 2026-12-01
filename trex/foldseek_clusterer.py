@@ -315,19 +315,22 @@ def _scored_pdb_path(r: ResultRecord) -> Path | None:
     return _pdb_for_result(r)
 
 
-#: Foldseek threads of the live controller's clustering pools (capped by available CPUs).
-LIVE_POOL_FOLDSEEK_THREADS = 16
+#: Foldseek threads of the live controller's clustering pools (capped by half the available CPUs).
+LIVE_POOL_FOLDSEEK_THREADS = 8
 
 
 def live_pool_foldseek_threads() -> int:
-    """Foldseek threads for the live controller's pools: 16, or fewer CPUs.
+    """Foldseek threads for the live controller's evidence pools: 8, or half the CPUs.
 
     On recorded per-tick evidence pools (all scored, canonical strict, near miss), 1, 4, 8
     and 16 threads gave identical partitions; three pools of 608/728/140 structures took
     119.5 s on one thread, 25.2 s on eight and 24.5 s on sixteen.
+    The structural-root clustering runs at the same time (structural_roots.root_foldseek_threads),
+    so each takes at most half the CPUs: on 16 CPUs both at 16 threads took about 144 s,
+    both at 8 threads about 27 s, with identical clusters.
     The campaign's final SU readout re-clusters offline with its own settings."""
     import os
-    return max(1, min(LIVE_POOL_FOLDSEEK_THREADS, len(os.sched_getaffinity(0))))
+    return max(1, min(LIVE_POOL_FOLDSEEK_THREADS, len(os.sched_getaffinity(0)) // 2))
 
 
 def easy_cluster_options(min_tm_score: float, alignment_type: int | None = 1, threads: int = 1) -> list[str]:

@@ -390,20 +390,21 @@ def configured_foldseek_binary(adapter=None) -> str:
     return "foldseek"
 
 
-ROOT_FOLDSEEK_THREADS = 16
+ROOT_FOLDSEEK_THREADS = 8
 
 
 def root_foldseek_threads() -> int:
-    """Foldseek threads for the live controller's structural-root pool: 16, or fewer CPUs.
+    """Foldseek threads for the live controller's structural-root pool: 8, or half the CPUs.
 
     The root pool is re-clustered whenever a decision sees a new root set (455 s of a 603 s
     decision at 12 h scale on one thread). 1 and 8 threads gave identical clusters on a
     4,496-root pool (429.6 s -> 84.6 s).
     The thread count is recorded in the root receipt's Foldseek options and command. The
-    per-tick evidence pools use the same cap (foldseek_clusterer.live_pool_foldseek_threads);
+    per-tick evidence pools, clustered at the same time, use the same cap
+    (foldseek_clusterer.live_pool_foldseek_threads), so together they do not exceed the CPUs;
     export keeps one thread."""
     import os
-    return max(1, min(ROOT_FOLDSEEK_THREADS, len(os.sched_getaffinity(0))))
+    return max(1, min(ROOT_FOLDSEEK_THREADS, len(os.sched_getaffinity(0)) // 2))
 
 
 def adapter_root_clusters(adapter, *, ledger_state: Mapping | None = None) -> RootClusterMap:

@@ -13,12 +13,14 @@ from trex.tests.fixtures.clustering_cache import _pdb, _result  # noqa: F401
 
 # ---- A. Foldseek threads of the per-tick evidence pools ----------------------------------
 
-def test_live_pool_threads_are_capped_by_available_cpus(monkeypatch):
+def test_live_pool_threads_are_capped_by_half_the_available_cpus(monkeypatch):
     import os
     monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(32)))
-    assert live_pool_foldseek_threads() == 16
-    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1})
-    assert live_pool_foldseek_threads() == 2
+    assert live_pool_foldseek_threads() == 8
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(6)))
+    assert live_pool_foldseek_threads() == 3
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0})
+    assert live_pool_foldseek_threads() == 1
 
 
 def test_threads_reach_foldseek_and_separate_the_cache_key_only_when_not_one(monkeypatch, tmp_path: Path):
