@@ -1289,7 +1289,7 @@ CORE_CAPS = {"rows": 6, "episodes": 3, "questions": 4, "groups": 2, "plans": 4, 
 CORE_SCALARS = ("profile", "card_profile", "archive_id", "snapshot_id", "ledger_revision", "ledger_sha256",
                 "context_efficiency_profile", "output_profile", "reference_profile", "parent_history_coverage", "context_scope_lookup", "lineage_return_summaries",
                 "summary_ref", "subject_watermark", "capability_snapshot_sha256", "method_cards_sha256",
-                "dispatch_slots", "idle_worker_gpus", "standby_requested", "current_time_unix", "allocation_remaining_wall_s", "review_scope", "active_work",
+                "dispatch_slots", "idle_worker_gpus", "standby_requested", "capacity_until_next_decision", "current_time_unix", "allocation_remaining_wall_s", "review_scope", "active_work",
                 "decision_instruction", "goal", "success_hierarchy",
                 "previous_rejections_coverage", "source_presentation_sha256", "context_sha256", "qualification_task", "llm_budget")
 # Keys the core reduces or replaces; any other task_context key is copied unchanged

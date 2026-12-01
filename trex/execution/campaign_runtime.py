@@ -571,7 +571,7 @@ def project(adapter, evidence, **options) -> dict:
     return _project(adapter, evidence, **options)[0]
 
 
-def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_clusters=None, classified_results=None, spawning_actions=None, review_batch_ids=(), advisory_rows=None, ledger_state=None, method_capabilities=None, work_inputs=None, standby_slots=0, standby_requested=0, standby=()):
+def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_clusters=None, classified_results=None, spawning_actions=None, review_batch_ids=(), advisory_rows=None, ledger_state=None, method_capabilities=None, work_inputs=None, standby_slots=0, standby_requested=0, capacity=None, standby=()):
     """``standby``: ``(planning decision ID, candidate ID)`` of the controller's pending standby launches;
     a control review lists those not yet started or stopped as ``subjects.standby_launches``.
     ``near_miss_clusters``: result_id -> near-miss pool cluster (the profile's near-miss TM) of this tick
@@ -959,6 +959,9 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     if standby_slots > 0 and not control_only:
         # Per tick, so outside the static instruction: workers expected to free mid-decision.
         context['standby_requested'] = max(0, min(int(standby_requested), int(standby_slots)))
+        if capacity is not None:
+            # The controller's own records (trex.execution.capacity); never estimated here.
+            context['capacity_until_next_decision'] = dict(capacity)
     context['subjects'] ={**({'campaign': {'archive_id': adapter.origin, 'kind': 'campaign', 'local_id': adapter.target.target_id}} if llm_campaign_stop_allowed() else {}), 'batches': [{'archive_id': adapter.origin, 'kind': 'batch', 'local_id': k} for k in state['batches']]}
     # Both a control-only and a folded review may STOP a queued candidate.
     stopped = {stop['candidate_id'] for stop in state.get('standby_stops', {}).values()}
@@ -1161,7 +1164,10 @@ RANKED_DECISION_INSTRUCTION = (
 )
 STANDBY_INSTRUCTION = (
     " Standby capacity estimates up to {n} additional GPU workers. task_context.standby_requested "
-    "is the expected number free when this decision arrives. You may approve none."
+    "is the expected number free when this decision arrives. Approved work that leaves capacity unused "
+    "before the next decision leaves GPUs idle; prefer filling task_context.capacity_until_next_decision "
+    "with launches worth running (more or larger launches within the contract ranges and budget). "
+    "You may approve none."
 )
 BUDGET_BACKUP_INSTRUCTION = (
     " If a higher-ranked continue is refused for budget, the next continued candidate in global_rank "
@@ -1183,7 +1189,10 @@ PLANNER_STANDBY_INSTRUCTION = (
     "Besides the immediate dispatch_slots wave, propose independent options worth running on a "
     "vacant worker using current evidence. At most four cards still applies. Funded options remain "
     "available across decisions. task_context.standby_requested estimates near-term spare capacity "
-    "among up to {n} additional GPU workers. Leave standby empty if the next experiment needs pending results."
+    "among up to {n} additional GPU workers. Approved work that leaves capacity unused before the next "
+    "decision leaves GPUs idle; prefer options that fill task_context.capacity_until_next_decision with "
+    "launches worth running (more or larger launches within the contract ranges and budget). Leave standby "
+    "empty if the next experiment needs pending results."
 )
 
 

@@ -217,6 +217,8 @@ POLICY = (
     _keep("task_context.dispatch_slots", "How many launches are allowed."),
     _keep("task_context.idle_worker_gpus", "Free GPU workers at the decision snapshot."),
     _keep("task_context.standby_requested", "Estimated spare GPU workers when this decision arrives."),
+    _keep("task_context.capacity_until_next_decision", "Controller-recorded worker GPU capacity until the next "
+          "decision: expected seconds, workers, idle workers, covered and free GPU-minutes; null when unknown."),
     _keep("task_context.current_time_unix", "Clock the lease arithmetic uses."),
     _keep("task_context.active_work", "Live work identity, due-review subjects and sourced operational progress; bounded by active work, not archive length."),
     _keep("task_context.allocation_remaining_wall_s", "Remaining wall time."),

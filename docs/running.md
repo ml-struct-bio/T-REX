@@ -195,7 +195,14 @@ after the first evaluation completes. Only evaluated sequences can earn SU.
 
 Both roles see the free worker count in `task_context.idle_worker_gpus`. During
 asynchronous planning, `standby_requested` estimates how many additional workers
-may become available. The archive retains builder-passed proposals. The structural
+may become available. Standby is capped at twice the GPU worker count. With
+standby, both roles also see `capacity_until_next_decision`. It gives the
+expected seconds until the next decision (the median of the last ten intervals
+between planning-decision starts, null before three intervals), the worker GPU
+count, the idle worker GPUs, and the GPU-minutes that running and queued work
+covers until then (`covered_gpu_min`, from remaining leases and attempt caps) or
+leaves free (`free_gpu_min`). The values come from the controller's own records
+and are null when unknown. The archive retains builder-passed proposals. The structural
 campaign keeps runnable proposals across decisions, using each candidate's own
 budget and lease. When a worker frees up, the controller first dispatches admitted
 evaluations and queued launches. It then takes an explicit `continue` ahead of a

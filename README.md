@@ -681,9 +681,11 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
   evaluations and design launches that were already approved; when that queue is
   empty, the controller can repeat the setup behind the most recent new SU once and
   fill free workers with copies of setups that produced a new SU in the last two
-  hours. The Foldseek clustering that runs before each decision and the
-  structural-root clustering run in parallel, each with up to 8 threads (half of the
-  CPUs). If planning fails repeatedly, approved work keeps running, planning is
+  hours. The LLMs see the worker capacity expected until the next decision, and
+  standby offers are capped at twice the worker count. The Foldseek clustering that
+  runs before each decision and the structural-root clustering run in parallel, each
+  with up to 8 threads (half of the CPUs). If planning fails repeatedly, approved work
+  keeps running, planning is
   retried with a growing delay (up to 15 minutes) and the run records
   `planning_fault.json`. The effect of these changes on GPU idle time is still being
   measured.

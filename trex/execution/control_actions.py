@@ -1206,7 +1206,7 @@ def refreshed_context(adapter, evidence, *, classified_results=None, spawning_ac
 
     ``standby_slots`` is the run's standby count; the caller passes the value
     the first projection used, so a re-projected context keeps the same instruction
-    (and the same ``standby_requested``)."""
+    (and the same ``standby_requested`` and ``capacity_until_next_decision``)."""
     from dataclasses import replace
     from .campaign_runtime import project_evidence
     context = evidence.task_context
@@ -1224,4 +1224,6 @@ def refreshed_context(adapter, evidence, *, classified_results=None, spawning_ac
                             **({"standby_slots": standby_slots} if standby_slots else {}),
                             **({"standby_requested": context["standby_requested"]}
                                if standby_slots and "standby_requested" in context else {}),
+                            **({"capacity": context["capacity_until_next_decision"]}
+                               if standby_slots and "capacity_until_next_decision" in context else {}),
                             **({"standby": standby} if standby else {}))

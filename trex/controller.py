@@ -1649,10 +1649,14 @@ def _campaign_refill_slots(*, pool_size: int, free_slots: int, pending_count: in
     return max(0, free_slots - pending_count)
 
 
+#: Standby cap per GPU worker (``_standby_slots``).
+STANDBY_SLOTS_PER_GPU_WORKER = 2
+
+
 def _standby_slots(pool, *, asynchronous: bool = True) -> int:
     """Extra candidates a planning decision is encouraged to supply.
 
-    The GPU worker count minus one, a constant for the run, so the decision instruction
+    Twice the GPU worker count, a constant for the run, so the decision instruction
     (static block) does not change between ticks. Only under the shared decision rules
     (structural_campaign), where a continue beyond dispatch_slots is
     ranked-not-dispatched; under the other profiles it rejects the whole decision, so they
@@ -1661,7 +1665,7 @@ def _standby_slots(pool, *, asynchronous: bool = True) -> int:
     if not asynchronous or not a5x_decision_rules():
         return 0
     from .execution.cpu_workers import gpu_slots
-    return max(0, len(gpu_slots(pool)) - 1)
+    return STANDBY_SLOTS_PER_GPU_WORKER * len(gpu_slots(pool))
 
 
 #: Recent planning decisions whose median duration estimates the next one, and recent
@@ -2505,6 +2509,9 @@ class _TrancheLoop:
         # GPU launch runtimes per method family (``_standby_requested``).
         self.decision_seconds: collections.deque = collections.deque(maxlen=RUNTIME_ESTIMATE_WINDOW)
         self.family_runtime_s: dict[str, collections.deque] = {}
+        # Wall-clock starts of recent planning decisions (``capacity.decision_interval_s``).
+        from .execution.capacity import DECISION_CYCLE_WINDOW
+        self.decision_starts: collections.deque = collections.deque(maxlen=DECISION_CYCLE_WINDOW + 1)
         self.planning_started_at: float | None = None
 
     # ------------------------------------------------------------------ loop
@@ -3096,9 +3103,17 @@ class _TrancheLoop:
         # Running workers' compute counts toward the time since the last new SU; so does a
         # detached finished worker's until it is settled.
         inflight_gpu_h = _inflight_gpu_h([*pool, *self.unsettled], now)
-        current_work = _current_work_snapshot(
-            pool, pending, {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)})
+        candidates = {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)}
+        current_work = _current_work_snapshot(pool, pending, candidates)
         remaining_h = max(0.0, min(self.args.max_wall_h - elapsed_h, (self.planning_deadline - now) / 3600))
+        capacity = None
+        if self.standby_slots:
+            from .execution.capacity import capacity_until_next_decision, decision_interval_s
+            expected_s = decision_interval_s(self.decision_starts)
+            capacity = capacity_until_next_decision(
+                expected_s=expected_s, gpu_pool=gpu_pool, pending=gpu_pending, candidates=candidates,
+                state=self.tranches.ledger._read_view() if expected_s is not None else None, now=now)
+        self.decision_starts.append(now)
 
         standby = self.ready_pool.subjects() if self.ready_pool else ()
 
@@ -3108,8 +3123,8 @@ class _TrancheLoop:
                                  cfg=self.cfg, available_slots_override=refill_n, inflight_gpu_h=inflight_gpu_h,
                                  current_work=current_work, review_batch_ids=tuple(folded),
                                  standby=standby, on_published_evidence=self._remember_repeat_evidence if self.ready_pool is not None else None,
-                                 **({"standby_slots": self.standby_slots, "standby_requested": standby_requested}
-                                    if self.standby_slots else {}))
+                                 **({"standby_slots": self.standby_slots, "standby_requested": standby_requested,
+                                     "capacity": capacity} if self.standby_slots else {}))
 
         self.observe("awaiting_llm")
         self.planning_started_at = time.monotonic()

@@ -43,11 +43,11 @@ def test_budget_backups_are_offered_without_standby_under_the_shared_rules_only(
     assert decision_instruction(0) == DECISION_INSTRUCTION
 
 
-def test_standby_slots_are_gpu_workers_minus_one_under_the_shared_rules_only(monkeypatch):
+def test_standby_slots_are_twice_the_gpu_workers_under_the_shared_rules_only(monkeypatch):
     from trex.controller import _standby_slots
     pool = [SimpleNamespace(gpu_id=g) for g in (0, 1, 2, 3)] + [SimpleNamespace(gpu_id='cpu')]
     monkeypatch.setattr(decision_rule_profiles, 'a5x_decision_rules', lambda: True)
-    assert _standby_slots(pool) == 3 and _standby_slots(pool[:1]) == 0
+    assert _standby_slots(pool) == 8 and _standby_slots(pool[:1]) == 2
     assert _standby_slots(pool, asynchronous=False) == 0  # sync planning never has one in flight
     monkeypatch.setattr(decision_rule_profiles, 'a5x_decision_rules', lambda: False)
     assert _standby_slots(pool) == 0
@@ -230,7 +230,7 @@ def test_loop_passes_standby_slots_only_under_the_shared_rules(harness, monkeypa
         assert loop._start_planning(0.1, {})
         _finish(loop)
     # The allowance is unchanged (one lookahead); only the standby count is added.
-    assert seen == [(1, None), (1, 1)]
+    assert seen == [(1, None), (1, 4)]
 
 
 def test_backfill_can_trigger_planning_without_inflating_standby(harness, monkeypatch, a5x):

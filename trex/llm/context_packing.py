@@ -996,7 +996,7 @@ def _core_minimum(out):
 # Proton plans, candidates); every other member over EMERGENCY_ITEM_BYTES becomes a hash stub.
 EMERGENCY_CONTRACT = frozenset({
     "profile", "card_profile", "archive_id", "snapshot_id", "ledger_revision", "ledger_sha256", "summary_ref",
-    "subject_watermark", "capability_snapshot_sha256", "method_cards_sha256", "dispatch_slots", "idle_worker_gpus", "standby_requested",
+    "subject_watermark", "capability_snapshot_sha256", "method_cards_sha256", "dispatch_slots", "idle_worker_gpus", "standby_requested", "capacity_until_next_decision",
     "current_time_unix", "allocation_remaining_wall_s", "review_scope", "decision_instruction",
     "methods", "shared_native_parameters", "observation_protocols",
     "action_schema", "subjects",

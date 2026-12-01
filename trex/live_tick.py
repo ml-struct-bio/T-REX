@@ -635,6 +635,7 @@ def run_live_tick(
     review_batch_ids: tuple[str, ...] = (),
     standby_slots: int = 0,
     standby_requested: int = 0,
+    capacity: dict[str, Any] | None = None,
     standby: tuple = (),
     on_published_evidence: Callable[[EvidenceSummary], None] | None = None,
 ) -> dict[str, Any]:
@@ -645,6 +646,8 @@ def run_live_tick(
     `standby_requested`: GPU workers beyond the dispatch slots the controller expects to be free,
     with nothing queued for them, when this decision arrives (``controller._standby_requested``); shown to both roles as
     ``task_context.standby_requested`` when standby is offered.
+    `capacity`: the controller's ``capacity_until_next_decision`` object (``trex.execution.capacity``),
+    shown to both roles beside ``standby_requested``.
     `standby`: ``(planning decision ID, candidate ID)`` of the pending standby launches;
     a control review lists them so its Supervisor may stop one before it starts.
 
@@ -909,7 +912,8 @@ def run_live_tick(
                                     classified_results=all_results, spawning_actions=spawning,
                                     dispatch_records=prior_dispatches, launch_records=prior_launches,
                                     advisory_rows=advisory_rows, **standby_option, **pending_standby,
-                                    **({"standby_requested": int(standby_requested)} if standby_option else {}))
+                                    **({"standby_requested": int(standby_requested)} if standby_option else {}),
+                                    **({"capacity": capacity} if standby_option and capacity is not None else {}))
         from .observations.automatic import ensure as ensure_automatic_observations
         automatic_changed = ensure_automatic_observations(
             adapter, evidence, all_results, spawning_actions=spawning, remaining_wall_h=remaining_wall_h)
