@@ -1,10 +1,9 @@
-"""Chain-only structure store, live re-clustering cadence, root-map prefetch and Planner payload hand-off."""
+"""Chain-only structure store, root-map prefetch and Planner payload hand-off."""
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from trex import clustering_cache as cc
 from trex import foldseek_clusterer as fc
 from trex.foldseek_clusterer import ClusteringResult
 
@@ -60,53 +59,6 @@ def test_binder_scope_clustering_uses_the_store_with_the_same_receipt(tmp_path, 
     assert set(seen["prepared"]) == set(designs)
     for rid, (path, _) in designs.items():
         assert seen["prepared"][rid][0] == hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-# ---- Live re-clustering cadence -----------------------------------------------------------
-
-def test_cadence_refreshes_after_enough_new_strict_successes_or_time():
-    cc.clear_clustering_caches()
-    key = "archive::t"
-    assert cc.begin_live_clustering(key, "tick001", 0, now=0.0)
-    assert cc.begin_live_clustering(key, "tick001", 50, now=0.0), "one decision per tick"
-    assert not cc.begin_live_clustering(key, "tick002", 9, now=60.0)
-    assert cc.begin_live_clustering(key, "tick003", 10, now=120.0)
-    assert not cc.begin_live_clustering(key, "tick004", 12, now=180.0)
-    assert cc.begin_live_clustering(key, "tick005", 12, now=180.0 + cc.LIVE_RECLUSTER_MAX_AGE_S)
-    assert cc.begin_live_clustering("other::t", "tick002", 0, now=200.0), "each campaign keeps its own cadence"
-    cc.end_live_clustering()
-    cc.clear_clustering_caches()
-
-
-def test_between_refreshes_a_pool_reuses_its_last_full_result(tmp_path, monkeypatch):
-    from trex.tests.fixtures.clustering_cache import _pdb, _result
-    cc.clear_clustering_caches()
-    p1, p2 = tmp_path / "1.pdb", tmp_path / "2.pdb"
-    _pdb(p1, x=0.0)
-    _pdb(p2, x=3.0)
-    calls = []
-
-    def fake(results, **kwargs):
-        calls.append(sorted(kwargs.get("only_result_ids") or []))
-        ids = sorted(kwargs.get("only_result_ids") or [r.result_id for r in results])
-        return ClusteringResult({rid: "c" for rid in ids}, len(ids), 1, "ok")
-    monkeypatch.setattr(cc, "cluster_archive_pdbs", fake)
-    rows = [_result("r1", p1), _result("r2", p2)]
-    key = "archive::t1"
-    cc.begin_live_clustering(key, "tick001", 0)
-    first = cc.cluster_archive_pdbs_cached(rows, target_id="t1", only_result_ids={"r1"}, pool_scope="p:strict")
-    cc.end_live_clustering()
-    cc.begin_live_clustering(key, "tick002", 3)  # fewer than the interval: reuse
-    second = cc.cluster_archive_pdbs_cached(rows, target_id="t1", only_result_ids={"r1", "r2"},
-                                            pool_scope="p:strict")
-    cc.end_live_clustering()
-    assert calls == [["r1"]], "no Foldseek pass between refreshes"
-    assert second.cluster_by_result_id == first.cluster_by_result_id == {"r1": "c"}
-    assert second.provenance["live_reuse"]["tick_id"] == "tick002"
-    # Outside a decision every call is a full pass.
-    cc.cluster_archive_pdbs_cached(rows, target_id="t1", only_result_ids={"r1", "r2"}, pool_scope="p:strict")
-    assert calls[-1] == ["r1", "r2"]
-    cc.clear_clustering_caches()
 
 
 # ---- B2. Root map prefetch ---------------------------------------------------------------

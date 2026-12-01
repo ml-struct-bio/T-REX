@@ -679,10 +679,9 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
 - **Scheduling.** While the LLMs deliberate, free workers can start queued AF2
   evaluations and design launches that were already approved; when that queue is
   empty, the controller can repeat the setup behind the most recent new SU once. The
-  clustering that runs before each decision uses up to 16 Foldseek threads and
-  re-clusters after every 10 new strict successes or 30 minutes; in between, the live
-  SU shown during a run is carried forward, and the final readout always reclusters
-  everything. If planning fails repeatedly, approved work keeps running, planning is
+  Foldseek clustering that runs before each decision uses up to 16 threads, and the
+  structural-root clustering runs in parallel with the rest of the evidence
+  preparation. If planning fails repeatedly, approved work keeps running, planning is
   retried with a growing delay (up to 15 minutes) and the run records
   `planning_fault.json`. The effect of these changes on GPU idle time is still being
   measured.

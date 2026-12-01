@@ -146,69 +146,6 @@ def _remember(
         cache.popitem(last=False)
 
 
-# Live re-clustering cadence. During a planning decision, the named Foldseek pools
-# (per-tick evidence pools and structural roots) re-cluster only after this many new
-# canonical strict successes since the last full pass, or once the last full pass is
-# this old; in between each pool reuses its last complete result. Members that arrived
-# after that pass have no cluster yet (partial coverage: SU is carried forward and SU
-# repeats wait). The campaign's final SU readout re-clusters offline in full.
-LIVE_RECLUSTER_STRICT_INTERVAL = 10
-LIVE_RECLUSTER_MAX_AGE_S = 1800.0
-import threading as _threading
-_LIVE_LOCK = _threading.Lock()
-# The decision in progress: (campaign key, tick ID, reuse?). Per campaign key: the
-# canonical strict count and time of the last full pass, and each pool's last result.
-_LIVE_GATE: dict[str, Any] = {"key": None, "tick": None, "reuse": False}
-_LIVE_STATE: dict[str, dict[str, Any]] = {}
-_LAST_LIVE: dict[tuple[str, str], ClusteringResult] = {}
-
-
-def begin_live_clustering(campaign_key: str, tick_id: str, strict_count: int, *, now: float | None = None) -> bool:
-    """Decide once per planning tick whether the live pools re-cluster; True = full pass."""
-    import time
-    now = time.time() if now is None else now
-    with _LIVE_LOCK:
-        if _LIVE_GATE["key"] == campaign_key and _LIVE_GATE["tick"] == tick_id:
-            return not _LIVE_GATE["reuse"]
-        state = _LIVE_STATE.setdefault(campaign_key, {"strict": None, "at": None})
-        refresh = (state["strict"] is None or strict_count - state["strict"] >= LIVE_RECLUSTER_STRICT_INTERVAL
-                   or now - state["at"] >= LIVE_RECLUSTER_MAX_AGE_S)
-        _LIVE_GATE.update(key=campaign_key, tick=tick_id, reuse=not refresh)
-        if refresh:
-            state.update(strict=strict_count, at=now)
-        return refresh
-
-
-def end_live_clustering() -> None:
-    """Outside a planning decision every pass is a full (exact-input cached) pass."""
-    with _LIVE_LOCK:
-        _LIVE_GATE.update(key=None, tick=None, reuse=False)
-
-
-def _live_reuse(pool_scope: str) -> ClusteringResult | None:
-    if not pool_scope or pool_scope == "legacy":
-        return None
-    with _LIVE_LOCK:
-        if not _LIVE_GATE["reuse"]:
-            return None
-        last = _LAST_LIVE.get((_LIVE_GATE["key"], pool_scope))
-        tick = _LIVE_GATE["tick"]
-    if last is None:
-        return None
-    reused = _copy_foldseek_result(last)
-    return replace(reused, provenance={**reused.provenance, "live_reuse": {
-        "tick_id": tick, "reason": f"fewer than {LIVE_RECLUSTER_STRICT_INTERVAL} new canonical strict successes "
-                                   f"and less than {LIVE_RECLUSTER_MAX_AGE_S:.0f} s since the last full pass"}})
-
-
-def _remember_live(pool_scope: str, result: ClusteringResult) -> None:
-    if not pool_scope or pool_scope == "legacy" or result.status != "ok":
-        return
-    with _LIVE_LOCK:
-        if _LIVE_GATE["key"] is not None:
-            _LAST_LIVE[(_LIVE_GATE["key"], pool_scope)] = _copy_foldseek_result(result)
-
-
 def _copy_foldseek_result(result: ClusteringResult) -> ClusteringResult:
     return replace(result, cluster_by_result_id=dict(result.cluster_by_result_id), provenance=copy.deepcopy(result.provenance))
 
@@ -304,11 +241,7 @@ def cluster_archive_pdbs_cached(
     cached = _FOLDSEEK_CACHE.get(key)
     if cached is not None:
         _FOLDSEEK_CACHE.move_to_end(key)
-        _remember_live(pool_scope, cached)
         return _copy_foldseek_result(cached)
-    reused = _live_reuse(pool_scope)
-    if reused is not None:
-        return reused
 
     result = cluster_archive_pdbs(
         results,
@@ -326,7 +259,6 @@ def cluster_archive_pdbs_cached(
     result = replace(result, provenance={**result.provenance, "pool_scope": pool_scope, "input_fingerprint": key})
     if result.status in _CACHEABLE_STATUSES:
         _remember(_FOLDSEEK_CACHE, key, _copy_foldseek_result(result))
-    _remember_live(pool_scope, result)
     return result
 
 
@@ -374,11 +306,7 @@ def cluster_structures_cached(
     cached = _FOLDSEEK_CACHE.get(key)
     if cached is not None:
         _FOLDSEEK_CACHE.move_to_end(key)
-        _remember_live(pool_scope, cached)
         return _copy_foldseek_result(cached)
-    reused = _live_reuse(pool_scope)
-    if reused is not None:
-        return reused
     result = cluster_structure_files(
         structures, target_id=target_id, foldseek_binary=foldseek_binary,
         min_tm_score=min_tm_score, timeout_seconds=timeout_seconds,
@@ -387,7 +315,6 @@ def cluster_structures_cached(
     result = replace(result, provenance={**result.provenance, "pool_scope": pool_scope, "input_fingerprint": key})
     if result.status in _CACHEABLE_STATUSES:
         _remember(_FOLDSEEK_CACHE, key, _copy_foldseek_result(result))
-    _remember_live(pool_scope, result)
     return result
 
 
@@ -475,9 +402,6 @@ def cluster_archive_sequences_cached(
 def clear_clustering_caches() -> None:
     """Testing hook."""
 
-    _LAST_LIVE.clear()
-    _LIVE_STATE.clear()
-    _LIVE_GATE.update(key=None, tick=None, reuse=False)
     _FOLDSEEK_CACHE.clear()
     _MMSEQS_CACHE.clear()
     _SEQ_EXTRACT_CACHE.clear()

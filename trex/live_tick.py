@@ -617,16 +617,7 @@ def _charged_gpu_h_recent_for_window(
     )
 
 
-def run_live_tick(*args, **kwargs):
-    """One planning tick (``_run_live_tick``); the live re-clustering cadence ends with it."""
-    try:
-        return _run_live_tick(*args, **kwargs)
-    finally:
-        from .clustering_cache import end_live_clustering
-        end_live_clustering()
-
-
-def _run_live_tick(
+def run_live_tick(
     archive: Archive,
     target: TargetConstraint,
     *,
@@ -707,14 +698,7 @@ def _run_live_tick(
     from .candidate_comparisons import result_ref
     timing.mark('archive_load')
     if not evidence_only:
-        # Live re-clustering cadence (clustering_cache.begin_live_clustering), then the
-        # structural-root clustering starts beside this tick's evidence preparation.
-        from .clustering_cache import begin_live_clustering
-        from .evidence.attribution import is_canonical_su_record
-        spawning_now = archive_snapshot.spawning_action_by_result_id
-        begin_live_clustering(f"{archive.root}::{target.target_id}", tick_id,
-                              sum(1 for r in archive_snapshot.target_results
-                                  if is_canonical_su_record(r, spawning_now)))
+        # The structural-root clustering starts beside this tick's evidence preparation.
         from .execution.campaign_runtime import prefetch_root_map
         prefetch_root_map(planning_adapter, tick_id)
     comparison_archive_id = archive_uuid(archive.root)
