@@ -7,7 +7,7 @@ name = "trex-bindcraft2-plugin"
 version = "0.3.0"
 description = "Opt-in, diagnostic-only BindCraft2 adapter for T-REX"
 requires-python = ">=3.10"
-dependencies = ["biopython>=1.80"]
+dependencies = ["biopython>=1.80", "trex-binder-design>=1.1.0"]
 
 [project.entry-points."trex.backends"]
 bindcraft2 = "trex_bindcraft2.adapter:create_adapter"

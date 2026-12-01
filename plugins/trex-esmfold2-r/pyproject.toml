@@ -7,7 +7,7 @@ name = "trex-esmfold2-r"
 version = "0.1.0"
 description = "ESMFold2 full multichain R observation method for T-REX"
 requires-python = ">=3.10"
-dependencies = ["trex-binder-design>=0.1.3", "trex-esmfold2>=0.1.0"]
+dependencies = ["trex-binder-design>=1.1.0", "trex-esmfold2>=0.1.0"]
 
 # Not a Planner backend: invoked only by trex.observations.backends:esmfold2_r_observation.
 

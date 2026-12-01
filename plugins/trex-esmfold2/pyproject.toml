@@ -7,7 +7,7 @@ name = "trex-esmfold2"
 version = "0.1.0"
 description = "Operator-installed esmfold2 method adapter for T-REX"
 requires-python = ">=3.10"
-dependencies = ["trex-binder-design>=0.1.3"]
+dependencies = ["trex-binder-design>=1.1.0"]
 
 [project.entry-points."trex.backends"]
 esmfold2_full = "trex_esmfold2.adapter:full"

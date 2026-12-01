@@ -125,7 +125,7 @@ def scaffold_package(root: Path, *, family: str, executable: str, qualified: boo
     project = (
         '[build-system]\nrequires = ["setuptools>=77", "wheel"]\nbuild-backend = "setuptools.build_meta"\n\n'
         '[project]\nname = ' + json.dumps("trex-" + family.replace("_", "-")) + '\n'
-        'version = "0.1.0"\nrequires-python = ">=3.10"\ndependencies = ["trex-binder-design>=0.1.3"]\n\n'
+        'version = "0.1.0"\nrequires-python = ">=3.10"\ndependencies = ["trex-binder-design>=1.1.0"]\n\n'
         '[project.entry-points."trex.backends"]\n' + family + ' = "' + package + '.adapter:ADAPTER"\n\n'
         '[tool.setuptools.packages.find]\nwhere = ["src"]\n\n'
         '[tool.setuptools.package-data]\n' + package + ' = ["*.json"]\n')

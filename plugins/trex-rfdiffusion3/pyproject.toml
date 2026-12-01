@@ -7,7 +7,7 @@ name = "trex-rfdiffusion3"
 version = "0.1.0"
 description = "Pinned RFdiffusion3 + ProteinMPNN generator for T-REX"
 requires-python = ">=3.10"
-dependencies = ["trex-binder-design>=0.1.3"]
+dependencies = ["trex-binder-design>=1.1.0"]
 
 [project.entry-points."trex.backends"]
 rfdiffusion3 = "trex_rfdiffusion3.adapter:create_adapter"
