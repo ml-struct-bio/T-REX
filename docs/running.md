@@ -211,9 +211,21 @@ original generation cap plus the first canonical AF2 evaluation (the original in
 round quota with Supervisor-directed tails). Existing retry,
 allocation and stop rules apply. The ledger identifies the source result and the
 controller's reason for the new job. The next decision sees the running batch
-and can leave it running, extend its lease or stop it. If there is no eligible SU
-or the budget cannot cover the new reservation, the controller can run available
-evaluation backfill or wait for the next decision.
+and can leave it running, extend its lease or stop it.
+
+If nothing is queued and no standby offer can start, each remaining free worker
+can take one idle fill per pass. An idle fill copies a generation setup (method,
+settings and execution parent) behind a confirmed new SU published in the last two
+hours. Setups with the fewest controller copies go first. Among them, the highest
+SU per generation GPU-hour goes first: the SU founders of the setup and its copies
+divided by their charged generation GPU-hours. A tie goes to the newest founder.
+A setup gets at most four controller copies, the SU repeat included, and none
+after a stop request on the setup. The funding, the blocks and the next
+decision's controls are those of the SU repeat.
+The ledger records `idle_fill` with the origin result ID, the reason and the
+setup's founders and GPU-hours. If there is no eligible setup or the budget cannot
+cover the new reservation, the controller can run available evaluation backfill or
+wait for the next decision.
 See [worker idle accounting](outputs-and-analysis.md#worker-idle-accounting).
 
 ## Operator commands

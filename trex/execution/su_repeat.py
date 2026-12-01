@@ -23,6 +23,14 @@ def _trusted(row):
             and row.run_su_count > 0 and bool(row.su_anchor_result_id))
 
 
+@dataclass(frozen=True)
+class Discovery:
+    """One confirmed new SU founder in publication order; ``at`` is its snapshot's wall clock."""
+    anchor: str
+    tick_id: str
+    at: float | None
+
+
 @dataclass
 class _Publications:
     latest: EvidenceSummary | None = None
@@ -30,6 +38,7 @@ class _Publications:
     high_water: int = 0
     founders: set[str] = field(default_factory=set)
     stamp: tuple | None = None
+    discoveries: list[Discovery] = field(default_factory=list)
 
 
 def record_su_publication(adapter, evidence):
@@ -44,6 +53,9 @@ def record_su_publication(adapter, evidence):
             and evidence.run_su_hwm == evidence.run_su_count and evidence.run_su_count > stream.high_water
             and evidence.run_su_hwm_delta == evidence.run_su_count - stream.high_water):
         stream.discovery = evidence
+        at = (evidence.task_context or {}).get("current_time_unix")
+        stream.discoveries.append(Discovery(anchor, evidence.tick_id,
+                                            float(at) if type(at) in (int, float) else None))
     if anchor:
         stream.founders.add(anchor)
     stream.high_water = max(stream.high_water, evidence.run_su_count, evidence.run_su_hwm or 0)
@@ -222,10 +234,32 @@ def try_su_repeat(adapter, evidence, *, tick_id) -> LaunchDecision | None:
         adapter._su_repeat_last_refusal = attempt
         return None
 
-    candidate = replace(source, candidate_id=cid)
     launch = LaunchDecision(f"{LAUNCH_ID_PREFIX}{tick_id}:{cid}", tick_id, cid, "selected", None,
                             f"Controller SU repeat of generation {bid} after canonical discovery {anchor}.")
-    request_id = f"su_repeat:{cid}"
+    committed = _commit_copy(adapter, state=state, latest=latest, discovery_tick=discovery.tick_id, source=source,
+                             oid=oid, budget=(native_cap, duration, review), launch=launch,
+                             request_id=f"su_repeat:{cid}", event="su_repeat",
+                             payload={"origin_result_id": anchor}, stamp=stamp, paths=paths, inputs=inputs)
+    if committed is None:
+        adapter._su_repeat_last_refusal = attempt
+    return committed
+
+
+def _commit_copy(adapter, *, state, latest, discovery_tick, source, oid, budget, launch, request_id, event,
+                 payload, stamp, paths, inputs, origin_extra=None, still_valid=None):
+    """Reserve one controller copy of ``source`` (fresh candidate ID ``launch.candidate_id``) at the
+    source's original generation cap, lease and review plus the first canonical evaluation.
+
+    The SU repeat and the idle fill share this transaction; every existing block is rechecked under
+    the ledger lock. ``origin_extra`` adds the idle fill's kind, reason and setup attribution to the
+    recorded origin; ``still_valid`` rechecks the fill's own conditions on the locked state."""
+    archive = adapter.archive
+    evidence_path = archive.root / RECORD_FILES[EvidenceSummary]
+    cid = launch.candidate_id
+    bid = source.candidate_id
+    native_cap, duration, review = budget
+    candidate = replace(source, candidate_id=cid)
+    grant_action = (origin_extra or {}).get("kind", "su_repeat")
 
     def reserve(current):
         now = time.time()
@@ -239,7 +273,8 @@ def try_su_repeat(adapter, evidence, *, tick_id) -> LaunchDecision | None:
                 or signature(evidence_path) != stamp or tuple(signature(p) for p in paths) != inputs
                 or current["obligations"][oid] != state["obligations"][oid]
                 or current["batches"][bid].get("approved_candidate") != to_jsonable(source)
-                or (deadline is not None and deadline - now < (native_cap + current["L_cap_gpu_h"]) * 3600)):
+                or (deadline is not None and deadline - now < (native_cap + current["L_cap_gpu_h"]) * 3600)
+                or (still_valid is not None and not still_valid(current))):
             return None
         try:
             adapter.ledger._require_allocation_authority(current)
@@ -252,11 +287,12 @@ def try_su_repeat(adapter, evidence, *, tick_id) -> LaunchDecision | None:
         cadence = min(review, wall / 2)
         quota = (current["rounds"][source_batch["round_ids"][0]]["quota"]
                  if current.get("evaluation_tail_policy") == "supervisor" else 1)
-        origin = {"evidence_tick": discovery.tick_id, "latest_evidence_tick": latest.tick_id,
+        origin = {"evidence_tick": discovery_tick, "latest_evidence_tick": latest.tick_id,
                   "receipt_ref": current["obligations"][oid]["receipt_ref"], "obligation_id": oid,
                   "source_ref": current["obligations"][oid]["source_ref"], "source_candidate_id": bid,
                   "source_launch_id": source_batch["approved_launch"]["launch_id"], "native_gpu_h": native_cap,
-                  "lease_duration_s": wall, "next_review_after_s": cadence, "initial_quota": quota}
+                  "lease_duration_s": wall, "next_review_after_s": cadence, "initial_quota": quota,
+                  **(origin_extra or {})}
         batch = adapter.ledger._reserve_member(current, {"candidate_id": cid, "native_cap_gpu_h": native_cap,
             "lease_expires_at": now + wall}, request_id=request_id, family=source.method_family, initial_quota=quota)
         batch.update(approved_candidate=to_jsonable(candidate), approved_launch=to_jsonable(launch),
@@ -265,7 +301,7 @@ def try_su_repeat(adapter, evidence, *, tick_id) -> LaunchDecision | None:
         # Commit a real first evaluation even in measured mode before any cost samples exist.
         first = current["rounds"][batch["round_ids"][0]]
         first["attempt_reserve_gpu_h"] = current["L_cap_gpu_h"]
-        grant = {"action": "su_repeat", "origin": origin, "request_id": request_id}
+        grant = {"action": grant_action, "origin": origin, "request_id": request_id}
         current.setdefault("scientific_decisions", {})[request_id] = {
             "approved_candidate_ids": [cid], "actions": [], "system_action": grant,
             "snapshot_id": (latest.task_context or {}).get("snapshot_id"), "payload_sha256": digest(grant),
@@ -274,9 +310,6 @@ def try_su_repeat(adapter, evidence, *, tick_id) -> LaunchDecision | None:
         return launch
 
     try:
-        committed = adapter.ledger._mutate("su_repeat", {"request_id": request_id, "origin_result_id": anchor}, reserve)
+        return adapter.ledger._mutate(event, {"request_id": request_id, **payload}, reserve)
     except ReservationRejected:
-        committed = None
-    if committed is None:
-        adapter._su_repeat_last_refusal = attempt
-    return committed
+        return None

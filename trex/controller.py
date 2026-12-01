@@ -2453,9 +2453,9 @@ class _TrancheLoop:
     then parse the finished outputs and enforce leases; write the progress
     checkpoint; ledger maintenance and queueing (admitted L, observations, approved
     launches); add the launches of a finished LLM decision; dispatch admitted L
-    first, then other queued work. Use unused funded proposals and a recent SU repeat
-    on free workers. Plan or review with the updated worker state, and evaluate
-    remaining finals on workers still free.
+    first, then other queued work. Use unused funded proposals, a recent SU repeat and,
+    with nothing queued, idle fills of recent productive setups on free workers. Plan or
+    review with the updated worker state, and evaluate remaining finals on workers still free.
     This is the campaign's sole execution loop."""
 
     def __init__(self, *, args, archive, target, tranches, pool, pending, cfg, round_id, elapsed_offset_h,
@@ -2887,16 +2887,18 @@ class _TrancheLoop:
             self.repeat_evidence = (evidence, anchor) if anchor else None
 
     def _dispatch_standby(self) -> None:
-        """Fill otherwise free GPU slots from the ranked pool, then one confirmed SU repeat."""
+        """Fill otherwise free GPU slots from the ranked pool, then one confirmed SU repeat, then,
+        when nothing was queued, one idle fill per remaining free worker (``idle_fill``)."""
         pool = self.ready_pool
         if pool is None or self.llm_stop is not None or self.runner._outcome is not None:
             return
         publication = self.repeat_evidence
         can_repeat = publication is not None and publication[1] != self.last_repeat_anchor
-        if not pool and not can_repeat:
+        if not pool and publication is None:
             return
         from .execution.cpu_workers import gpu_slots
-        room = sum(not slot.busy for slot in gpu_slots(self.pool)) - len(self._gpu_pending())
+        queued = len(self._gpu_pending())
+        room = sum(not slot.busy for slot in gpu_slots(self.pool)) - queued
         if room <= 0:
             return
         from .execution.provider_budget import ProviderBudget
@@ -2935,6 +2937,17 @@ class _TrancheLoop:
                 committed_ids.append(repeat.candidate_id)
                 self.last_repeat_anchor = anchor
                 print(f"  [su_repeat] {repeat.candidate_id} from SU result {self.last_repeat_anchor}", flush=True)
+        if room and not pool and not queued and publication is not None:
+            # Nothing was queued and no standby offer remains: one fill per free worker.
+            from .execution.idle_fill import try_idle_fill
+            evidence = publication[0]
+            while room > 0:
+                fill = try_idle_fill(self.tranches, evidence, tick_id=evidence.tick_id)
+                if fill is None:
+                    break
+                committed_ids.append(fill.candidate_id)
+                room -= 1
+                print(f"  [idle_fill] {fill.candidate_id}: {fill.system_reason}"[:400], flush=True)
         if committed_ids:
             # The ledger outbox recovers every committed launch after an interrupted poll.
             queue_approved_generation(self.tranches, self.pending, candidate_ids=committed_ids)

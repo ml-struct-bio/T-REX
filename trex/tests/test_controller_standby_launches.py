@@ -394,7 +394,7 @@ def test_planning_completion_refreshes_persisted_offers_even_after_an_error(monk
 
 def test_one_repeat_fills_only_a_remaining_slot_and_is_visible_in_pending(tmp_path, commits, monkeypatch):
     from trex.controller import _TrancheLoop
-    from trex.execution import su_repeat
+    from trex.execution import idle_fill, su_repeat
 
     loop = _loop(tmp_path, free=2, busy_runner=False, standby=('granted',))
     loop.repeat_evidence = (SimpleNamespace(tick_id='tick005', su_anchor_result_id='SU-founder'), 'SU-founder')
@@ -403,6 +403,7 @@ def test_one_repeat_fills_only_a_remaining_slot_and_is_visible_in_pending(tmp_pa
         seen.append((evidence.su_anchor_result_id, tick_id))
         return SimpleNamespace(candidate_id='new-draw')
     monkeypatch.setattr(su_repeat, 'try_su_repeat', repeat)
+    monkeypatch.setattr(idle_fill, 'try_idle_fill', lambda adapter, evidence, *, tick_id: None)
     _TrancheLoop._dispatch_standby(loop)
     assert loop.dispatched == ['granted', 'new-draw']
     loop.pending.clear()
