@@ -40,9 +40,7 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
   Foldseek clustering that runs before each decision and the structural-root
   clustering run in parallel, each with up to 8 threads (half of the CPUs). If
   planning fails repeatedly, approved work keeps running, planning is retried with a
-  growing delay (up to 15 minutes) and the run records
-  `planning_fault.json`. The effect of these changes on GPU idle time is still being
-  measured. Idle worker time is recorded by cause.
+  growing delay (up to 15 minutes) and the run records `planning_fault.json`.
 - **Installation.** `trex setup` installs one design environment (Complexa, AF2,
   ProteinMPNN) and the LLM serving environment, and writes `installation.env` for
   `trex prepare`.
