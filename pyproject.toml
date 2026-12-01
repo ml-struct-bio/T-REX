@@ -36,7 +36,6 @@ dependencies = [
 [project.optional-dependencies]
 diagnostics = ["propka==3.5.1"]
 qwen = ["openai==2.32.0", "httpx==0.28.1"]
-assets = ["gdown==5.2.2"]
 providers = [
   "anthropic>=0.40",
   "google-genai>=1.0",

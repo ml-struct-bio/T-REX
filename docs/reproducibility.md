@@ -84,9 +84,8 @@ do not transfer to another.
 Dependency checks, checkpoint loading, model inference and a completed campaign
 are separate checks. Installation and representative inference (Complexa
 generation, canonical AF2 evaluation and ProteinMPNN redesign) have been tested.
-The asset collection's `VERSIONS.json` records the validation scope of asset release
-`0.1.3-publication`; its BindCraft and BoltzGen environment entries describe
-environments that this release does not create. The software pins of this release are
+The asset collection's `VERSIONS.json` (asset release `1.1.0`) records its model
+snapshots and validation scope. The software pins of this release are
 in [config/reproducibility/](../config/reproducibility/).
 
 Reconstructing the paper's tables additionally requires its campaign archives and

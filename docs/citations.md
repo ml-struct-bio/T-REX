@@ -4,8 +4,8 @@ Cite T-REX using the code repository's `CITATION.cff`. Also credit the software,
 models and data used in your work. The repositories below are official sources.
 The software revisions of this release are recorded in
 [config/reproducibility/](../config/reproducibility/); model snapshots are recorded in
-the asset collection's `VERSIONS.json` and `manifest.json`, which were written for
-asset release `0.1.3-publication`. A citation does not replace a license.
+the asset collection's `VERSIONS.json` and `manifest.json` (asset release `1.1.0`).
+A citation does not replace a license.
 
 | Component | Official source | Research reference |
 | --- | --- | --- |
@@ -44,4 +44,4 @@ upstream sources ask users to cite; where none is recorded, cite the software.
 | RFdiffusion3 and Foundry | [RosettaCommons/foundry](https://github.com/RosettaCommons/foundry) | Butcher et al., *De novo Design of All-atom Biomolecular Interactions with RFdiffusion3*, bioRxiv (2025). [DOI](https://doi.org/10.1101/2025.09.18.676967); Corley et al., *Accelerating biomolecular modeling with AtomWorks and RF3*, bioRxiv (2025). [DOI](https://doi.org/10.1101/2025.08.14.670328) |
 
 Some of these tools restrict use or hosting; see
-[third-party tools and licences](../README.md#third-party-tools-and-licences).
+[third-party tools and licences](third_party.md).

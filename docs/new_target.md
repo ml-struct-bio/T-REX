@@ -142,6 +142,6 @@ trex campaign profile --config "$STUDY_DIR/campaign.yaml"
 ```
 
 prints the target ID, the structure, constraint and context hashes, and fails with
-the first input error. Then prepare the run as in the README's
-[minimal first run](../README.md#minimal-first-run-cd45). Changing any target file
+the first input error. Then prepare the run as in the
+[first run](first_run.md). Changing any target file
 requires a new run.

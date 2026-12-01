@@ -99,3 +99,85 @@ def test_setup_writes_a_prepare_installation_profile_and_no_env(tmp_path: Path, 
     with pytest.raises(SetupError, match="refusing to overwrite"):
         configure()
     assert profile.read_text() == "TREX_COMPLEXA_REPO=/mine\n"
+
+
+@pytest.mark.parametrize("with_qwen", [False, True])
+def test_setup_downloads_the_core_assets_and_applies_the_overlay_last(tmp_path: Path, monkeypatch, with_qwen) -> None:
+    import trex.runtime_overlays as overlays
+    import trex.setup_installation as setup
+
+    root = Path(__file__).resolve().parents[2]
+    steps = []
+    complexa = tmp_path / "external/Proteina-Complexa"
+    monkeypatch.setattr(setup, "_require_source_checkout", lambda root: None)
+    monkeypatch.setattr(setup, "_require_host_tools", lambda uv: None)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: "/bin/uv")
+    monkeypatch.setattr(setup, "_prepare_sources", lambda root, stack: steps.append("sources") or {
+        "proteina_complexa": complexa, "foldseek": tmp_path / "f", "mmseqs2": tmp_path / "m"})
+    monkeypatch.setattr(setup, "_prepare_assets", lambda root, asset_root, paths, components, asset_zip:
+                        steps.append((components, asset_zip)))
+    monkeypatch.setattr(setup, "_install_serving", lambda root, uv: steps.append("serving"))
+    monkeypatch.setattr(setup, "_install_complexa", lambda root, uv, repo: steps.append("complexa"))
+    monkeypatch.setattr(setup, "_install_tool", lambda *a: steps.append("tool"))
+    monkeypatch.setattr(setup, "_configure_runtime", lambda *a: steps.append("configure"))
+    monkeypatch.setattr(overlays, "apply_overlay", lambda name, checkout: steps.append(("overlay", name, checkout)) or "applied")
+    setup.setup_installation(root=root, asset_root=tmp_path / "assets", asset_zip=None, jobs=1, with_qwen=with_qwen)
+    components, asset_zip = steps[1]
+    core = ["complexa", "af2", "proteinmpnn", "targets", "documentation"]
+    assert components == core + ["qwen"] * with_qwen and asset_zip is None
+    assert steps[-2] == "configure" and steps[-1] == ("overlay", "proteina_complexa", complexa)
+
+
+def test_setup_fetches_from_upstream_or_imports_a_mirror_zip(tmp_path: Path, monkeypatch) -> None:
+    import trex.setup_installation as setup
+
+    root = Path(__file__).resolve().parents[2]
+    commands = []
+    monkeypatch.setattr(setup, "_run", lambda command, **kwargs: commands.append([str(c) for c in command]))
+    paths = {"proteina_complexa": tmp_path / "complexa"}
+    setup._prepare_assets(root, tmp_path / "assets", paths, components=["complexa", "qwen"], asset_zip=None)
+    assert commands[0][2:] == ["fetch", "--root", str(tmp_path / "assets"),
+                               "--component", "complexa", "--component", "qwen"]
+    commands.clear()
+    setup._prepare_assets(root, tmp_path / "assets", paths, components=["complexa"], asset_zip=tmp_path / "m.zip")
+    assert commands[0][2:5] == ["import-zip", "--root", str(tmp_path / "assets")]
+    assert commands[0][-2:] == ["--component", "complexa"]
+    assert commands[-1][2] == "configure"
+
+
+def test_complexa_setup_rerun_accepts_only_the_fully_applied_overlay(tmp_path: Path, monkeypatch) -> None:
+    import importlib.util
+    import json
+    import subprocess
+
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("setup_complexa_env", root / "scripts/setup_complexa_env.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    import trex.runtime_overlays as overlays
+
+    files = sorted(overlays.overlay_files("proteina_complexa"))
+    changed = {"value": files}
+    applied = {"value": True}
+    profile = json.loads((root / "config/reproducibility/complexa_environment.json").read_text())
+
+    def run(command, **kwargs):
+        if command[3] == "rev-parse":
+            return subprocess.CompletedProcess(command, 0, stdout=profile["git_commit"] + "\n")
+        if command[3] == "diff":
+            return subprocess.CompletedProcess(command, 0, stdout="\n".join(changed["value"]))
+        raise AssertionError(command)
+
+    monkeypatch.setattr(module, "run", run)
+    monkeypatch.setattr(overlays, "overlay_applied", lambda name, checkout: applied["value"])
+    (tmp_path / "pyproject.toml").write_bytes(b"patched")
+    monkeypatch.setattr(module.hashlib, "sha256", lambda data: type("H", (), {
+        "hexdigest": lambda self: profile["patched_pyproject_sha256"]})())
+    module.prepare_source(tmp_path, profile)  # overlay fully applied: accepted
+    applied["value"] = False
+    with pytest.raises(ValueError, match="outside dependency metadata"):
+        module.prepare_source(tmp_path, profile)
+    applied["value"] = True
+    changed["value"] = files + ["src/proteinfoundation/other.py"]
+    with pytest.raises(ValueError, match="outside dependency metadata"):
+        module.prepare_source(tmp_path, profile)

@@ -28,6 +28,42 @@ The native runtime is an operator-owned JSON file with a `methods.protenix_v2` e
   its CUDA extension on first use, into the launch's `torch_extensions/`.
 - Optional `ipsae_script` (asset-pinned) and, with `trex prepare --certify`, `gpu_qualification`.
 
+### Weights
+
+T-REX does not redistribute weights; download them from upstream. The pinned Protenix commit
+reads them from `PROTENIX_ROOT_DIR` (`data_root`) and, in `runner/inference.py`
+(`download_inference_cache`), downloads any that are missing from the URLs in
+`protenix/web_service/dependency_url.py`. Besides the three files T-REX checks, that step also
+fetches `common/clusters-by-entity-40.txt` and `common/obsolete_release_date.csv`, so download
+them too for nodes without network access:
+
+```bash
+D=<data_root>
+mkdir -p "$D/checkpoint" "$D/common"
+for name in components.cif components.cif.rdkit_mol.pkl clusters-by-entity-40.txt obsolete_release_date.csv; do
+  curl -L -o "$D/common/$name" "https://protenix.tos-cn-beijing.volces.com/common/$name"
+done
+```
+
+Expected sizes: `components.cif` 490,777,362 B, `components.cif.rdkit_mol.pkl` 142,498,117 B,
+`clusters-by-entity-40.txt` 21,699,572 B, `obsolete_release_date.csv` 134,716 B. These URLs
+carry no revision and upstream publishes no checksums, so record the SHA256 of each file in
+`assets`.
+
+The checkpoint `checkpoint/protenix-v2.pt` comes from
+`https://protenix.tos-cn-beijing.volces.com/checkpoint/protenix-v2.pt` in the pinned code, but
+T-REX could not verify that this URL serves the file to anonymous requests (it returned
+HTTP 403 when checked). Try it first; otherwise check the
+[Protenix repository](https://github.com/bytedance/Protenix) for the current download location.
+Place the file at `<data_root>/checkpoint/protenix-v2.pt`:
+
+```bash
+curl -fL -o "$D/checkpoint/protenix-v2.pt" https://protenix.tos-cn-beijing.volces.com/checkpoint/protenix-v2.pt
+```
+
+Protenix states Apache 2.0 for its code and model parameters; check the upstream licence before
+use.
+
 For a prepared run, list this file in the runtime registry as
 `"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
 ([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the

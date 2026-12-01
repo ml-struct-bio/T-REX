@@ -15,6 +15,23 @@ def manifest():
     return json.loads(publication_data_path(root, "config/reproducibility/runtime_overlays.json").read_text())
 
 
+def overlay_applied(name: str, checkout: Path) -> bool:
+    """True when every file of the overlay is in its recorded applied state."""
+    specification = manifest()["overlays"][name]
+    checkout = checkout.resolve()
+    for relative, hashes in specification["files"].items():
+        path = (checkout / relative).resolve()
+        if not path.is_relative_to(checkout) or not path.is_file():
+            return False
+        if hashlib.sha256(path.read_bytes()).hexdigest() != hashes["after_sha256"]:
+            return False
+    return True
+
+
+def overlay_files(name: str) -> set[str]:
+    return set(manifest()["overlays"][name]["files"])
+
+
 def apply_overlay(name: str, checkout: Path):
     specification = manifest()["overlays"][name]
     checkout = checkout.resolve()

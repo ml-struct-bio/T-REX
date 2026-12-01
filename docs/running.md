@@ -10,9 +10,22 @@ sbatch "$RUN_DIR/launch.sbatch"                                # run the campaig
 trex readout --run "$RUN_DIR"                                  # final SU on CPU after the job ends
 ```
 
-The README's [minimal first run](../README.md#minimal-first-run-cd45) shows a
+The [first run](first_run.md) shows a
 complete example. This page is the reference for `trex prepare`, the runtime
 registry, the run directory and the controller settings.
+
+## Common points
+
+- `--config`, `--runtime-registry`, `--installation-profile`, `--run-id`, either
+  `--runs-root` or `--run-root`, and the Slurm values `--provider-max-attempts`,
+  `--cpus-per-task`, `--mem-gb`, `--account`, `--partition` are required. Worker GPUs,
+  the LLM GPU, wall time and seed come from `campaign.yaml` unless given on the
+  command line; the worker GPU-hour budget defaults to workers × wall time.
+- The run directory must not exist; prepare never overwrites a run.
+- The installation profile holds only installation paths; prepare rejects keys
+  that it sets itself.
+- `--certify` additionally requires qualification receipts and `trex approve
+  --run "$RUN_DIR" --reviewer ID` before launch. Ordinary runs do not need it.
 
 ## `trex prepare`
 
@@ -231,3 +244,48 @@ budget ledger and writes an operator receipt into the archive:
 - `reset-canary --note TEXT`: allow further evaluator canaries after the limit was reached.
 
 Run `python scripts/tranche_operator.py --help` for the remaining commands.
+
+## Monitor and stop
+
+These commands run on CPU during or after a campaign. They read the archive.
+The report command also writes an HTML and JSON snapshot.
+
+```bash
+squeue -u "$USER"                                  # is the job running?
+trex status "$RUN_DIR"                             # progress and archive integrity
+trex report "$RUN_DIR"                             # HTML + JSON report in $RUN_DIR/reports/<capture>/
+trex-analyze summary --archive-root "$RUN_DIR/archive" --json
+trex-analyze trace --archive-root "$RUN_DIR/archive" --limit 10
+tail -n 60 "$RUN_DIR"/logs/controller-*.log
+```
+
+`trex report RUN_DIR [OUTPUT_DIR] [--tick TICK_ID]` writes `index.html` and
+`report.json` into a new directory outside the archive: recorded progress, method
+costs, the LLM decisions with their cited evidence and stated reasons, dispatches,
+outcomes and LLM usage. Rerun it to refresh; without `OUTPUT_DIR` each call writes a new directory. Copy the
+folder to your workstation if the cluster has no browser.
+
+| What you see | What it means |
+|---|---|
+| Job `PENDING` | Waiting for Slurm resources; the controller has not started. |
+| No archive yet | Startup is still running; check the controller log. |
+| `PARTIAL ARCHIVE` in a report | A JSONL line is truncated or malformed; counts cover readable records only. The archive is never repaired in place. |
+| Exit code 4 at startup | Configuration or binding error; fix it and prepare a new run. |
+| `llm_auth_stop_*.json` or `llm_context_stop_*.json` in the archive | Planning stopped because of LLM authentication or an oversized context; the controller is not restarted automatically. Check the login and the controller log. |
+| `context_integrity_stop.json` in the archive, controller exit 3 | Planning stopped because the evidence view was inconsistent; admitted evaluations drain and the controller is not restarted. |
+| `planning_fault.json` in the archive | Planning has failed repeatedly; approved work keeps running and planning is retried with a growing delay (up to 15 minutes). |
+| Job exit 2 with `launch verification failed` in `logs/controller_restarts.log` | The launch check failed (for example a changed or missing pinned executable, or an unavailable backend or model); the controller was not started. The log line gives the reason. |
+| A queued observation or evaluation | Admitted but not finished; missing measurements are not zeros. |
+
+To stop generating new designs while letting admitted evaluations and observations
+finish (run from the checkout; the controller then ends once they are done):
+
+```bash
+python scripts/tranche_operator.py --archive-root "$RUN_DIR/archive" \
+  stop-generation --note "reason"
+```
+
+To stop immediately, `scancel` the job; the controller handles SIGTERM and records
+its state. Before the GPU-hour budget is used up, this pauses the run: resubmitting
+the same `launch.sbatch` resumes it, and a readout of a paused run is always
+`provisional_cutoff`. In both cases run `trex readout` afterwards.

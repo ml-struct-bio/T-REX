@@ -253,8 +253,13 @@ def _install_tool(
     return executable
 
 
-def _assets_complete(root: Path, manifest: dict) -> bool:
-    for component in manifest["components"].values():
+CORE_ASSET_COMPONENTS = ("complexa", "af2", "proteinmpnn", "targets", "documentation")
+
+
+def _assets_complete(root: Path, manifest: dict, names=None) -> bool:
+    for name, component in manifest["components"].items():
+        if names is not None and name not in names:
+            continue
         for entry in component["files"]:
             path = root / entry["path"]
             if not path.is_file() or path.stat().st_size != entry["size"]:
@@ -267,39 +272,21 @@ def _prepare_assets(
     asset_root: Path,
     source_paths: dict[str, Path],
     *,
-    drive_url: str,
+    components: list[str],
     asset_zip: Path | None,
 ) -> None:
+    """Download the selected components from their pinned upstream sources (or import a
+    mirror ZIP), verifying every file's SHA256, unless they are already complete."""
     script = root / "scripts/manage_assets.py"
     manifest_path = root / "config/reproducibility/assets_manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    if not _assets_complete(asset_root, manifest):
+    selected = [arg for name in components for arg in ("--component", name)]
+    if not _assets_complete(asset_root, manifest, components):
         if asset_zip is not None:
-            _run(
-                [
-                    os.sys.executable,
-                    script,
-                    "import-zip",
-                    "--root",
-                    asset_root,
-                    "--archive",
-                    asset_zip,
-                ],
-                cwd=root,
-            )
+            _run([os.sys.executable, script, "import-zip", "--root", asset_root,
+                  "--archive", asset_zip, *selected], cwd=root)
         else:
-            _run(
-                [
-                    os.sys.executable,
-                    script,
-                    "fetch",
-                    "--root",
-                    asset_root,
-                    "--drive-url",
-                    drive_url,
-                ],
-                cwd=root,
-            )
+            _run([os.sys.executable, script, "fetch", "--root", asset_root, *selected], cwd=root)
     _run(
         [
             os.sys.executable,
@@ -418,9 +405,9 @@ def setup_installation(
     *,
     root: Path,
     asset_root: Path,
-    drive_url: str | None,
     asset_zip: Path | None,
     jobs: int,
+    with_qwen: bool = False,
 ) -> None:
     """Install and configure every component needed by the default campaign."""
     root = root.expanduser().resolve()
@@ -437,26 +424,18 @@ def setup_installation(
     stack = json.loads(
         (root / "config/reproducibility/production_stack.json").read_text()
     )
-    release = json.loads(
-        (root / "config/reproducibility/assets_release.json").read_text()
-    )
-    selected_drive_url = drive_url or release["google_drive_url"]
+    # Every campaign needs the core components; the Qwen snapshot only the local Qwen profiles.
+    components = list(CORE_ASSET_COMPONENTS) + ["qwen"] * with_qwen
 
-    print("\n[1/6] Preparing pinned backend sources", flush=True)
+    print("\n[1/7] Preparing pinned backend sources", flush=True)
     paths = _prepare_sources(root, stack)
-    print("\n[2/6] Fetching, verifying and linking assets", flush=True)
-    _prepare_assets(
-        root,
-        asset_root,
-        paths,
-        drive_url=selected_drive_url,
-        asset_zip=asset_zip,
-    )
-    print("\n[3/6] Installing local LLM/controller environment", flush=True)
+    print("\n[2/7] Fetching, verifying and linking assets", flush=True)
+    _prepare_assets(root, asset_root, paths, components=components, asset_zip=asset_zip)
+    print("\n[3/7] Installing local LLM/controller environment", flush=True)
     _install_serving(root, uv)
-    print("\n[4/6] Installing Complexa/AF2/ProteinMPNN environment", flush=True)
+    print("\n[4/7] Installing Complexa/AF2/ProteinMPNN environment", flush=True)
     complexa_python = _install_complexa(root, uv, paths["proteina_complexa"])
-    print("\n[5/6] Building the recorded Foldseek and MMseqs2 revisions", flush=True)
+    print("\n[5/7] Building the recorded Foldseek and MMseqs2 revisions", flush=True)
     prefix = paths["proteina_complexa"] / ".venv"
     components = stack["components"]
     foldseek = _install_tool(
@@ -473,8 +452,13 @@ def setup_installation(
         components["mmseqs2"]["version"],
         jobs,
     )
-    print("\n[6/6] Writing runtime configuration", flush=True)
+    print("\n[6/7] Writing runtime configuration", flush=True)
     _configure_runtime(root, asset_root, paths, complexa_python, foldseek, mmseqs)
+    print("\n[7/7] Applying the reviewed Complexa runtime overlay", flush=True)
+    from .runtime_overlays import apply_overlay
+    # Last: it changes tracked Complexa files, which a rerun of steps 1-6 accepts only in this exact state.
+    print(f"proteina_complexa overlay: {apply_overlay('proteina_complexa', paths['proteina_complexa'])}",
+          flush=True)
     print(
         "\nT-REX setup completed. Prepare a run from a checked-in campaign YAML with "
         "`trex prepare` and submit its launch.sbatch (see README).",

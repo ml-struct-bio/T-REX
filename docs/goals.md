@@ -36,15 +36,15 @@ What a campaign can set, in `campaign.yaml`:
 
 | Setting | Field |
 |---|---|
-| Strict cutoffs (pLDDT, iPAE, binder scRMSD) | `execution.strict_thresholds` ([strict success](../README.md#strict-success)) |
+| Strict cutoffs (pLDDT, iPAE, binder scRMSD) | `execution.strict_thresholds` ([strict success](definitions.md#strict-success)) |
 | TM-score threshold of the SU clustering | `policy.foldseek_su_tm_score` |
 | Worker GPUs and wall time (the denominator) | `run.worker_gpus`, `run.max_wall_hours` |
 | Methods the LLMs may use | `run.enabled_families` |
 
 What stays fixed: strict success comes only from the canonical AF2 evaluation; SU
 is the number of Foldseek clusters of strict successes
-([definition](../README.md#structurally-unique-successes-su)); the denominator is
-the allocated worker GPU-hours ([definition](../README.md#gpu-hour-denominator)).
+([definition](definitions.md#structurally-unique-successes-su)); the denominator is
+the allocated worker GPU-hours ([definition](definitions.md#gpu-hour-denominator)).
 Secondary goals, method scores, optional observations and diagnostics never add
 strict or SU credit, and there are no per-goal quotas or reserved budgets: all work
 shares one budget and deadline.
@@ -210,7 +210,7 @@ with its cited evidence.
 ## Worked example: CD45 with an affinity goal
 
 Start from a copy of the CD45 example prepared as in the
-[minimal first run](../README.md#minimal-first-run-cd45) (`$STUDY_DIR` with
+[minimal first run](first_run.md) (`$STUDY_DIR` with
 `CD45.pdb`, `installation.env` and `run.archive_root` filled in).
 
 **1. Write the goal list** next to `campaign.yaml`:

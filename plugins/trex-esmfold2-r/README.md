@@ -25,6 +25,13 @@ The native runtime JSON file needs a `methods.esmfold2_r_multichain` entry with 
 `design_source_overlay` is rejected. If the observation's sample plan includes the Fast
 checkpoint, `biohub/ESMFold2-Fast` must also be pinned.
 
+### Weights
+
+T-REX does not redistribute weights. Download `biohub/ESMC-6B`, `biohub/ESMFold2` and, if
+needed, `biohub/ESMFold2-Fast` from Hugging Face at the commits and with the commands in
+[trex-esmfold2 Weights](../trex-esmfold2/README.md#weights) (the `fetch` helper and its first
+three lines, about 52 GB, or 78 GB with Fast); `ccd_path` is the `ccd.pkl` described there.
+
 For a prepared run, list this file in the runtime registry as
 `"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
 ([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the

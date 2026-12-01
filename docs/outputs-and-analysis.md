@@ -212,7 +212,9 @@ trex export "$RUN_DIR" --n 100 \
 
 The export is written beside the archive (default `<archive>_best100_export/`)
 and contains `manifest.csv`, `manifest.json` and copied structures in `pdbs/`.
-The manifest columns are listed in the [README](../README.md#export-structures);
+It ranks every strict success by a strict-margin score (`production_quality`)
+and keeps the top N, so near-duplicate structures can appear. The manifest
+columns are listed below;
 `iptm` is the canonical AF2 ipTM, while `ipTM` comes from the older AF2 refold
 scoring path. The export contains up to 100 designs that pass the campaign's
 canonical SU rule with accessible structures; it may contain structural
@@ -223,6 +225,24 @@ and seed columns come from the verified report linked by the result; unavailable
 or unverifiable values are recorded as unknown. The standalone `trex-export`
 command (`--archive-root`, `--target-id`) accepts the same settings plus
 `--su-tm-score`, `--sequence-identity` and `--sequence-coverage`.
+
+Manifest columns:
+
+| Column | Meaning |
+|---|---|
+| `rank`, `result_id`, `target_id` | Rank and identifiers |
+| `method_family`, `generating_family` | Evaluating family and the method that generated the design |
+| `binder_sequence`, `molecule_key`, `sequence_status` | Binder sequence, checked against the recorded molecule key |
+| `production_quality` | Ranking score |
+| `pLDDT`, `iPAE`, `binder_scRMSD` | Canonical strict metrics ([definitions](definitions.md#strict-success)) |
+| `iptm` | ipTM of the canonical AF2 evaluation |
+| `ipTM`, `min_ipae`, `avg_ipsae`, `interface_contact_loss` | Additional values when recorded; `ipTM` comes from the older AF2 refold scoring path, not from the canonical evaluation |
+| `structure_bin`, `strict_sequence_cluster_id` | Foldseek structure cluster and MMseqs2 sequence cluster (only from a successful clustering pass) |
+| `binder_chain`, `target_chains`, `output_chain_identity` | Chain roles in the exported structure |
+| `campaign_scoring_protocol`, `scoring_protocol_id`, `scoring_protocol_status`, `scoring_protocol_sha256`, `scoring_input_sha256`, `scoring_seed` | Evaluation provenance |
+| `src_pdb`, `dst_pdb` | Source structure and exported copy |
+
+`--no-dedup` skips clustering; `--out-dir` and `--overwrite` control the destination.
 
 Structure lookup uses the exact file recorded by the result. A missing file is unavailable for structure-dependent work. Directory contents do not supply a replacement for it.
 
@@ -244,7 +264,7 @@ trex-panel --archive-root "$TREX_RUN_ARCHIVE" --target-id 05_CD45 \
   > panel.json
 ```
 
-Panel selection runs only when requested. It can inspect a running, paused or
+`trex-panel` selects at most one design per structure cluster. Panel selection runs only when requested. It can inspect a running, paused or
 completed archive. Use `--append` to save the `PanelSelection` in the archive.
 It recomputes clustering and returns panel-selection JSON; it does not copy
 structures. Its 0.80 whole-archive collapse setting is separate from the 0.60 SU

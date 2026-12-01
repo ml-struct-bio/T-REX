@@ -16,8 +16,8 @@ files: point `target.pdb` and `target.constraint` at your files, and write a res
 map and a target context for your structure as described in
 [configure a new target](../../docs/new_target.md). Set
 `execution.binder_length_request` if the default binder-length range does not fit.
-Then continue with step 3 of the README's
-[minimal first run](../../README.md#minimal-first-run-cd45). `trex prepare` derives
+Then continue with step 3 of the
+[first run](../../docs/first_run.md). `trex prepare` derives
 the native Complexa target entry and freezes a private configuration for the run.
 
 `trex export` infers the target ID from the recorded campaign input.
