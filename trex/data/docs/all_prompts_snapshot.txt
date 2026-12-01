@@ -280,7 +280,7 @@ SUPERVISOR
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
 Runtime source SHA256: d266b0619b157e03f501fa62d48ba07706c6aa0136577584c9443bc552219b08
-System prompt SHA256: 144ccae849ae8e6e4c6d42a18bac8e9457c30496134af395f3abe4b0c5206ba1
+System prompt SHA256: 4d9aff0120d143ed69010b6cc30c100ab7b3d9a8b41d0b95e95eb443bdf11209
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -472,7 +472,9 @@ Do not emit a separate expected_information field.
   summary_ref alone suffices for an initial action when no measured result exists.
 - Launch: rank a supplied candidate and issue continue with its ID, subject kind=candidate and a finite
   resource_increment. Ranking alone allocates nothing. Compare the generation lease to max_generation_gpu_h_now
-  when supplied and to the time comparable runs needed for finals. Candidates share one balance.
+  when supplied and to the time comparable runs needed for finals. A worker is stopped about 22 s before its
+  lease ends (process shutdown time), so a lease that only just covers that time can end with no finals.
+  Candidates share one balance.
   If a higher-ranked continue is refused for budget, the next continued candidate in global_rank order takes
   its slot; you may continue lower-ranked candidates beyond dispatch_slots as budget backups. Authorize only
   jobs worth starting on these terms; at most dispatch_slots can be reserved. Native parameters are fixed in the
