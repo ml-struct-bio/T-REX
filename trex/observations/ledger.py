@@ -10,6 +10,7 @@ failure classes retry once; everything else is terminal ``incomplete``.
 from __future__ import annotations
 
 import time
+import copy
 
 from ..identity import RecordRef, digest, require_digest
 
@@ -127,7 +128,7 @@ def acknowledge(ledger, oid: str, *, token: str, process: dict):
             raise ValueError("Process acknowledgement mismatch")
         if attempt["process"] is not None and attempt["process"] != process:
             raise ValueError("Attempt process identity changed")
-        attempt.update(status="running", process=process)
+        attempt.update(status="running", process=copy.deepcopy(process))
     ledger._mutate("observation_ack", {"observation_id": oid, "token": token, "process": process}, apply)
 
 
@@ -190,7 +191,7 @@ def finish(ledger, oid: str, *, token: str, cumulative_gpu_h: float, receipt: di
         attempt.update(charged_gpu_h=value, finish_sha256=digest(payload),
                        status="succeeded" if receipt else "failed", failure_class=failure_class)
         if receipt is not None:
-            obs.update(status="complete", receipt=receipt, evaluation_keys=list(receipt.get("evaluation_keys", [])),
+            obs.update(status="complete", receipt=copy.deepcopy(receipt), evaluation_keys=list(receipt.get("evaluation_keys", [])),
                        reserved_gpu_h=0., failure_reason=None, failure_class=None)
         elif failure_class in ADMINISTRATIVE_FAILURES:
             # Charged, attempt not consumed. The retry reservation is priced on the

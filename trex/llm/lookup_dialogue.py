@@ -28,7 +28,7 @@ from copy import deepcopy
 
 from ..decision_context import LIMITS
 from ..execution.deadline import remaining_call_seconds
-from ..identity import ContextIntegrityError, RecordRef, digest
+from ..identity import ContextIntegrityError, RecordRef, SnapshotReadError, digest
 from ..evidence_pages import validate_request, verify_page
 from .claude_cli_client import merge_usage
 from .input_audit import record_input
@@ -613,8 +613,10 @@ def _lookup(obj, lookup_key, refs, *, index, context, body, seen, response, reso
         raise ValueError("No controller-bound context resolver")
     try:
         details = resolver([{"structure_summary_of": ref} for ref in refs] if structural else refs)
-    except ContextIntegrityError:
-        raise  # archive/context/snapshot binding failed: ends the call (never a refusal)
+    except (ContextIntegrityError, SnapshotReadError):
+        # Binding failed, or the bound snapshot could not be read from storage: ends the call
+        # (never a refusal); a storage error is retried as an ordinary planning-tick error.
+        raise
     except (ValueError, TypeError, KeyError, OSError) as exc:
         if not recover:
             raise

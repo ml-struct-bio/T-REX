@@ -62,6 +62,6 @@ class AuthenticationHealthGuard:
                 atomic_json(path, event)
                 raise AuthenticationHealthStop(
                     f"Claude authentication failed {len(self.failures)} times without "
-                    f"an authenticated response; stopping dispatch and draining workers. "
+                    f"an authenticated response; planning pauses and is retried with a growing delay. "
                     f"Evidence: {path}"
                 )

@@ -1,6 +1,7 @@
 """Atomic scientific actions within the existing tranche/resource ledger."""
 from __future__ import annotations
 
+import copy
 import json
 import time
 from dataclasses import dataclass
@@ -531,7 +532,7 @@ def apply_actions(adapter, context, actions, selected_candidates, *, decision_id
             except ValueError as exc:
                 raise fail('native_parameter_invalid', str(exc)) from exc
             approved_at = time.time()
-            state['batches'][local] = {'candidate_id': local, 'wave_request_id': decision_id, 'lease_expires_at': inc['lease_expires_at'], 'cap_gpu_h': inc['gpu_h'], 'charged_gpu_h': 0.0, 'lease_set_at': lease_set_at, 'next_review_after_s': inc['next_review_after_s'], 'lease_revision': 1, 'last_review_at': approved_at, 'method_family': candidate.method_family, 'batch_sealed': False, 'dispatch_token': None, 'dispatch_state': 'reserved', 'final_rows': [], 'invalid_finals': {}, 'round_ids': [], 'observation_ids': [], 'approved_candidate': to_jsonable(candidate), 'approval_action': action}
+            state['batches'][local] = {'candidate_id': local, 'wave_request_id': decision_id, 'lease_expires_at': inc['lease_expires_at'], 'cap_gpu_h': inc['gpu_h'], 'charged_gpu_h': 0.0, 'lease_set_at': lease_set_at, 'next_review_after_s': inc['next_review_after_s'], 'lease_revision': 1, 'last_review_at': approved_at, 'method_family': candidate.method_family, 'batch_sealed': False, 'dispatch_token': None, 'dispatch_state': 'reserved', 'final_rows': [], 'invalid_finals': {}, 'round_ids': [], 'observation_ids': [], 'approved_candidate': to_jsonable(candidate), 'approval_action': copy.deepcopy(action)}
             state['batches'][local]['approved_launch'] = launches[local]
             if a5x:
                 state['batches'][local]['approved_at'] = state['batches'][local]['last_review_at']
@@ -722,9 +723,8 @@ def apply_actions(adapter, context, actions, selected_candidates, *, decision_id
             missing = set(by_id) - set(approved)
             if missing:
                 raise ActionRejected('missing_resource_lease', 'Every selected candidate requires an explicit approved resource lease', decision_id=decision_id, details={'candidate_ids': sorted(missing)})
-            decisions[decision_id] = {'payload_sha256': digest(payload), 'approved_candidate_ids': approved, 'launch_expectations': {k: v for (k, v) in launch_expectations.items() if k in approved}, **({'reference_origin': reference_origin} if reference_origin else {}), 'actions': actions, 'snapshot_id': context['snapshot_id'], 'responses': {**replays, **responses}}
+            decisions[decision_id] = {'payload_sha256': digest(payload), 'approved_candidate_ids': approved, 'launch_expectations': copy.deepcopy({k: v for (k, v) in launch_expectations.items() if k in approved}), **({'reference_origin': copy.deepcopy(reference_origin)} if reference_origin else {}), 'actions': copy.deepcopy(actions), 'snapshot_id': context['snapshot_id'], 'responses': copy.deepcopy({**replays, **responses})}
             return ActionResult(approved, {**replays, **responses})
-        import copy
         from .tranches import _CampaignCeilingExceeded, _budget_view, _check_budget
 
         rank = {cid: position for position, cid in enumerate(launches)}
@@ -796,11 +796,11 @@ def apply_actions(adapter, context, actions, selected_candidates, *, decision_id
             recorded_at = time.time()
             receipts = [{**row, 'recorded_at': recorded_at} for row in receipts]
         responses = {**replays, **responses, **not_dispatched}
-        state.setdefault('scientific_decisions', {})[decision_id] = {**({'reference_origin': reference_origin} if reference_origin else {}), 'payload_sha256': digest(payload), 'approved_candidate_ids': approved, 'launch_expectations': {k: v for (k, v) in launch_expectations.items() if k in approved}, 'actions': supervisor_actions, 'snapshot_id': context['snapshot_id'], 'responses': responses, 'rejections': receipts}
+        state.setdefault('scientific_decisions', {})[decision_id] = {**({'reference_origin': reference_origin} if reference_origin else {}), 'payload_sha256': digest(payload), 'approved_candidate_ids': approved, 'launch_expectations': copy.deepcopy({k: v for (k, v) in launch_expectations.items() if k in approved}), 'actions': copy.deepcopy(supervisor_actions), 'snapshot_id': context['snapshot_id'], 'responses': copy.deepcopy(responses), 'rejections': receipts}
         if startup_offers:
-            decisions[decision_id]['startup_offers'] = startup_offers
+            decisions[decision_id]['startup_offers'] = copy.deepcopy(startup_offers)
         if ranked_start is not None:
-            decisions[decision_id]['system_action'] = ranked_start
+            decisions[decision_id]['system_action'] = copy.deepcopy(ranked_start)
         return ActionResult(approved, responses, rejected=rejected, rejection_receipts=receipts, startup_offers=startup_offers)
 
     def typed_apply(state):

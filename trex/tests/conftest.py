@@ -9,6 +9,8 @@ import pytest
 from trex.tests.fixtures.cluster_paths import unavailable_cluster_paths
 
 ROOT = Path(__file__).resolve().parents[2]
+# Every reused ledger state is checked against its committed text (trex.execution.tranches.REUSE_CHECK_ENV).
+os.environ.setdefault('TREX_CHECK_LEDGER_REUSE', '1')
 
 
 def _origins():

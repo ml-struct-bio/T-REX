@@ -66,4 +66,4 @@ class ContextHealthGuard:
                 temporary.replace(path)
                 raise ContextHealthStop(
                     f"Qwen {record.role} context exceeded {self.threshold} times; "
-                    f"stopping dispatch and draining workers. Evidence: {path}")
+                    f"planning pauses and is retried with a growing delay. Evidence: {path}")

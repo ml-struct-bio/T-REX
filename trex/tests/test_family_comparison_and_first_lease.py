@@ -230,12 +230,16 @@ def test_the_ledger_reserves_the_extension_and_a_copy_gets_the_approved_gpu_h(ca
     assert adapter.ledger.summary()["reserved_gpu_h"] == pytest.approx(reserved + native - first_lease.FIRST_LEASE_GPU_H)
 
 
-def test_a_failed_extension_does_not_end_the_run(capsys):
+@pytest.mark.parametrize("error,retried", [(OSError("ledger storage unavailable"), True),
+                                           (KeyError("unexpected ledger shape"), False)])
+def test_a_failed_extension_does_not_end_the_run(capsys, error, retried):
+    """A storage error is tried again on the next pass; any other error gives the launch up (it keeps
+    its shortened cap). Neither reaches the loop."""
     from trex.controller import _TrancheLoop
 
     class Broken(_Ledger):
         def _mutate(self, event, payload, fn):
-            raise OSError("ledger storage unavailable")
+            raise error
 
     loop = object.__new__(_TrancheLoop)
     slot = SimpleNamespace(cand=SimpleNamespace(candidate_id="b", config_delta={}), gpu_id=0,
@@ -243,6 +247,7 @@ def test_a_failed_extension_does_not_end_the_run(capsys):
     loop.tranches = SimpleNamespace(adaptive=True, ledger=Broken(_state(b=_clamped(lease_expires_at=1e13))))
     loop.pool, loop.first_lease_checked = [slot], set()
     loop._extend_first_leases()  # no exception reaches the loop
-    assert loop.first_lease_checked == {"b"} and "first_lease_error] OSError" in capsys.readouterr().out
-    loop._extend_first_leases()  # the failed launch is not retried
-    assert capsys.readouterr().out == ""
+    assert f"first_lease_error] {type(error).__name__}" in capsys.readouterr().out
+    assert loop.first_lease_checked == (set() if retried else {"b"})
+    loop._extend_first_leases()
+    assert bool(capsys.readouterr().out) is retried

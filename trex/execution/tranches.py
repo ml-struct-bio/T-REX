@@ -142,6 +142,46 @@ def _encode_members(state: dict) -> dict:
     return {key: _encode(key) + ":" + _encode(value) for key, value in state.items()}
 
 
+#: Set (by the test suite) to check, each time a kept ledger state is reused, that it still encodes to
+#: the text it was committed as (``TrancheLedger._take_mutation_state``).
+REUSE_CHECK_ENV = "TREX_CHECK_LEDGER_REUSE"
+
+
+def _detached(value):
+    """A copy of a mutation result that shares no container with the ledger state.
+
+    Exceptions inside it (for example ``ActionRejected`` receipts in an ``ActionResult``) are kept as
+    they are: they are not ledger state, and some cannot be rebuilt by ``copy.deepcopy``."""
+    memo, seen, stack = {}, set(), [value]
+    while stack:
+        item = stack.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, BaseException):
+            memo[id(item)] = item
+            continue
+        if isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple, set, frozenset)):
+            stack.extend(item)
+        if hasattr(item, "__dict__") and not isinstance(item, type):
+            stack.extend(vars(item).values())
+    return copy.deepcopy(value, memo)
+
+
+def _prepare_loaded(state: dict) -> None:
+    """What every loaded (or reused committed) state gets before it is read or mutated."""
+    if measured_reservation(state):
+        # Earlier open rounds were priced at the latest settled rate. Pin that rate
+        # before the next mutation changes the sample. Closed rounds have no open slots.
+        for round_ in state["rounds"].values():
+            if not round_["tranche_sealed"] and "attempt_reserve_gpu_h" not in round_:
+                _set_round_reserve(state, round_)
+    _check_budget(state)
+
+
 def _join_members(members: dict) -> str:
     return "{" + ",".join(members[key] for key in sorted(members)) + "}"
 
@@ -747,6 +787,9 @@ class TrancheLedger:
         self._origin = None
         self._view_cache = None
         self._view_lock = threading.Lock()
+        # (file identity, committed text, state) of this process's last commit, owned by the next
+        # ``_mutate`` (taken under the exclusive lock; dropped on any failure).
+        self._mutation_state = None
         # Lease cache (ledger file identity, committed revision, {batch_id: lease view}), the newest
         # committed lease views this process has seen; replaced under the lock below, never by an older
         # revision. The lock guards only that replacement (no I/O under it).
@@ -822,13 +865,7 @@ class TrancheLedger:
         state = json.loads(raw)
         self._validate_identity(state)
         _validate_stored_inputs(state)
-        if measured_reservation(state):
-            # Earlier open rounds were priced at the latest settled rate. Pin that rate
-            # before the next mutation changes the sample. Closed rounds have no open slots.
-            for round_ in state["rounds"].values():
-                if not round_["tranche_sealed"] and "attempt_reserve_gpu_h" not in round_:
-                    _set_round_reserve(state, round_)
-        _check_budget(state)
+        _prepare_loaded(state)
         return raw, state
 
     def _read(self):
@@ -929,12 +966,54 @@ class TrancheLedger:
             raise ValueError(f"No lease for batch {batch_id}")
         return dict(cached[2][batch_id])
 
+    def _detach_result(self, result):
+        """``result`` without containers shared with the kept state; if it cannot be copied, the kept state is
+        dropped instead (the next mutation loads the file) and ``result`` is returned as it is."""
+        try:
+            return _detached(result)
+        except Exception:  # noqa: BLE001 - any uncopyable result: give up the reuse, not the commit
+            self._mutation_state = None
+            return result
+
+    def _take_mutation_state(self):
+        """This process's last committed (text, state), if the ledger file is still that commit; else None.
+
+        Taken, not shared: a mutation that fails leaves nothing behind, and the next one loads the file.
+        Another writer's commit (a new file) changes the identity, so its state is loaded from the file."""
+        cached, self._mutation_state = getattr(self, "_mutation_state", None), None
+        if cached is None:
+            return None
+        try:
+            current = _file_identity(self.path.stat())
+        except OSError:
+            return None
+        if current != cached[0]:
+            return None
+        if os.environ.get(REUSE_CHECK_ENV) and json.dumps(cached[2], sort_keys=True, separators=(",", ":"),
+                                                         ensure_ascii=True, allow_nan=False) != cached[1]:
+            # Test runs only: a kept state that no longer encodes to its committed text was changed through
+            # a shared reference after its commit, which the next mutation would otherwise commit silently.
+            raise AssertionError("kept ledger state changed after its commit (shared reference)")
+        _prepare_loaded(cached[2])
+        return cached[1], cached[2]
+
     def _mutate(self, event: str, payload: dict, fn: Callable):
+        """Apply ``fn`` to the committed state under the exclusive lock and commit it.
+
+        The state comes from the file, or, when the file is still this process's last commit, from that
+        commit's state kept in memory (``_take_mutation_state``): the same bytes, without re-reading,
+        re-parsing and re-validating them. Example: a finish_evaluation followed by the next claim_evaluation
+        reuses the state the finish committed. The result is returned as a copy, so nothing a caller keeps
+        can alias the kept state."""
         # Taking the lock is ledger storage too (a transient error is
         # retried), as in read().
         with storage_write("tranche ledger lock"), exclusive_lock(self.lock):
-            with storage_write("tranche ledger read"):  # Retried, as read()
-                raw, state = self._load()
+            reused = self._take_mutation_state()
+            if reused is not None:
+                raw, state = reused
+            else:
+                with storage_write("tranche ledger read"):  # Retried, as read()
+                    raw, state = self._load()
             before = _budget_view(state)
             result = fn(state)
             try:
@@ -947,7 +1026,12 @@ class TrancheLedger:
             # once; only the revision member is encoded again for the commit.
             members = _encode_members(state)
             if event != "claim_evaluation" and _join_members(members) == raw:
-                return result
+                # Nothing changed: the state still encodes to the file's bytes; keep it for the next mutation.
+                try:
+                    self._mutation_state = (_file_identity(self.path.stat()), raw, state)
+                except OSError:
+                    pass
+                return self._detach_result(result)
             state["revision"] += 1
             members["revision"] = _encode("revision") + ":" + _encode(state["revision"])
             text = _join_members(members)
@@ -967,7 +1051,8 @@ class TrancheLedger:
                 # The lease views of the bytes just committed, under that file's
                 # identity, so this process's watchers need no parse of their own for its commits.
                 self._keep_lease_views(identity, state["revision"], _lease_views(state))
-            return result
+                self._mutation_state = (identity, text, state)
+            return self._detach_result(result)
 
     def _landed(self, text: str) -> bool:
         """Whether the ledger file now holds exactly ``text`` (a commit whose replace landed)."""
@@ -1044,7 +1129,7 @@ class TrancheLedger:
                 raise ValueError("Cannot change frozen pH reservation")
             if state.get("ph_L_cpu_threads", L_cpu_threads) != L_cpu_threads:
                 raise ValueError("Cannot change frozen L CPU allocation")
-            state["ph_limits"] = limits
+            state["ph_limits"] = copy.deepcopy(limits)
             state["ph_L_cpu_threads"] = L_cpu_threads
         self._mutate("configure_ph", limits, apply)
 
@@ -1723,7 +1808,7 @@ class TrancheLedger:
         for incoming in rows:
             fingerprint = digest(incoming)
             frozen = incoming["frozen_input"]
-            stored = {**incoming, "frozen_input": _compact_frozen(self.root, frozen) if isinstance(frozen, dict) else frozen}
+            stored = copy.deepcopy({**incoming, "frozen_input": _compact_frozen(self.root, frozen) if isinstance(frozen, dict) else frozen})
             prepared.append((incoming, fingerprint, stored))
         def apply(state):
             batch = state["batches"][batch_id]
@@ -2072,7 +2157,7 @@ class TrancheLedger:
                 raise ValueError("Process acknowledgement mismatch")
             if attempt["process"] is not None and attempt["process"] != process:
                 raise ValueError("Attempt process identity changed")
-            attempt.update(status="running", process=process)
+            attempt.update(status="running", process=copy.deepcopy(process))
         self._mutate("acknowledge_process", {"obligation_id": obligation_id, "token": token, "process": process}, apply)
 
     def finish_evaluation(self, obligation_id: str, *, token: str, cumulative_gpu_h: float,
@@ -2138,7 +2223,7 @@ class TrancheLedger:
             if failure_signature is not None:
                 attempt["failure_signature"] = payload["failure_signature"]
             if receipt_ref is not None:
-                obs.update(status="complete", receipt_ref=receipt_ref, evaluation_key=evaluation_key,
+                obs.update(status="complete", receipt_ref=copy.deepcopy(receipt_ref), evaluation_key=evaluation_key,
                            reserved_gpu_h=0., failure_reason=None, failure_class=None)
             elif failure_class in ADMINISTRATIVE_FAILURES:
                 # Health is untouched. The retry reservation is priced on the settled state;
@@ -2343,7 +2428,7 @@ class TrancheLedger:
             attempt = state["evaluator_canaries"][canary_id]["attempts"][-1]
             if attempt["token"] != token or attempt["status"] not in {"claimed", "running"}:
                 raise ValueError("Process acknowledgement mismatch")
-            attempt.update(status="running", process=process)
+            attempt.update(status="running", process=copy.deepcopy(process))
         self._mutate("evaluator_canary_ack", {"canary_id": canary_id, "token": token, "process": process}, apply)
 
     def finish_canary(self, canary_id: str, *, token: str, cumulative_gpu_h: float, verified: bool, reason: str):

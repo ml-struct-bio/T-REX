@@ -133,6 +133,14 @@ class ContextIntegrityError(ValueError):
     """
 
 
+class SnapshotReadError(OSError):
+    """A storage error (not a missing file) while reading a bound evidence snapshot.
+
+    Says nothing about the snapshot's content: the role call ends, never as a model-visible
+    lookup refusal, and the controller retries the planning tick like any other tick error.
+    """
+
+
 class ResumeConfigurationChanged(ValueError):
     """Startup failure: a resumed archive froze another configuration; restarting cannot fix it."""
 

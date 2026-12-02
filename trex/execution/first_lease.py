@@ -143,6 +143,9 @@ def extend_without_finals(ledger, running, checked: set, *, now: float | None = 
                 return refusal
 
             record = ledger._mutate("first_lease_extension", {"candidate_id": cid, "refused": True}, refuse)
+        except OSError:
+            checked.discard(cid)  # a storage error decides nothing: the next pass tries this launch again
+            raise
         if record is not None:
             records.append({"candidate_id": cid, **record})
     return records

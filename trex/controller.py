@@ -2704,7 +2704,7 @@ class _TrancheLoop:
         if self.llm_stop is not None:
             # During an LLM outage only admitted L and running leases proceed.
             if tranches.outage_drain_complete(busy=any(slot.busy for slot in self.pool)):
-                print("[llm_outage] admitted L drained; planning stopped by the LLM outage; exiting", flush=True)
+                print(f"[planning_stop] admitted L drained; planning stopped ({self.llm_stop}); exiting", flush=True)
                 return "stop"
             return None
         self._dispatch_pending()
@@ -3213,9 +3213,13 @@ class _TrancheLoop:
         if getattr(self, "planning_fault", None) is not None:
             print(f"[planning_fault] cleared: {tick_id} returned after {self.planning_fault}", flush=True)
             self.planning_fault = None
-        # A tick that returned is accepted; a health stop seen now only delays the next tick.
-        self.health_faults = 0
+        # A tick that returned is accepted; a health stop seen now only delays the next tick. The
+        # back-off grows while health stops continue (a failed call can still return a tick) and
+        # resets once a tick returns without a new one.
+        faults = getattr(self, "health_faults", 0)
         _check_llm_health(self, tranches)
+        if getattr(self, "health_faults", 0) == faults:
+            self.health_faults = 0
         if self.llm_stop is not None:
             return
         self.latest_state = (summary.get("evidence") or {}).get("state_label", self.latest_state)
@@ -3238,8 +3242,9 @@ class _TrancheLoop:
                     print("  [planning_retry] new results arrived during planning; reconsider at the next poll",
                           flush=True)
             elif _decision_transport_failed(summary):
-                # A transport failure (no output) can recur at once; keep the wait.
-                self.retry_planning_at = time.time() + DECISION_RETRY_S
+                # A transport failure (no output) can recur at once; keep the wait (or a longer
+                # health back-off already set above).
+                self.retry_planning_at = max(getattr(self, "retry_planning_at", 0.0), time.time() + DECISION_RETRY_S)
                 print(f"  [planning_retry] zero approvals{cause} after a model call returned no output; "
                       f"next planning tick in {DECISION_RETRY_S:.0f}s", flush=True)
             else:

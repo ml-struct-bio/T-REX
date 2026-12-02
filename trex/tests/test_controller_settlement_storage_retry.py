@@ -521,6 +521,9 @@ def test_a_ledger_load_error_inside_a_mutation_is_pending_not_a_parse_failure(br
         return real_load(self)
     monkeypatch.setattr(tranches_module, "exclusive_lock", exclusive_lock)
     monkeypatch.setattr(tranches_module.TrancheLedger, "_load", load)
+    # The next mutation would reuse this process's last committed state; drop it so the
+    # finish_evaluation loads the ledger from disk, where the error is injected.
+    adapter.ledger._mutation_state = None
     slot = _finished(action, out)
     with pytest.raises(SettlementPending):
         _parse(slot, adapter, .01)

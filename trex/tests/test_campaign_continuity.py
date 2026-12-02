@@ -10,7 +10,7 @@ import pytest
 
 from trex.execution import campaign_runtime as runtime
 from trex.controller import _check_llm_health
-from trex.identity import ContextIntegrityError, digest
+from trex.identity import ContextIntegrityError, SnapshotReadError, digest
 
 
 def _loop(guards, tmp_path):
@@ -69,7 +69,7 @@ def test_a_storage_read_error_on_the_bound_snapshot_is_retried_not_an_integrity_
     ref = {"archive_id": "archive-a", "kind": "result", "local_id": "r", "row_sha256": "1" * 64}
     with pytest.raises(OSError) as raised:
         runtime.resolve_context_refs(adapter, _context(), [ref])
-    assert not isinstance(raised.value, ContextIntegrityError)
+    assert not isinstance(raised.value, ContextIntegrityError) and isinstance(raised.value, SnapshotReadError)
     monkeypatch.setattr(runtime, "load_snapshot", lambda adapter, snapshot_id: (_ for _ in ()).throw(ValueError("bad JSON")))
     with pytest.raises(ContextIntegrityError, match="snapshot unreadable"):
         runtime.resolve_context_refs(adapter, _context(), [ref])

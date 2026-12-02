@@ -3,6 +3,7 @@ from __future__ import annotations
 from ..campaign_profiles import modern_reasoning, STRUCTURAL_GOAL_PROFILE
 
 import json
+import copy
 import os
 import time
 from pathlib import Path
@@ -1547,20 +1548,23 @@ def decision_focus(adapter, evidence, context, *, previous=None, scan=True):
 def resolve_context_refs(adapter, context, refs):
     """Use an operator-bound archive; model-supplied refs are never file paths."""
     from ..decision_context import LIMITS
-    from ..identity import ContextIntegrityError
+    from ..identity import ContextIntegrityError, SnapshotReadError
     if context["archive_id"] != adapter.origin or digest({k: v for k, v in context.items() if k != "context_sha256"}) != context["context_sha256"]:
         raise ContextIntegrityError("Context belongs to another archive or changed")
     if not isinstance(refs, list) or not 1 <= len(refs) <= LIMITS["max_refs_per_lookup"]:
         raise ValueError("Invalid context reference count")
     # The bound snapshot itself: missing, malformed or changed is integrity, never a refusal. Any
-    # other storage read error (an OSError other than a missing file) says nothing about its content
-    # and propagates as an ordinary planning-tick error, retried by the controller.
+    # other storage read error (an OSError other than a missing file) says nothing about its content:
+    # it ends the role call as SnapshotReadError (never a lookup refusal) and the controller retries
+    # the planning tick.
     try:
         snapshot = load_snapshot(adapter, context["snapshot_id"])
     except ContextIntegrityError:
         raise
     except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
         raise ContextIntegrityError(f"Bound evidence snapshot unreadable: {type(exc).__name__}: {exc}") from exc
+    except OSError as exc:
+        raise SnapshotReadError(f"Bound evidence snapshot read failed: {type(exc).__name__}: {exc}") from exc
     from ..evidence_pages import project_page, validate_request
     from .. import context_discovery
     structural = [isinstance(ref, dict) and "structure_summary_of" in ref for ref in refs]
@@ -2001,6 +2005,6 @@ def mark_review_attempt(adapter, batch_ids, *, outcome, tick_id=None, signatures
         for bid in batch_ids:
             state["batches"][bid]["last_review_at"] = now
             if signatures and bid in signatures:
-                state["batches"][bid]["reviewed_signature"] = signatures[bid]
+                state["batches"][bid]["reviewed_signature"] = copy.deepcopy(signatures[bid])
     adapter.ledger._mutate("scientific_review_attempt", {"batch_ids": batch_ids, "outcome": outcome,
         **({"tick_id": tick_id} if tick_id is not None else {})}, update)
