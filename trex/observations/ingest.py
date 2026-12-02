@@ -49,7 +49,8 @@ def _base(record, attempt):
     # frozen canonical axes profile, so a structural campaign's receipt declares no such endpoints either.
     profile = spec.get("campaign_observation_profile") or (
         (record.get("frozen_input") or {}).get("axes_profile") if record["kind"] == "af2_refold" else None)
-    endpoints = ({} if profile == "canonical_af2_binder_aligned" else dict(observations.EXPERIMENTAL_UNMEASURED))
+    from ..campaign_profiles import STRUCTURAL_PROFILES
+    endpoints = ({} if profile in STRUCTURAL_PROFILES else dict(observations.EXPERIMENTAL_UNMEASURED))
     return {"schema": observations.RECEIPT_SCHEMA, "observation_id": record["observation_id"], "attempt": attempt,
             "request_key": record["request_key"], "request_identity_sha256": record["request_identity_sha256"],
             "kind": record["kind"], "protocol_id": record["protocol_id"],

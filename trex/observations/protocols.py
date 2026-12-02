@@ -278,7 +278,9 @@ def runtime_problems(adapter, protocol_id: str, config: dict) -> list[str]:
     if s.get("chain_policy") == "prepared_chain_identity_v1" and config.get("r_pose_policy"):
         problems.append("target_specific_pose_support_policy_not_transferred")
     wanted = s.get("campaign_observation_profile")
-    if wanted and (getattr(adapter, "observation_profile", "canonical_af2_target_aligned")) != wanted:
+    from ..campaign_profiles import observation_scope_matches
+    if wanted and not observation_scope_matches(
+            wanted, getattr(adapter, "observation_profile", "canonical_af2_target_aligned")):
         problems.append(f"campaign_observation_profile_is_not_{wanted}")
     try:
         package_files(protocol_id, config)

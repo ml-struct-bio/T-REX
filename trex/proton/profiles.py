@@ -242,9 +242,12 @@ def campaign_profile(observation_profile: str, proton_config: dict | None) -> di
     target-frame may leave its profile implicit; the common binder-aligned evaluator
     uses the profile its Proton config names.
     """
-    if observation_profile == 'canonical_af2_binder_aligned':
+    from ..campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_PROFILES
+    if observation_profile in STRUCTURAL_PROFILES:
         value = profile_from_config(proton_config)
-        if observation_profile not in value['observation_profiles']:
+        # The structural solver profiles name the structural evaluator by its binder-aligned
+        # id; every structural campaign evaluator uses the same frozen solver profiles.
+        if STRUCTURAL_BINDER_PROFILE not in value['observation_profiles']:
             raise ValueError('Proton solver profile does not bind the common evaluator')
         return value
     if observation_profile not in CAMPAIGN_PROFILES:

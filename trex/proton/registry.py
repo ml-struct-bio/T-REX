@@ -15,7 +15,7 @@ import numpy as np
 
 from ..af2_observation import file_sha256, verify_observation
 from ..archive_import import resolve_import_namespace
-from ..campaign_profiles import CAMPAIGN_DE_NOVO_GENERATORS as GENERATORS
+from ..campaign_profiles import CAMPAIGN_DE_NOVO_GENERATORS as GENERATORS, STRUCTURAL_PROFILES
 from ..identity import RecordRef, atomic_json, digest, exclusive_lock, pose_identity, require_digest
 from ..output_identity import resolve_output_chains
 from ..schemas import ResultRecord, to_jsonable
@@ -137,7 +137,7 @@ def register_parent(adapter, manifest: dict) -> dict:
     # keeps its full-ECD schema. ``reviewed`` is accepted as a synonym of ``clear``.
     geometry = _bound_review(manifest["geometry_review"], parent_sha=sha,
                             target_sha=digest(adapter.target_profile),
-                            schema=(GEOMETRY_SCHEMAS if observation_profile in {"canonical_af2_binder_aligned"}
+                            schema=(GEOMETRY_SCHEMAS if observation_profile in STRUCTURAL_PROFILES
                                     else "trex.full-ecd-geometry-review.v1"))
     if geometry.get("status") == "reviewed":
         geometry = {**geometry, "status": "clear"}

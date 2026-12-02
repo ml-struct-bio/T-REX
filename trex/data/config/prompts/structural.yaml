@@ -28,6 +28,31 @@ blocks:
     An endpoint does not register a metric, activate an optimizer or establish a result.
     Use only executable methods/protocols in the current snapshot. Preserve unknown,
     pending, failed execution and measured failure as distinct states.
+  structural.facts.target_aligned: |2
+
+    Canonical evaluation: ${STRUCTURAL_PROFILE}. Strict requires binder pLDDT >= ${p},
+    symmetric mean target/binder iPAE normalized by31 A <= ${ip}, and binder CA
+    scRMSD < ${r} A after superposing the target CA atoms, against the frozen design
+    pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
+    equality fails. Target scope/chains and hotspots come from task_context.target,
+    the single view of the frozen campaign target configuration and physical
+    identity. Use its chain_ids and hotspots; a historical target_id label is not a
+    hotspot identifier. Method-specific settings may select a documented subset; do
+    not infer missing conditioning.
+    The target-superposed RMSD measures fold and pose consistency in the complex
+    prediction, not experimentally confirmed binding.
+    Strict and SU require completed primary canonical observations; native scores and
+    advisory predictions do not mint either. SU counts strict structural clusters at
+    the configured Foldseek threshold. Preserve each axis deficit and exclusive boundary.
+    Beyond passing the thresholds, confidence margins earn no additional SU credit.
+    Planning is asynchronous; other launches' pending evaluations do not hold planning.
+    Each launch initially admits up to ${tranche_size} unique sequences for mandatory
+    canonical evaluation. ${tail_rule} State labels do not dictate actions.
+    Use task_context.action_schema for supported controls and campaign-stop authority.
+    Optional goals appear only in task_context.goal.secondary_goals. Empty means SU-only.
+    An endpoint does not register a metric, activate an optimizer or establish a result.
+    Use only executable methods/protocols in the current snapshot. Preserve unknown,
+    pending, failed execution and measured failure as distinct states.
   structural.tail.automatic: |-
     When the launch closes, the controller admits its remaining
     unique finals automatically once that first round has drained, within the budget;

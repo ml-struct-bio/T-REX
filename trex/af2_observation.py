@@ -16,7 +16,7 @@ from .file_memo import sha256 as cached_file_sha256
 from .success_criteria import AF2_PAE_NORM_MAX, canonical_metrics_valid, valid_metric
 
 from .campaign_profiles import CANONICAL_OBSERVATION_PROFILES, rmsd_definition
-from .campaign_profiles import BINDER_ALIGNED_PROFILES, STRUCTURAL_BINDER_PROFILE
+from .campaign_profiles import BINDER_ALIGNED_PROFILES, STRUCTURAL_BINDER_PROFILE, STRUCTURAL_PROFILES
 
 PROFILE = "canonical_af2_target_aligned"
 ATOL = {"plddt": 5e-6, "i_pae": 5e-6, "binder_scrmsd_ca": 0.003}
@@ -343,8 +343,9 @@ def verify_observation(report: dict, report_dir: Path, *, iptm_problems: list | 
         confidence = report_dir / confidence
     with np.load(confidence, allow_pickle=False) as saved:
         actual = recompute(saved, audit["profile"])
-        if audit["profile"] == STRUCTURAL_BINDER_PROFILE and audit.get("rmsd_definition") != rmsd_definition(audit["profile"]):
-            raise ValueError("Binder-aligned RMSD definition mismatch")
+        if audit["profile"] in STRUCTURAL_PROFILES and audit.get("rmsd_definition") != rmsd_definition(audit["profile"]):
+            raise ValueError("Structural RMSD definition mismatch" if audit["profile"] != STRUCTURAL_BINDER_PROFILE
+                             else "Binder-aligned RMSD definition mismatch")
         if audit["profile"] == STRUCTURAL_BINDER_PROFILE and audit.get("pose_diagnostics") is not None:
             delta = _target_frame_delta(saved["prediction_CA"], saved["reference_CA"], int(saved["target_length"]))
             expected_pose = {"target_aligned_binder_rmsd_A": float(np.sqrt(np.square(delta).sum(1).mean()))}

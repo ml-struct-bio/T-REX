@@ -13,9 +13,9 @@ PROFILE = "structural_progress"
 
 def _complete_canonical_primary(bins) -> bool:
     from .af2_protocol import selected_observation_profile
-    from .campaign_profiles import BINDER_ALIGNED_PROFILES, CANONICAL_OBSERVATION_PROFILES
+    from .campaign_profiles import STRUCTURAL_PROFILES, CANONICAL_OBSERVATION_PROFILES
     selected = selected_observation_profile()
-    if (selected in BINDER_ALIGNED_PROFILES
+    if (selected in STRUCTURAL_PROFILES
             and bins.get("observation_profile") != selected):
         return False
     return (bins.get("observation_profile") in CANONICAL_OBSERVATION_PROFILES and bins.get("evaluation_status") == "complete"
@@ -71,7 +71,8 @@ def progress(row):
     out.update(status=expected_class, structural_strict_hit=strict,
         next_structural_question="preserve_sufficiency_and_address_unmet_campaign_evidence" if strict else
                                 "reduce_axis_deficits_or_consider_supported_exploration")
-    if bins.get("observation_profile") in {"canonical_af2_binder_aligned"}:
+    from .campaign_profiles import STRUCTURAL_PROFILES
+    if bins.get("observation_profile") in STRUCTURAL_PROFILES:
         out["next_structural_question"] = "inspect_separate_axis_and_pose_evidence; strict_zero_does_not_block_exploration"
         out["biological_calibration"] = "unqualified_computational_milestone"
     return out

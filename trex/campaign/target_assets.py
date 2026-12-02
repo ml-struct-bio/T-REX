@@ -352,14 +352,14 @@ def bind_observation_qualifications(defn, registry, run, *, target_profile, eval
     import json
     import re
     import tempfile
-    from ..campaign_profiles import STRUCTURAL_GOAL_PROFILE, STRUCTURAL_BINDER_PROFILE
+    from ..campaign_profiles import STRUCTURAL_GOAL_PROFILE, STRUCTURAL_BINDER_PROFILE, STRUCTURAL_PROFILES
     from ..methods.contracts import target_identity
     from ..methods.catalog import import_plugin
     from ..observations import protocols, requests
 
     execution = defn.campaign.execution
     if (execution.campaign_goal_profile != STRUCTURAL_GOAL_PROFILE
-            or execution.canonical_observation_profile != STRUCTURAL_BINDER_PROFILE
+            or execution.canonical_observation_profile not in STRUCTURAL_PROFILES
             or 'resolved_parts' not in defn.template):
         return registry, {}
     common = {'esmfold2_complex_prediction', 'boltz2_complex_prediction', 'protenix_complex_prediction',
@@ -407,7 +407,7 @@ def bind_observation_qualifications(defn, registry, run, *, target_profile, eval
                        'qualification_input_binding': binding,
                        'runtime_files': {**receipt.get('runtime_files', {}), original['path']: original['sha256']}}
             adapter = SimpleNamespace(target_profile=target_profile, evaluator=evaluator,
-                                      observation_profile=STRUCTURAL_BINDER_PROFILE)
+                                      observation_profile=execution.canonical_observation_profile)
             # The derived receipt is verified from a staging copy and written under the run
             # only after every check below passed.
             with tempfile.TemporaryDirectory() as staging:

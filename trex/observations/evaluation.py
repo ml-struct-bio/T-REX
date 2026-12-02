@@ -14,10 +14,10 @@ from ..identity import digest
 def evaluator_profile(report: dict) -> dict:
     """Frozen evaluator identity of a canonical L report (content, not mount paths)."""
     provenance = report["evaluator_provenance"]
-    from ..campaign_profiles import STRUCTURAL_BINDER_PROFILE, rmsd_definition
+    from ..campaign_profiles import STRUCTURAL_PROFILES, rmsd_definition
     settings = report["scoring_protocol"]
     profile = report.get("observation_profile")
-    if profile in {STRUCTURAL_BINDER_PROFILE}:
+    if profile in STRUCTURAL_PROFILES:
         # The same prediction settings can produce different strict axes. Bind the
         # v2 metric contract into request/evaluation identity; other profiles hash the
         # prediction settings alone.

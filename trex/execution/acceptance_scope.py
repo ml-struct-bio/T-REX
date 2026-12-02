@@ -6,6 +6,7 @@ activations need only a passed receipt. No receipt is upgraded by this module.
 from pathlib import Path
 
 from ..identity import digest
+from ..campaign_profiles import STRUCTURAL_PROFILES
 from ..af2_observation import file_sha256
 from .tranches import evaluation_tranche_size
 
@@ -29,7 +30,7 @@ def reuses_target_qualification(config):
     policy = config.get("qualification_target_policy")
     if policy is None:
         return False
-    if policy != TARGET_INPUT_POLICY or config.get("observation_profile") != "canonical_af2_binder_aligned":
+    if policy != TARGET_INPUT_POLICY or config.get("observation_profile") not in STRUCTURAL_PROFILES:
         raise ValueError("Invalid target qualification policy for this observation profile")
     return True
 
@@ -42,7 +43,7 @@ def target_qualification_matches(tested, bound, *, reuse=False):
 
 def required(config):
     return (config.get("acceptance_scope_version") == VERSION
-            or config.get("observation_profile") in {"canonical_af2_binder_aligned"})
+            or config.get("observation_profile") in STRUCTURAL_PROFILES)
 
 
 def scope(config, kind):

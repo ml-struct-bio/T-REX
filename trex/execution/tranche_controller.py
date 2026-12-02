@@ -357,13 +357,14 @@ class TrancheController:
             if not config.get("campaign"):
                 raise ValueError("Adaptive execution requires frozen campaign context/capabilities")
         from ..af2_protocol import selected_observation_profile
-        from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, goal_profile, observation_for_goal
+        from ..campaign_profiles import (CANONICAL_OBSERVATION_PROFILES, STRUCTURAL_PROFILES, goal_profile,
+                                         observation_for_goal)
         self.observation_profile = config.get("observation_profile", "canonical_af2_target_aligned")
         if self.observation_profile not in CANONICAL_OBSERVATION_PROFILES:
             raise ValueError("Unknown controller observation profile")
         from ..evaluation_policy import validate_binding, is_default
         self.evaluation_policy = validate_binding(config, self.observation_profile)
-        if self.observation_profile in {"canonical_af2_binder_aligned"}:
+        if self.observation_profile in STRUCTURAL_PROFILES:
             if selected_observation_profile() != self.observation_profile:
                 raise ValueError("Observation profile environment/config mismatch")
             if self.adaptive and observation_for_goal(goal_profile()) != self.observation_profile:

@@ -17,3 +17,4 @@ near_miss_max_hard_fail_margin_multiplier: 1.0
 rmsd_definitions:
   canonical_af2_target_aligned: target_aligned_binder_CA_RMSD_A
   canonical_af2_binder_aligned: binder_cofold_self_aligned_CA_RMSD_A
+  canonical_af2_structural_target_aligned: target_aligned_binder_CA_RMSD_A

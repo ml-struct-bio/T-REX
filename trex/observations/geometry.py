@@ -331,7 +331,8 @@ def enabled(adapter) -> bool:
     if not review_required(adapter.config):
         return False
     config = (adapter.config.get("campaign", {}) or {}).get("geometry_review", {}) or {}
-    if getattr(adapter, 'observation_profile', None) == 'canonical_af2_binder_aligned':
+    from ..campaign_profiles import STRUCTURAL_PROFILES
+    if getattr(adapter, 'observation_profile', None) in STRUCTURAL_PROFILES:
         return config.get('enabled') is True and config.get('rule_profile') == 'structural_geometry_rules_v1'
     return False
 

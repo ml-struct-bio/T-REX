@@ -3,12 +3,17 @@ import os
 
 STRUCTURAL_GOAL_PROFILE = "structural_campaign"
 STRUCTURAL_BINDER_PROFILE = "canonical_af2_binder_aligned"
+#: Structural-campaign evaluator whose strict binder scRMSD is the binder CA RMSD after
+#: superposing the target CA atoms; Complexa designs are judged by Complexa's own AF2 check.
+STRUCTURAL_TARGET_PROFILE = "canonical_af2_structural_target_aligned"
 SIMPLE_CONTROLLER_FAMILIES = (
     "complexa_beam", "complexa_best_of_n", "complexa_fk_steering", "complexa_mcts",
     "bindcraft2", "rfd4_proteina", "pxdesign", "esmfold2_design",
     "proteinmpnn_redesign", "structure_refilter")
 BINDER_ALIGNED_PROFILES = frozenset({STRUCTURAL_BINDER_PROFILE})
-CANONICAL_OBSERVATION_PROFILES = frozenset({"canonical_af2_target_aligned", STRUCTURAL_BINDER_PROFILE})
+#: Observation profiles a structural campaign may select (its default and the explicit alternative).
+STRUCTURAL_PROFILES = frozenset({STRUCTURAL_BINDER_PROFILE, STRUCTURAL_TARGET_PROFILE})
+CANONICAL_OBSERVATION_PROFILES = frozenset({"canonical_af2_target_aligned", *STRUCTURAL_PROFILES})
 GOAL_PROFILES = frozenset({"target_frame_campaign", STRUCTURAL_GOAL_PROFILE})
 LEGACY_GOAL_PROFILE_REMOVED = "campaign_goal_profile legacy is not supported; use structural_campaign"
 
@@ -42,13 +47,36 @@ def observation_for_goal(value, observation_profile=None):
     """
     default = {"target_frame_campaign": "canonical_af2_target_aligned",
                STRUCTURAL_GOAL_PROFILE: STRUCTURAL_BINDER_PROFILE}[value]
-    allowed = {default}
+    allowed = set(STRUCTURAL_PROFILES) if value == STRUCTURAL_GOAL_PROFILE else {default}
     if observation_profile is not None:
         if observation_profile not in allowed:
             raise ValueError("Campaign and observation target profiles differ")
         return observation_profile
     selected = (os.environ.get("TREX_CANONICAL_OBSERVATION_PROFILE"))
     return selected if selected in allowed else default
+
+
+def observation_scope_matches(wanted, campaign_profile):
+    """Whether a protocol scoped to ``wanted`` runs in a campaign evaluated under ``campaign_profile``.
+
+    Protocols scoped to the structural evaluator name it by its binder-aligned id; they
+    run under every structural campaign profile (their frozen specifications are unchanged).
+    """
+    return (wanted is None or campaign_profile == wanted
+            or (wanted == STRUCTURAL_BINDER_PROFILE and campaign_profile in STRUCTURAL_PROFILES))
+
+
+def observation_axes_profile(spec_axes_profile, campaign_profile):
+    """Axes of a structural advisory observation follow the campaign's structural profile."""
+    if spec_axes_profile == STRUCTURAL_BINDER_PROFILE and campaign_profile in STRUCTURAL_PROFILES:
+        return campaign_profile
+    return spec_axes_profile
+
+
+def structural_observation_profile(policy=None):
+    """The structural evaluator a bound policy names; the structural default without one."""
+    profile = getattr(policy, "observation_profile", policy)
+    return profile if profile in STRUCTURAL_PROFILES else STRUCTURAL_BINDER_PROFILE
 
 
 def implemented_rmsd_definition(profile):
@@ -66,6 +94,8 @@ def rmsd_definition(profile):
     ``canonical_af2_target_aligned`` uses the binder Ca RMSD after superposing the target;
     the binder-cofold self-aligned fit is a diagnostic only there.
     ``canonical_af2_binder_aligned`` instead uses binder-only cofold alignment.
+    ``canonical_af2_structural_target_aligned`` (structural campaigns) uses the
+    target-superposed binder Ca RMSD.
     """
     if profile not in CANONICAL_OBSERVATION_PROFILES:
         raise ValueError("Unknown canonical observation profile")

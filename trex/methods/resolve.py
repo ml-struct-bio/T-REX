@@ -554,7 +554,8 @@ def resolve_observations(observations: Mapping, campaign: CampaignMethods) -> Fr
                     f"Observation protocol {protocol_id} runs {executable}, outside the {campaign.goal_profile} "
                     f"allowlist ({ALLOWLIST_BASIS[campaign.goal_profile]})")
             wanted = spec.evaluation.campaign_observation_profile
-            scope = ("any_bound_campaign" if wanted is None else "matches" if wanted == canonical
+            from ..campaign_profiles import observation_scope_matches
+            scope = ("any_bound_campaign" if wanted is None else "matches" if observation_scope_matches(wanted, canonical)
                      else f"campaign_observation_profile_is_not_{wanted}")
         out[protocol_id] = {"kind": kind, "configured": thaw(protocol),
                             "state": "registered" if spec is not None else "unregistered_protocol",

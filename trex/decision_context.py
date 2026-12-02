@@ -453,7 +453,7 @@ def compact_progress(progress, *, modern=False):
             "axes": axes}
 
 
-def progress_legend(profile=None, policy=None):
+def progress_legend(profile=None, policy=None, observation_profile=None):
     from .structural_progress import PROFILE as STRUCTURAL_PROFILE
     from .evaluation_policy import thresholds
     units = {"pLDDT": "0-100", "iPAE": "PAE/31A", "binder_scRMSD": "angstrom"}
@@ -461,8 +461,8 @@ def progress_legend(profile=None, policy=None):
                    "boundary": "exclusive" if axis == "binder_scRMSD" else "inclusive"}
             for axis, (threshold, direction) in thresholds(policy).items()}
     if profile == STRUCTURAL_GOAL_PROFILE:
-        from .campaign_profiles import rmsd_definition
-        axes["binder_scRMSD"]["definition"] = rmsd_definition(STRUCTURAL_BINDER_PROFILE)
+        from .campaign_profiles import rmsd_definition, structural_observation_profile
+        axes["binder_scRMSD"]["definition"] = rmsd_definition(structural_observation_profile(observation_profile))
     return {"profile": STRUCTURAL_PROFILE, "axes": axes,
         "values": "raw values are in metrics; gap_to_boundary is the capped per-axis deficit (never summed)",
         "unavailable": "requires a complete canonical primary evaluation; native/advisory metrics are separate",
@@ -1079,7 +1079,8 @@ def prompt_view(context):
         # Placement: the structural packer moves this legend into the system-prompt STATIC CONTEXT block.
         "row_legend": {"structural_progress": progress_legend(context.get("profile"),
             from_document(context['resolved_evaluation_policy']).values
-            if context.get('resolved_evaluation_policy') else None),
+            if context.get('resolved_evaluation_policy') else None,
+            observation_profile=(context.get('resolved_evaluation_policy') or {}).get('observation_profile')),
                        **({"ph_tiers": ph_tier_legend(context.get("profile"))} if proton_entry else {}),
                        "geometry_bins": ("geometry_* bins copy the current geometry receipt (geometry_ref) for the "
                                          "canonical L prediction: configured_cleft_engaged/occupied_cleft_index "

@@ -80,6 +80,12 @@ def structural_campaign_profile(monkeypatch):
     return _set_pair(monkeypatch, "structural_campaign", "canonical_af2_binder_aligned")
 
 
+@pytest.fixture
+def structural_target_aligned_profile(monkeypatch):
+    """structural_campaign <-> canonical_af2_structural_target_aligned (explicit structural evaluator)."""
+    return _set_pair(monkeypatch, "structural_campaign", "canonical_af2_structural_target_aligned")
+
+
 @pytest.fixture(autouse=True)
 def _fresh_chain_store():
     """Each test starts without chain-only structures stored by an earlier test (same content)."""

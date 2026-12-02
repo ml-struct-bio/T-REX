@@ -24,6 +24,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from ..identity import RecordRef, atomic_json, digest, pose_identity
+from ..campaign_profiles import observation_axes_profile
 from . import ledger as observation_ledger
 from . import protocols
 from .identity import pose_view, r_sequence_input, request_identity, request_key
@@ -273,7 +274,9 @@ def _mouse(adapter, state, batch, row, item, entry):
     return {"frozen": {"path": str(mouse_input), "file_sha256": sha, "pose_sha256": identity["pose_sha256"],
                        "identity": identity, "reference_path": str(mouse_input), "reference_sha256": sha,
                        "reference_identity": identity, "target_chains": list(chains),
-                       "binder_chain": target["binder_chain"], "axes_profile": spec["axes_profile"],
+                       "binder_chain": target["binder_chain"],
+                       "axes_profile": observation_axes_profile(spec["axes_profile"],
+                                                                  getattr(adapter, "observation_profile", None)),
                        "target_profile": profile, "design_input": {"path": frozen["path"], "sha256": frozen["file_sha256"]},
                        **({'endpoint_pH': binding['endpoint_pH']} if binding is not None else {}),
                        "initial_pose_receipt": {"path": str(receipt_frozen), "sha256": file_sha256(receipt_frozen)},

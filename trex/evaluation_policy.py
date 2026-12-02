@@ -66,7 +66,8 @@ class StructuralBaseline:
                                     _number(axis["near_pass_margin"], positive=True)))
         definitions = data["rmsd_definitions"]
         if (not isinstance(definitions, dict) or set(definitions) != {
-                "canonical_af2_target_aligned", "canonical_af2_binder_aligned"}
+                "canonical_af2_target_aligned", "canonical_af2_binder_aligned",
+                "canonical_af2_structural_target_aligned"}
                 or any(not isinstance(v, str) or v not in SUPPORTED_RMSD
                        for v in definitions.values())):
             raise ValueError("Unsupported RMSD profiles/implementations")

@@ -4,7 +4,8 @@ Target facts come from the frozen target context. Optional goals are declaration
 the capability/observation manifests, not this module, authorize their tools.
 """
 from .prompt_resources import text as _prompt_text
-from .campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_GOAL_PROFILE, rmsd_definition
+from .campaign_profiles import (STRUCTURAL_BINDER_PROFILE, STRUCTURAL_GOAL_PROFILE, rmsd_definition,
+                                structural_observation_profile)
 from .success_criteria import STRICT_SUCCESS
 from string import Template
 
@@ -29,16 +30,17 @@ def specification(policy=None):
         raise ValueError("Structural campaign requires an explicit hash-bound SU allocation and target context")
     if 'secondary_goals' not in goal:
         raise ValueError('Structural campaign requires explicit secondary_goals (empty means SU-only)')
+    profile = structural_observation_profile(policy)
     return {"campaign_goal": goal,
             "method_context": method_context(),
             "success_hierarchy": {
                 "profile": STRUCTURAL_GOAL_PROFILE,
                 "default_structural_success": "canonical_primary_L_strict",
-                "observation_profile": STRUCTURAL_BINDER_PROFILE,
+                "observation_profile": profile,
                 "strict_thresholds": {axis: {"threshold": value, "direction": direction,
                     "boundary": "exclusive" if axis == "binder_scRMSD" else "inclusive"}
                     for axis, (value, direction) in strict.items()},
-                "rmsd_definition": rmsd_definition(STRUCTURAL_BINDER_PROFILE),
+                "rmsd_definition": rmsd_definition(profile),
                 "strict_required_before_any_other_campaign_work": False,
                 "beyond_threshold_structural_bonus": False,
                 "experimental_success": "requires actual assay observations"}}
@@ -59,12 +61,15 @@ def role_prompt(role, tranche_size, policy=None, *, campaign_context=None):
     custom = not is_default(policy)
     supervisor_tail = ((campaign_context or {}).get("evaluation_state") or {}).get("evaluation_tail_policy") == "supervisor"
     tail_rule = _prompt_text('structural.tail.supervisor' if supervisor_tail else 'structural.tail.automatic')
-    facts = Template(_prompt_text('structural.facts')).substitute(STRUCTURAL_BINDER_PROFILE=(STRUCTURAL_BINDER_PROFILE),
+    profile = structural_observation_profile(policy)
+    facts_block = 'structural.facts' if profile == STRUCTURAL_BINDER_PROFILE else 'structural.facts.target_aligned'
+    facts = Template(_prompt_text(facts_block)).substitute(STRUCTURAL_BINDER_PROFILE=(STRUCTURAL_BINDER_PROFILE),
+        STRUCTURAL_PROFILE=profile,
         p=format(p, '.17g' if custom else 'g'), ip=format(ip, '.17g' if custom else '.12g'),
         r=format(r, '.17g' if custom else 'g'), tranche_size=tranche_size, tail_rule=tail_rule)
     lookup = shared.REFS_AND_LOOKUP_TEMPLATE.substitute(
         rows=LIMITS["max_expanded_bytes"], lookup=LOOKUP_RESERVE_BYTES)
-    output = (shared.planner_output_section(STRUCTURAL_BINDER_PROFILE)
+    output = (shared.planner_output_section(profile)
               if role == "planner" else shared.SUPERVISOR_OUTPUT)
     # The evidence presentation contract (principles 5/7/8), without a
     # species-specific confidence/pose statement or an added rule.
