@@ -320,8 +320,12 @@ def parse_complexa_output(
         family = "complexa_beam"
 
     from ..af2_protocol import selected_observation_profile
-    from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES
-    audited = selected_observation_profile() in CANONICAL_OBSERVATION_PROFILES
+    from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, complexa_inline_profile
+    profile = selected_observation_profile()
+    # A profile judging Complexa designs by Complexa's own AF2 check takes the strict axes
+    # from this row (the controller then verifies the structure and launch settings).
+    inline = complexa_inline_profile(profile)
+    audited = profile in CANONICAL_OBSERVATION_PROFILES and not inline
     with open(csv_path) as f:
         reader = csv.DictReader(f)
         for idx, row in enumerate(reader):
@@ -354,11 +358,12 @@ def parse_complexa_output(
                 "interface_contact_loss": _safe_float(row.get("af2folding_i_con")),
                 "fape": _safe_float(row.get("af2folding_fape")),
             }))
-            # native_af2 contract (no campaign profile selects it): the controller forces Complexa's
+            # native_af2 contract (no campaign profile selects it) and the Complexa inline
+            # profile: the controller forces Complexa's
             # AF2RewardModel to the official verifier settings (AF2-Multimer,
             # model_1, num_recycles=3, use_initial_guess=True), so af2folding
             # is the trusted strict/SU measurement there (canonical keys
-            # added below once a structure is confirmed). Canonical
+            # added below once a structure is confirmed). Other canonical
             # observation profiles never take strict axes from a native row.
             trusted = {} if audited else {"pLDDT": plddt, "iPAE": i_pae,
                                           "binder_scRMSD": rmsd, "ipTM": native_iptm}

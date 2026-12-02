@@ -54,6 +54,21 @@ def protocol_hash(protocol):
     return hashlib.sha256(json.dumps(protocol, sort_keys=True).encode()).hexdigest()
 
 
+def complexa_inline_settings(config_delta):
+    """Launch-pinned AF2 settings of Complexa's own check; None unless they are the canonical gate's.
+
+    Complexa's AF2 reward then runs AF2-Multimer model_1 (model index 0), 3 recycles, initial
+    guess, on the design's own structure; the overrides are the launch's exact Hydra settings.
+    """
+    from .backends.complexa import canonical_af2_overrides
+    model_nums = str((config_delta or {}).get("reward_af2_model_nums", "0"))
+    if model_nums != "0":
+        return None
+    return {"id": "complexa_af2folding_inline", "overrides": canonical_af2_overrides(model_nums),
+            "model_names": ["model_1_multimer_v3"], "num_recycles": 3, "use_initial_guess": True,
+            "use_multimer": True}
+
+
 def annotate_native_result(slot, result):
     """Only a matching final artifact and observed settings establish identity.
 
@@ -92,6 +107,20 @@ def annotate_native_result(slot, result):
     # A native summary without arrays/input/reference identity is not a canonical L.
     if selected_observation_profile() in CANONICAL_OBSERVATION_PROFILES:
         receipt = None
+    from .campaign_profiles import COMPLEXA_INLINE_SCORE_SOURCE, complexa_inline_profile
+    if (complexa_inline_profile(selected_observation_profile())
+            and bins.get("strict_score_source") == COMPLEXA_INLINE_SCORE_SOURCE):
+        # Complexa designs are judged by Complexa's own AF2 check when the launch pinned
+        # the canonical gate's settings; the controller then verifies the structure.
+        settings = complexa_inline_settings(getattr(slot.cand, "config_delta", None))
+        if settings is not None:
+            bins.update(scoring_protocol_status="complexa_inline_launch_pinned", scoring_protocol_id=settings["id"],
+                        scoring_protocol_sha256=protocol_hash(settings))
+            return replace(result, bins=bins, metrics=metrics, artifacts=artifacts)
+        bins.pop("strict_score_source")
+        bins["complexa_af2folding_status"] = "native_not_canonical_launch_settings"
+        for key in ("pLDDT", "iPAE", "binder_scRMSD", "ipTM"):
+            metrics.pop(key, None)  # the complexa_native_* values stay
     if receipt:
         bins.update(scoring_protocol_id="af2_refold", scoring_protocol_status="verified",
                     scoring_protocol_sha256=protocol_hash(receipt["actual"]))

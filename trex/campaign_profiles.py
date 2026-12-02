@@ -73,6 +73,16 @@ def observation_axes_profile(spec_axes_profile, campaign_profile):
     return spec_axes_profile
 
 
+#: Evaluation source of a Complexa final judged by Complexa's own launch-pinned AF2 check.
+COMPLEXA_INLINE_SOURCE = "complexa_inline"
+COMPLEXA_INLINE_SCORE_SOURCE = "complexa_af2folding_canonical"
+
+
+def complexa_inline_profile(profile) -> bool:
+    """Whether this observation profile judges Complexa finals by Complexa's own AF2 check."""
+    return profile == STRUCTURAL_TARGET_PROFILE
+
+
 def structural_observation_profile(policy=None):
     """The structural evaluator a bound policy names; the structural default without one."""
     profile = getattr(policy, "observation_profile", policy)

@@ -1156,6 +1156,8 @@ class TrancheController:
             return annotate(self, record, candidate, output_dir)
         bins = {**record.bins, "archive_id": self.origin}
         oid = candidate.config_delta.get("tranche_obligation_id")
+        if not oid and not record.bins.get("accounting_only") and self._complexa_inline_row(record):
+            return self._annotate_inline(record, bins)
         if not oid or record.bins.get("accounting_only"):
             return replace(record, bins=bins)
         try:
@@ -1173,6 +1175,8 @@ class TrancheController:
             source_id = obligation["source_ref"]["local_id"]
             with storage_write("archive read result_records.jsonl"):
                 source = next(r for r in self.archive.iter_records(ResultRecord, copy_records=False) if r.result_id == source_id)
+            if source.bins.get("inline_evaluation_status") == "complete":
+                raise ValueError("Canonical L of a design already judged by Complexa's own AF2 check")
             for field in ("proton_design_key", "comparison_group_id", "proton_lambda", "proton_solver_seed",
                           "origin_parent_key", "root_ref", "experimental_pH_selectivity",
                           "proton_canonical_edit_count", "proton_noncenter_acid_state_count",
@@ -1191,6 +1195,51 @@ class TrancheController:
             bins.update(evaluation_status="incomplete", canonical_evaluation_class="unavailable", ph_admission_status="incomplete",
                         tranche_obligation_id=oid, evaluation_identity_error=str(exc), canonical_primary="false")
             return replace(record, bins=bins, metrics={"unverified_"+k: v for k,v in record.metrics.items()})
+
+    def _complexa_inline_row(self, record) -> bool:
+        """A Complexa final whose launch-pinned own AF2 check is its strict measurement."""
+        from ..campaign_profiles import COMPLEXA_INLINE_SCORE_SOURCE, complexa_inline_profile
+        return (complexa_inline_profile(self.observation_profile) and record.exit_status == "ok"
+                and record.method_family.startswith("complexa_")
+                and record.bins.get("strict_score_source") == COMPLEXA_INLINE_SCORE_SOURCE
+                and record.bins.get("scoring_protocol_status") == "complexa_inline_launch_pinned")
+
+    def _annotate_inline(self, record, bins):
+        """Judge a Complexa final from its own AF2 metrics after the admission checks of ``_row``.
+
+        The same structure, chain, sequence and target-copy checks as the admission of a final
+        run first; the row then carries its verified chain map, molecule key and strict class
+        under the bound policy. A failed check removes the strict axes (the complexa_native_*
+        values stay) and records why.
+        """
+        from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
+        from ..evaluation_policy import record_binding
+        from ..output_identity import annotate_output_identity
+        from ..success_criteria import canonical_metrics_valid, is_strict_success
+        try:
+            row = self._row(record, 0)
+            mapped = annotate_output_identity(replace(record, bins=bins), target_pdb=self.target_pdb,
+                                              target_chains=tuple(self.target.chain_ids))
+            if (mapped.bins.get("output_chain_identity") != "verified"
+                    or mapped.bins.get("binder_chain") != row["frozen_input"]["chain_map"]["binder_chain"]
+                    or mapped.bins.get("target_chains") != ",".join(row["frozen_input"]["chain_map"]["target_chains"])):
+                raise ValueError("Complexa output chain map differs from its admission chain map")
+            if not canonical_metrics_valid(record.metrics):
+                raise ValueError("Complexa inline AF2 metrics are missing or invalid")
+        except StorageWriteError:
+            raise  # Retried, never archived as a failed inline evaluation
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            failed = {k: v for k, v in bins.items() if k != "strict_score_source"}
+            failed.update(inline_evaluation_status="failed", inline_evaluation_error=str(exc)[:500],
+                          canonical_evaluation_class="unavailable", canonical_primary="false")
+            return replace(record, bins=failed, metrics={k: v for k, v in record.metrics.items()
+                                                         if k not in ("pLDDT", "iPAE", "binder_scRMSD", "ipTM")})
+        strict = is_strict_success(record.metrics, policy=self.evaluation_policy.values)
+        judged = {**mapped.bins, "molecule_key": row["molecule_key"], "observation_profile": self.observation_profile,
+                  "evaluation_source": COMPLEXA_INLINE_SOURCE, "inline_evaluation_status": "complete",
+                  "evaluation_status": "complete", "canonical_evaluation_class": "strict" if strict else "valid_nonstrict",
+                  "canonical_primary": "true", **record_binding(self.evaluation_policy)}
+        return replace(record, bins=judged, artifacts=mapped.artifacts)
 
     def _settle_canary(self, slot, *, cumulative_gpu_h, final):
         if not final:

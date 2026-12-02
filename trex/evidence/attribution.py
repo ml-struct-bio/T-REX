@@ -121,7 +121,10 @@ def is_canonical_su_record(
 ) -> bool:
     """Strict result eligible under its observation profile's SU policy.
 
-    Canonical observation profiles require complete, primary canonical AF2.
+    Canonical observation profiles require complete, primary canonical AF2. Under
+    ``canonical_af2_structural_target_aligned`` a Complexa final judged strict by
+    Complexa's own launch-pinned AF2 check (complete inline evaluation) is also
+    eligible, without the canonical-primary requirement; Foldseek deduplicates SU.
     Native AF2 measurements keep their own strict/SU interpretation.
     Parent-model refolds remain advisory under either profile.
     """
@@ -133,6 +136,11 @@ def is_canonical_su_record(
         explicit_role = infer_refilter_role(ac) if ac is not None else None
     if _canonical_observation_scope(r):
         bins = r.bins or {}
+        if is_complexa_inline_record(r):
+            # Judged by Complexa's own launch-pinned AF2 check; Foldseek deduplicates SU.
+            return (bins.get("evaluation_status") == "complete"
+                    and bins.get("canonical_evaluation_class") == "strict"
+                    and structural_label_conflict(r) is None)
         return (r.method_family == "structure_refilter"
                 and explicit_role != PARENT_MODEL_REFOLD
                 and bins.get("observation_profile") in _CANONICAL_PROFILES
@@ -146,6 +154,17 @@ def is_canonical_su_record(
 
 
 from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES as _CANONICAL_PROFILES  # noqa: E402
+
+
+def is_complexa_inline_record(r: ResultRecord) -> bool:
+    """A Complexa final whose own AF2 check completed as its canonical evaluation."""
+    from ..campaign_profiles import COMPLEXA_INLINE_SCORE_SOURCE, COMPLEXA_INLINE_SOURCE, complexa_inline_profile
+    bins = r.bins or {}
+    return (r.method_family.startswith("complexa_")
+            and bins.get("evaluation_source") == COMPLEXA_INLINE_SOURCE
+            and bins.get("strict_score_source") == COMPLEXA_INLINE_SCORE_SOURCE
+            and bins.get("inline_evaluation_status") == "complete"
+            and complexa_inline_profile(bins.get("observation_profile")))
 
 
 def _canonical_observation_scope(r: ResultRecord) -> bool:
