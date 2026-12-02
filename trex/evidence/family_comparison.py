@@ -86,6 +86,9 @@ def compare(accounting: dict, enabled_families=()) -> dict:
         elif isinstance(entry, dict):
             gpu_h = _gpu_h(entry)
             evaluated, strict, su = (_count(entry.get(key)) for key in ("canonical_L_evaluated", "strict_rows", "owned_su"))
+            if evaluated is not None and entry.get("inline_evaluated"):
+                # Complexa finals judged by Complexa's own AF2 check count as evaluated designs.
+                evaluated += _count(entry["inline_evaluated"]) or 0
         else:
             gpu_h = evaluated = strict = su = None
         row = {"route_gpu_h": None if gpu_h is None else round(gpu_h, 4), "evaluated": evaluated, "strict": strict, "su": su}

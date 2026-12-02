@@ -6,7 +6,8 @@ from dataclasses import dataclass, field, replace
 
 from ..archive import RECORD_FILES
 from ..campaign_contract import native_parameters
-from ..evidence.attribution import is_canonical_su_record
+from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
+from ..evidence.attribution import is_canonical_su_record, is_complexa_inline_record
 from ..identity import RecordRef, digest
 from ..proton.cache import signature
 from ..schemas import (ActionCandidate, CANDIDATE_ID_PREFIX, EvidenceSummary, LAUNCH_ID_PREFIX,
@@ -116,9 +117,13 @@ def _origin(adapter, state, latest):
         return None
     final = _only(r for r in batch["final_rows"] if r.get("obligation_id") == oid
                   and r["source_ref"] == obligation["source_ref"])
-    if (final["selection"] != "primary_selected" or final["request_key"] != obligation["request_key"]
+    inline = obligation.get("evaluation_source") == COMPLEXA_INLINE_SOURCE
+    if (final["selection"] != ("inline_evaluated" if inline else "primary_selected")
+            or final["request_key"] != obligation["request_key"]
             or final["molecule_key"] != obligation["molecule_key"]):
         return None
+    if inline:
+        return _inline_origin(adapter, obligation, batch)
 
     refs = [RecordRef(**obligation[key]) for key in ("receipt_ref", "source_ref")]
     if any(ref.archive_id != adapter.origin or ref.kind != "result" for ref in refs):
@@ -147,8 +152,37 @@ def _origin(adapter, state, latest):
     params = evaluation.config_delta
     if (evaluation.method_family != observed.method_family or evaluation.refilter_role != "canonical_score_conversion"
             or evaluation.parent_result_id != native.result_id or params.get("source_ref") != obligation["source_ref"]
-            or params.get("tranche_obligation_id") != oid or params.get("request_key") != obligation["request_key"]
-            or native.exit_status != "ok" or generator.method_family == "structure_refilter"
+            or params.get("tranche_obligation_id") != oid or params.get("request_key") != obligation["request_key"]):
+        return None
+    return _generator_origin(adapter, batch, generator, native, oid)
+
+
+def _inline_origin(adapter, obligation, batch):
+    """The anchor is the Complexa final itself, judged by Complexa's own AF2 check."""
+    oid, bid = obligation["obligation_id"], obligation["batch_id"]
+    ref = RecordRef(**obligation["source_ref"])
+    if (obligation["receipt_ref"] != obligation["source_ref"] or ref.archive_id != adapter.origin
+            or ref.kind != "result"):
+        return None
+    native = _only(r for r in _referenced_rows(adapter, ResultRecord, "result_id", [ref.local_id])
+                   if r.result_id == ref.local_id)
+    bins = native.bins
+    if (digest(to_jsonable(native)) != ref.row_sha256 or native.target_id != adapter.target.target_id
+            or not is_complexa_inline_record(native) or not is_canonical_su_record(native)
+            or bins.get("archive_id") != adapter.origin
+            or bins.get("observation_profile") != adapter.observation_profile
+            or bins.get("canonical_evaluation_class") != "strict" or bins.get("evaluation_status") != "complete"
+            or bins.get("molecule_key") != obligation["molecule_key"]):
+        return None
+    generator = _only(c for c in _referenced_rows(adapter, ActionCandidate, "candidate_id", [bid])
+                      if c.candidate_id == bid)
+    return _generator_origin(adapter, batch, generator, native, oid)
+
+
+def _generator_origin(adapter, batch, generator, native, oid):
+    """The approved generation launch that produced ``native``, still executable as approved."""
+    bid = batch["candidate_id"]
+    if (native.exit_status != "ok" or generator.method_family == "structure_refilter"
             or generator.method_family != native.method_family or batch["method_family"] != native.method_family
             or native.parent_ids != [bid] + ([generator.parent_result_id] if generator.parent_result_id else [])
             or batch.get("approved_candidate") != to_jsonable(generator)
@@ -297,14 +331,17 @@ def _commit_copy(adapter, *, state, latest, discovery_tick, source, oid, budget,
                   "source_launch_id": source_batch["approved_launch"]["launch_id"], "native_gpu_h": native_cap,
                   "lease_duration_s": wall, "next_review_after_s": cadence, "initial_quota": quota,
                   **(origin_extra or {})}
+        inline = source_batch.get("evaluation_source")
         batch = adapter.ledger._reserve_member(current, {"candidate_id": cid, "native_cap_gpu_h": native_cap,
-            "lease_expires_at": now + wall}, request_id=request_id, family=source.method_family, initial_quota=quota)
+            "lease_expires_at": now + wall, **({"evaluation_source": inline} if inline else {})},
+            request_id=request_id, family=source.method_family, initial_quota=quota)
         batch.update(approved_candidate=to_jsonable(candidate), approved_launch=to_jsonable(launch),
                      su_repeat_origin=origin, approved_at=now, last_review_at=now,
                      next_review_after_s=cadence, lease_revision=1)
         # Commit a real first evaluation even in measured mode before any cost samples exist.
         first = current["rounds"][batch["round_ids"][0]]
-        first["attempt_reserve_gpu_h"] = current["L_cap_gpu_h"]
+        # An inline-evaluated copy (Complexa's own AF2 check) launches no L and reserves none.
+        first["attempt_reserve_gpu_h"] = 0. if inline else current["L_cap_gpu_h"]
         grant = {"action": grant_action, "origin": origin, "request_id": request_id}
         current.setdefault("scientific_decisions", {})[request_id] = {
             "approved_candidate_ids": [cid], "actions": [], "system_action": grant,

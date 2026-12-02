@@ -29,7 +29,8 @@ from .route_views import query_routes
 from ..refilter_roles import infer_refilter_role
 from ..schemas import ActionCandidate, ResultRecord
 from ..score_conversion import pending_score_conversion_parents
-from .attribution import _refilter_role_for_record, _su_key, is_canonical_su_record, is_near_miss_credit
+from .attribution import (_refilter_role_for_record, _su_key, is_canonical_su_record, is_complexa_inline_record,
+                          is_near_miss_credit)
 from .attribution import resolve_generating_record
 from .recent_window import RECENT_ROUTE_KEYS
 
@@ -379,6 +380,8 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
             _observed_variant(row['evaluation_conditions'], _evaluation_conditions(r))
         else:
             _observed_variant(row['effective_configurations'], _effective_configuration(r))
+        if not L_row and is_complexa_inline_record(r):
+            f['inline_evaluated'] = f.get('inline_evaluated', 0) + 1
         if L_row:
             row['canonical_evaluation_gpu_h'] = _sum_cost((row['canonical_evaluation_gpu_h'], gpu_h))
             f['canonical_evaluation_gpu_h'] = _sum_cost((f['canonical_evaluation_gpu_h'], gpu_h))
@@ -473,7 +476,7 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
         over = [g for (state, _, g) in launches if state in ('running', 'closed') and g is not None and (g * 3600.0 > ceiling)]
         no_finals = [g for (state, finals, g) in launches if state == 'closed' and finals == 0]
         signals = {'reference_runtime_s': FAMILY_TIMEOUT_S.get(name), 'hard_ceiling_s': ceiling, 'launches_over_hard_ceiling': len(over), 'max_launch_charged_gpu_h': _round_cost(_max_cost((g for (_, _, g) in launches))), 'closed_launches_without_finals': len(no_finals), 'family_timeouts': f['timeouts'], 'circuit_breaker_would_trip': bool(f['native_gpu_h'] is not None and f['native_gpu_h'] >= 3.0 and (f['strict_rows'] == 0) and (f['near_miss_rows'] == 0) and (f['timeouts'] >= 2))}
-        accounting[name] = {'native_gpu_h': _round_cost(f['native_gpu_h']), 'native_charged_gpu_h': _round_cost(charged), 'canonical_evaluation_gpu_h': _round_cost(f['canonical_evaluation_gpu_h']), 'su_per_route_gpu_h': f['owned_su'] / total if total is not None and total > 0 else None, 'canonical_L_evaluated': f['canonical_L_rows'], 'canonical_L_valid': f['canonical_L_valid'], 'recorded_unit_costs': _recorded_unit_costs(f.get('_unit_cost_records', [])), 'root_credit': roots.get(name, {'strict_rows': 0, 'su': 0, 'near_miss_rows': 0}), 'advisory_runtime_signals': signals}
+        accounting[name] = {'native_gpu_h': _round_cost(f['native_gpu_h']), 'native_charged_gpu_h': _round_cost(charged), 'canonical_evaluation_gpu_h': _round_cost(f['canonical_evaluation_gpu_h']), 'su_per_route_gpu_h': f['owned_su'] / total if total is not None and total > 0 else None, **({'inline_evaluated': f['inline_evaluated']} if f.get('inline_evaluated') else {}), 'canonical_L_evaluated': f['canonical_L_rows'], 'canonical_L_valid': f['canonical_L_valid'], 'recorded_unit_costs': _recorded_unit_costs(f.get('_unit_cost_records', [])), 'root_credit': roots.get(name, {'strict_rows': 0, 'su': 0, 'near_miss_rows': 0}), 'advisory_runtime_signals': signals}
     return {'route_ledger': ledger, 'family_route_accounting': accounting, 'root_of_generating_design': root_of}
 
 

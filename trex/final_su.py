@@ -56,6 +56,14 @@ SCOPE = {"numerator": "strict canonical L rows of the whole archive (POST drain 
                         "GPUs; the POST drain is not included"}
 
 
+#: Scope under a profile whose Complexa finals are judged by Complexa's own AF2 check.
+SCOPE_COMPLEXA_INLINE = {
+    **SCOPE, "numerator": "strict canonical rows of the whole archive (POST drain L included), clustered per TM: "
+                          "canonical L rows of non-Complexa designs and Complexa finals judged strict by "
+                          "Complexa's own launch-pinned AF2 check (no L); admitted L closed without a complete "
+                          "evaluation is not in it and is counted in drain.admitted_L_unevaluated"}
+
+
 def _fingerprint(value) -> str:
     """Change detection only: unlike ``identity.digest``, a non-finite metric does not raise."""
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=True).encode()).hexdigest()
@@ -364,6 +372,9 @@ def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, clust
                                        is_canonical_su_record)
     from .foldseek_clusterer import cluster_archive_pdbs
     from .schemas import ActionCandidate, EvidenceSummary, ResultRecord, TargetConstraint, to_jsonable
+    from .campaign_profiles import complexa_inline_profile
+    from .evidence.attribution import is_complexa_inline_record
+    from .output_identity import prepare_archive_results
     run = Path(run_dir)
     constraint = json.loads((run / "target_constraint.json").read_text())
     target = TargetConstraint(**constraint)
@@ -384,6 +395,9 @@ def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, clust
         # The archive identity is an input of the snapshot, compared like the rows.
         archive_id = json.loads(identity.read_text()).get("archive_id") if identity.is_file() else None
         results = list(archive.iter_records(ResultRecord))
+        if complexa_inline_profile(profile):
+            # Complexa rows carry no L chain map of their own: cluster their verified output roles.
+            results = prepare_archive_results(results, archive.root)
         spawning = index_actions_by_spawned_result(list(archive.iter_records(ActionCandidate)), results)
         strict = sorted({r.result_id for r in results
                          if r.target_id == target.target_id and is_canonical_su_record(r, spawning)})
@@ -457,19 +471,27 @@ def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, clust
                 "rows": acknowledged},
             "target_id": target.target_id, "binder_chain_id": binder_chain,
             "strict_canonical_L_rows": len(strict), "strict_result_ids_sha256": digest(strict),
+            **({"strict_rows_by_source": {
+                "complexa_inline": sum(is_complexa_inline_record(r) for r in results if r.result_id in set(strict)),
+                "canonical_L": sum(not is_complexa_inline_record(r) for r in results if r.result_id in set(strict))}}
+               if complexa_inline_profile(profile) else {}),
             "objective_tm": objective, "objective_tm_source": objective_source,
             "observation_profile": profile, "observation_profile_source": profile_source,
             "foldseek_pin": pin, "structure_hashes": hash_check,
             "su": su, "by_tm": by_tm,
             "allocated_worker_gpu_h_total": gpu_h,
             "run_su_per_allocated_worker_gpu_h_total": su / gpu_h if su is not None and gpu_h else None,
-            "denominator": denominator, "scope": SCOPE if cutoff_before is None else {
+            "denominator": denominator,
+            "scope": (SCOPE_COMPLEXA_INLINE if complexa_inline_profile(profile) else SCOPE) if cutoff_before is None else {
                 "numerator": "Available strict canonical L corpus at the verified allocation cutoff; pending measurements excluded, not failed.",
                 "denominator": "Worker-wall GPU-h through same-allocation worker cleanup; CPU readout reported separately."},
             **({"allocation_cutoff": cutoff_after} if cutoff_after is not None else {}),
             "last_live_tick": live,
-            "definition": "strict canonical L rows of the recorded corpus, Foldseek "
-                          "easy-cluster of the binder chain (alignment type 1) per TM; SU = distinct clusters"}
+            "definition": ("strict canonical rows (canonical L, and Complexa finals judged by Complexa's own AF2 "
+                           "check) of the recorded corpus, Foldseek easy-cluster of the binder chain (alignment "
+                           "type 1) per TM; SU = distinct clusters" if complexa_inline_profile(profile) else
+                           "strict canonical L rows of the recorded corpus, Foldseek "
+                           "easy-cluster of the binder chain (alignment type 1) per TM; SU = distinct clusters")}
 
 
 def main(argv=None) -> int:

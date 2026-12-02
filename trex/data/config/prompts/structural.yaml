@@ -42,11 +42,16 @@ blocks:
     The target-superposed RMSD measures fold and pose consistency in the complex
     prediction, not experimentally confirmed binding.
     Strict and SU require completed primary canonical observations; native scores and
-    advisory predictions do not mint either. SU counts strict structural clusters at
-    the configured Foldseek threshold. Preserve each axis deficit and exclusive boundary.
+    advisory predictions do not mint either. Complexa designs are judged by Complexa's
+    own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
+    on the same axes and thresholds; such a launch admits no separate canonical L, and
+    a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+    SU counts strict structural clusters at the configured Foldseek threshold, across
+    both sources. Preserve each axis deficit and exclusive boundary.
     Beyond passing the thresholds, confidence margins earn no additional SU credit.
+    Near miss: at most one axis beyond its near-pass margin, by at most 10 margins.
     Planning is asynchronous; other launches' pending evaluations do not hold planning.
-    Each launch initially admits up to ${tranche_size} unique sequences for mandatory
+    Each other launch initially admits up to ${tranche_size} unique sequences for mandatory
     canonical evaluation. ${tail_rule} State labels do not dictate actions.
     Use task_context.action_schema for supported controls and campaign-stop authority.
     Optional goals appear only in task_context.goal.secondary_goals. Empty means SU-only.

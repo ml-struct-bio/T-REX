@@ -12,7 +12,7 @@ rounded or truncated; only free-text narrative is bounded, with an explicit mark
 from __future__ import annotations
 from copy import deepcopy
 from dataclasses import is_dataclass
-from .campaign_profiles import modern_reasoning, STRUCTURAL_GOAL_PROFILE, STRUCTURAL_BINDER_PROFILE
+from .campaign_profiles import modern_reasoning, STRUCTURAL_GOAL_PROFILE
 from .evaluation_policy import from_document
 
 import copy

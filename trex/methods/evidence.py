@@ -85,7 +85,7 @@ def evaluation_feedback(records):
                 })
             if (values and parent is not None and _binder_hash(parent) == sequence
                     and parent.target_id == record.target_id and parent.exit_status == "ok"
-                    and parent.bins.get("scoring_protocol_status") == "verified"
+                    and parent.bins.get("scoring_protocol_status") in {"verified", "complexa_inline_launch_pinned"}
                     and parent.bins.get("scoring_protocol_sha256")):
                 canonical = progress({"bins": parent.bins, "metrics": parent.metrics})
                 if canonical["status"] in {"strict", "valid_nonstrict"}:

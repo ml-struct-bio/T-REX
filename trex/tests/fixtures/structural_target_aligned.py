@@ -54,11 +54,14 @@ def controller(tmp_path, monkeypatch, profile=NEW, *, seed_entry=True, family="f
 
 def complexa_record(candidate, rid, pdb, *, metrics=None, bins=None, target_id="structural_test"):
     """A parsed Complexa final whose launch pinned the canonical gate's AF2 settings."""
+    from trex.af2_protocol import complexa_inline_settings, protocol_hash
     from trex.schemas import ResultRecord
+    sha = protocol_hash(complexa_inline_settings({}))
     return ResultRecord(rid, [candidate.candidate_id], target_id, candidate.method_family,
                         {**NATIVE, **(STRICT if metrics is None else metrics)}, 0.001, "ok",
                         {"sample_index": "0", "final_emission_ordinal": "0",
                          "strict_score_source": "complexa_af2folding_canonical",
                          "scoring_protocol_status": "complexa_inline_launch_pinned",
-                         "scoring_protocol_id": "complexa_af2folding_inline", **(bins or {})},
+                         "scoring_protocol_id": "complexa_af2folding_inline", "scoring_protocol_sha256": sha,
+                         **(bins or {})},
                         {"pdb_path": str(pdb)})

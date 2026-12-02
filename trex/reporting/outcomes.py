@@ -33,7 +33,9 @@ def execution_outcomes(root):
                 'metrics':match['metrics'] if verified else None,
                 'attempts':obligation['attempts'],
                 'failure_class':obligation.get('failure_class'),
-                'failure_reason':obligation.get('failure_reason')})
+                'failure_reason':obligation.get('failure_reason'),
+                **({'evaluation_source':obligation['evaluation_source']}
+                   if obligation.get('evaluation_source') else {})})
         batches.append({'candidate_id':bid,'method_family':batch.get('method_family'),
             'approved_candidate':batch.get('approved_candidate'),
             'approved_launch':batch.get('approved_launch'),

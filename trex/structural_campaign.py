@@ -4,8 +4,8 @@ Target facts come from the frozen target context. Optional goals are declaration
 the capability/observation manifests, not this module, authorize their tools.
 """
 from .prompt_resources import text as _prompt_text
-from .campaign_profiles import (STRUCTURAL_BINDER_PROFILE, STRUCTURAL_GOAL_PROFILE, rmsd_definition,
-                                structural_observation_profile)
+from .campaign_profiles import (STRUCTURAL_BINDER_PROFILE, STRUCTURAL_GOAL_PROFILE, complexa_inline_profile,
+                                rmsd_definition, structural_observation_profile)
 from .success_criteria import STRICT_SUCCESS
 from string import Template
 
@@ -35,7 +35,8 @@ def specification(policy=None):
             "method_context": method_context(),
             "success_hierarchy": {
                 "profile": STRUCTURAL_GOAL_PROFILE,
-                "default_structural_success": "canonical_primary_L_strict",
+                "default_structural_success": ("canonical_primary_L_strict_or_complexa_inline_strict"
+                                               if complexa_inline_profile(profile) else "canonical_primary_L_strict"),
                 "observation_profile": profile,
                 "strict_thresholds": {axis: {"threshold": value, "direction": direction,
                     "boundary": "exclusive" if axis == "binder_scRMSD" else "inclusive"}

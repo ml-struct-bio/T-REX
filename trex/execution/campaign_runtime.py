@@ -1,6 +1,6 @@
 """Shared campaign evidence, capability and execution context for the T-REX controller."""
 from __future__ import annotations
-from ..campaign_profiles import modern_reasoning, STRUCTURAL_GOAL_PROFILE
+from ..campaign_profiles import modern_reasoning, STRUCTURAL_GOAL_PROFILE, complexa_inline_profile
 
 import json
 import copy
@@ -1513,6 +1513,11 @@ def decision_focus(adapter, evidence, context, *, previous=None, scan=True):
             "canonical_evaluation_reservation_per_unique_sequence_gpu_h": attempt_reserve * MAX_ATTEMPTS,
             "initial_tranche_max_unique_sequences": tranche_size,
             "canonical_evaluation_initial_batch_reservation_gpu_h": tranche_size * attempt_reserve * MAX_ATTEMPTS,
+            **({"complexa_inline_evaluation_reservation_gpu_h": 0.,
+                "complexa_inline_evaluation": "A Complexa launch whose own AF2 check uses the canonical settings "
+                                              "(reward_af2_model_nums 0) is judged by that check and reserves no "
+                                              "canonical L; another model pool is evaluated by canonical L"}
+               if complexa_inline_profile(getattr(adapter, "observation_profile", None)) else {}),
             **({"canonical_evaluation_reservation_basis": (
                 f"measured: {measured['quantile']:.0%} of {measured['measured_attempts']} finished evaluation attempts"
                 if measured["measured_attempts"] >= measured["min_attempts"] else
