@@ -365,7 +365,12 @@ def test_wave_launches_are_priced_in_global_rank_order(campaign, structural_rule
     refreshed = refreshed_context(adapter, evidence)
     prompt = json.loads(supervisor.build_user_prompt(refreshed, [], [first]))
     assert any(row["reason"] == rejected.reason for row in prompt["task_context"]["previous_rejections"])
-    assert prompt["candidates"][0]["max_generation_gpu_h_now"] == pytest.approx(headroom - total)
+    # After the decision, the admitted launch's family has no strict success yet, so its first lease was
+    # shortened (execution.first_lease) and only that shorter lease stays reserved.
+    from trex.execution.first_lease import FIRST_LEASE_GPU_H
+    kept = min(native, FIRST_LEASE_GPU_H) + evaluation
+    assert adapter.ledger.read()["batches"][second.candidate_id]["cap_gpu_h"] == pytest.approx(min(native, FIRST_LEASE_GPU_H))
+    assert prompt["candidates"][0]["max_generation_gpu_h_now"] == pytest.approx(headroom - kept)
 
 
 def test_ranked_reservation_replay_preserves_order_and_does_not_duplicate_a_launch(campaign, structural_rules):

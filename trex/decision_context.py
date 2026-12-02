@@ -237,9 +237,13 @@ def evidence_view(evidence):
         out["execution_realization"] = execution
     from .evidence.route_ledger import accounting_view
     from .evidence.route_views import family_accounting
+    families = family_accounting(raw)
     out["family_route_accounting"] = {
         family: accounting_view(entry)
-        for family, entry in family_accounting(raw).items()}
+        for family, entry in families.items()}
+    from .evidence.family_comparison import compare as compare_families
+    methods = (raw.get("task_context") or {}).get("methods")
+    out["family_comparison"] = compare_families(families, methods if isinstance(methods, dict) else ())
     if modern:
         if raw.get("route_ledger"):  # the archive keeps every route; the view applies the cap
             from .evidence.route_ledger import view as route_ledger_view
@@ -301,6 +305,11 @@ def evidence_view(evidence):
                                       "this summary's complete route_ledger before display caps. "
                                       "Family SU/GPU-h uses sum of those routes' route_gpu_h, with unknowns preserved. "
                                       "Other family observations retain their recorded scope. Exact source: full_summary_ref.",
+            "family_comparison": "Per enabled family: recorded route GPU-h, owned SU, SU per GPU-h and its two-sided "
+                                 "90% Poisson interval. evidence = unexplored (< probe_floor_gpu_h recorded), measured "
+                                 "(>= 1 SU), inconclusive (0 SU, interval still reaches the best family's lower bound), "
+                                 "below_best (interval upper bound < best family's lower bound). A 0 from a small "
+                                 "sample is not evidence that a family is worse.",
             "execution_realization": "Recorded starts keep their existing non-chain dispatch scope. "
                              "Failure categories count whole-history raw-family failure records. "
                              "Current work_records retain the selected "
