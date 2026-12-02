@@ -98,16 +98,22 @@ def policy(config: dict, observation_profile: str) -> dict:
             or any(type(s) is not int or s not in SOLVER_SEEDS for s in seeds)):
         raise ValueError(f"proton.{CALIBRATION_CONFIG_KEY}.lambda0_solver_seeds must be a non-empty subset of "
                          f"{list(SOLVER_SEEDS)}")
+    panel = {"enabled": cal_enabled, "stage": "A", "members": ["original_parent", "matched_lambda0"],
+             "lambda0_solver_seeds": sorted(seeds), "evaluator_seeds": list(EVALUATOR_SEEDS),
+             "canonical_seed": 0, "dispatched_seeds": [s for s in EVALUATOR_SEEDS if s != 0],
+             "trigger": "the member's seed-0 canonical L obligation is complete",
+             "cost_lane": "ph", "priority": "af2_refold",
+             "role": "advisory sigma_eval / Delta_redesign repeats; never strict/SU, never replaces seed 0"}
+    from ..backends.af2 import CANDIDATE_HASH_SEED_RULE, canonical_seed_rule
+    if canonical_seed_rule(observation_profile) == CANDIDATE_HASH_SEED_RULE:
+        # The canonical L uses its per-candidate hash seed; the repeats keep their explicit seeds.
+        panel.update(canonical_seed=CANDIDATE_HASH_SEED_RULE,
+                     trigger="the member's canonical L obligation is complete",
+                     role="advisory sigma_eval / Delta_redesign repeats; never strict/SU, never replaces the canonical L")
     return {"schema": POLICY_SCHEMA, "enabled": enabled, "source": source,
             "defaults": DEFAULTS,
             "observation_profile": observation_profile,
-            "calibration_panel": {
-                "enabled": cal_enabled, "stage": "A", "members": ["original_parent", "matched_lambda0"],
-                "lambda0_solver_seeds": sorted(seeds), "evaluator_seeds": list(EVALUATOR_SEEDS),
-                "canonical_seed": 0, "dispatched_seeds": [s for s in EVALUATOR_SEEDS if s != 0],
-                "trigger": "the member's seed-0 canonical L obligation is complete",
-                "cost_lane": "ph", "priority": "af2_refold",
-                "role": "advisory sigma_eval / Delta_redesign repeats; never strict/SU, never replaces seed 0"}}
+            "calibration_panel": panel}
 
 
 def _arms(batch):

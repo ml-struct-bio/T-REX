@@ -71,6 +71,7 @@ def _advisory_observation_specs() -> dict[str, MethodSpec]:
 
 def _observation_specs() -> dict[str, MethodSpec]:
     from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, rmsd_definition
+    from ..backends.af2 import SEED_ZERO_RULE, canonical_seed_rule
     specs = {}
     for profile in sorted(CANONICAL_OBSERVATION_PROFILES):
         specs[profile] = MethodSpec(
@@ -81,7 +82,9 @@ def _observation_specs() -> dict[str, MethodSpec]:
             inputs=InputContract(requires_parent_pdb=True, conditioning="exact_design_pose"),
             evaluation=EvaluationContract(
                 kind="af2_refold", observation_profile=profile, evaluator_family="structure_refilter",
-                af2_protocol_id="af2_refold", seed=0, rmsd_definition=rmsd_definition(profile),
+                # None: a per-candidate seed (the canonical L hash rule) instead of seed 0.
+                af2_protocol_id="af2_refold", seed=0 if canonical_seed_rule(profile) == SEED_ZERO_RULE else None,
+                rmsd_definition=rmsd_definition(profile),
                 input_forms=tuple(OBSERVATION_EXECUTION_PATHS.get("af2_refold", ())),
                 evaluation_key_source="trex.execution.tranche_controller (trex.preparation-request.v1)"),
         )

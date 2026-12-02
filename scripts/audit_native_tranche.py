@@ -17,6 +17,7 @@ from trex.schemas import ResultRecord, to_jsonable
 from trex.output_identity import chain_sequences
 from trex.af2_protocol import refilter_protocol
 from trex.observation_binding import verify_completed_binding
+from trex.backends.af2 import canonical_l_seed, frozen_campaign_seed
 from trex.execution.tranches import drain_complete, resolved_obligation, evaluation_tranche_size
 
 
@@ -74,9 +75,11 @@ def main():
         report_path = Path(row.artifacts["af2_report_path"])
         assert file_sha256(report_path) == row.artifacts["af2_report_sha256"]
         # Storage-v2 obligations reference their final row; resolve before binding.
+        campaign_seed = frozen_campaign_seed(config)
         bindings[str(report_path.resolve())] = verify_completed_binding(resolved_obligation(ledger, obs),
             json.loads(report_path.read_text()), target_profile=config["target_profile"],
-            evaluator_profile=config["evaluator_profile"])
+            evaluator_profile=config["evaluator_profile"],
+            expected_seed=0 if campaign_seed is None else canonical_l_seed(obs["obligation_id"], campaign_seed))
     reports = list((root / "archive").rglob("af2_refilter_result.json"))
     assert len(reports) == batch["valid_canonical_evaluation_complete"] == len(ledger["obligations"])
     assert {str(path.resolve()) for path in reports} == set(bindings)

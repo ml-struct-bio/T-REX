@@ -115,8 +115,9 @@ def verify_control(report_path: Path, report_sha256: str, *, sequence: str, conf
     observation_profile = config.get("observation_profile", "canonical_af2_target_aligned")
     if report.get("observation_profile") != observation_profile:
         raise ValueError("Control L belongs to another canonical observation profile")
-    if (report.get("execution_input") or {}).get("seed") != 0:
-        raise ValueError("Control L is not the canonical seed-0 observation")
+    from ..output_parsers.af2_refilter import launch_expected_seed
+    if (report.get("execution_input") or {}).get("seed") != launch_expected_seed(report, path.parent):
+        raise ValueError("Control L does not use its canonical evaluation seed")
     mapping = report["metric_audit"]["input_residue_map"]
     binder = "".join(r["aa"] for r in mapping if r["role"] == "binder")
     target = "".join(r["aa"] for r in mapping if r["role"] == "target")

@@ -331,6 +331,9 @@ class TrancheController:
                 raise ValueError("Frozen controller config lacks its current evaluation policy binding")
             config.setdefault("resolved_evaluation_policy", saved["resolved_evaluation_policy"])
             config.setdefault("observation_profile", saved["observation_profile"])
+            from ..backends.af2 import SEED_CONFIG_KEY
+            if SEED_CONFIG_KEY in saved:
+                config.setdefault(SEED_CONFIG_KEY, saved[SEED_CONFIG_KEY])
         else:
             config.setdefault("observation_profile", "canonical_af2_target_aligned")
             if "resolved_evaluation_policy" not in config:
@@ -364,6 +367,9 @@ class TrancheController:
             raise ValueError("Unknown controller observation profile")
         from ..evaluation_policy import validate_binding, is_default
         self.evaluation_policy = validate_binding(config, self.observation_profile)
+        from ..backends.af2 import frozen_campaign_seed
+        # The frozen campaign seed of the per-candidate canonical L seed rule (None: seed 0).
+        self.campaign_seed = frozen_campaign_seed(config)
         if self.observation_profile in STRUCTURAL_PROFILES:
             if selected_observation_profile() != self.observation_profile:
                 raise ValueError("Observation profile environment/config mismatch")
@@ -526,7 +532,14 @@ class TrancheController:
             print(f"[evaluator_canary] qualification input unavailable for canaries: {exc}", flush=True)
         self.ledger.qualify_evaluator(receipt_sha256=receipt, healthy=True)
 
-    def _verify_evaluator(self, report, *, qualification=False):
+    def canonical_seed(self, obligation_id):
+        """AF2 seed of this obligation's canonical L (0 under the seed-zero rule)."""
+        if getattr(self, "campaign_seed", None) is None:
+            return 0
+        from ..backends.af2 import canonical_l_seed
+        return canonical_l_seed(obligation_id, self.campaign_seed)
+
+    def _verify_evaluator(self, report, *, qualification=False, expected_seed=0):
         from ..af2_protocol import refilter_protocol
         expected = refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"],
                                      num_recycles=3, use_initial_guess=True)
@@ -543,8 +556,9 @@ class TrancheController:
             measured = from_document(report['resolved_evaluation_policy'])
             if measured != self.evaluation_policy:
                 raise ValueError('Observation strict policy differs from the frozen campaign')
-        if report["execution_input"]["seed"] != 0 or report.get("observation_profile") != getattr(self, "observation_profile", "canonical_af2_target_aligned"):
-            raise ValueError("Not a canonical seed-0 observation")
+        if (report["execution_input"]["seed"] != expected_seed
+                or report.get("observation_profile") != getattr(self, "observation_profile", "canonical_af2_target_aligned")):
+            raise ValueError("Not a canonical observation with its frozen seed")
 
     def reserve_candidates(self, candidates: list[ActionCandidate], *, request_id: str):
         launches = []
@@ -640,7 +654,7 @@ class TrancheController:
         request_identity = {"schema": "trex.preparation-request.v1", "molecule": identity["molecule_key"],
                             "target": self.target_profile, "input_pose": identity,
                             "metric_reference": reference_identity, "evaluator": self.evaluator,
-                            "seed": 0, "preparation": "af2_refold_input_pdb_wildtype"}
+                            "seed": self._request_seed(), "preparation": "af2_refold_input_pdb_wildtype"}
         from ..evaluation_policy import is_default
         if not is_default(self.evaluation_policy):
             request_identity['evaluation_policy_sha256'] = self.evaluation_policy.document()['sha256']
@@ -657,6 +671,14 @@ class TrancheController:
                                  "pose_sha256": identity["pose_sha256"], "identity": identity,
                                  "reference_identity": reference_identity, "chain_map": mapping,
                                  "request_identity": request_identity}}
+
+    def _request_seed(self):
+        """Seed of a preparation request: 0, or the name of the per-candidate hash rule
+        (its value depends on the obligation id, which this request key defines)."""
+        if getattr(self, "campaign_seed", None) is None:
+            return 0
+        from ..backends.af2 import CANDIDATE_HASH_SEED_RULE
+        return CANDIDATE_HASH_SEED_RULE
 
     def observe_generation(self, candidate, *, cumulative_gpu_h, final):
         """Replay archive rows after any partial write; admitted input never moves.
@@ -1095,8 +1117,11 @@ class TrancheController:
             raise EvaluationFailure("io", str(exc)) from exc
         except (ValueError, KeyError, TypeError) as exc:
             raise EvaluationFailure("receipt", f"AF2 receipt verification failed: {exc}") from exc
+        seed = self.canonical_seed(candidate.config_delta["tranche_obligation_id"])
         try:
-            self._verify_evaluator(report)
+            # Seed-zero campaigns keep the one-argument call (the default expected seed 0).
+            self._verify_evaluator(report, **({"expected_seed": seed}
+                                              if getattr(self, "campaign_seed", None) is not None else {}))
         except (ValueError, KeyError, TypeError) as exc:
             raise EvaluationFailure("evaluator_identity", str(exc)) from exc
         frozen = self.frozen_parent(candidate)
@@ -1113,7 +1138,7 @@ class TrancheController:
         key = af2_evaluation_key(molecule=obs["molecule_key"], target_profile=self.target_profile,
                                  input_pose_sha256=frozen["pose_sha256"], audit=audit,
                                  reference_pose_sha256=frozen["reference_identity"]["pose_sha256"],
-                                 evaluator=self.evaluator, seed=0,
+                                 evaluator=self.evaluator, seed=seed,
                                  evaluation_policy_sha256=report['execution_input'].get('evaluation_policy_sha256'))
         return key, metrics
 

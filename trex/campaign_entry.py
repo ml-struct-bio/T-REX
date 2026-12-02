@@ -1792,6 +1792,7 @@ def prepare(args) -> int:
         selected_evaluation_policy = resolve_evaluation_policy(template_tc['observation_profile'],
                                                               defn.campaign.execution.strict_thresholds)
         from .execution_example_config import execution_example_counts
+        from .backends.af2 import canonical_evaluation_seed
         tc = {"schema": template_tc["schema"], "mode": template_tc["mode"], "total_gpu_h": launch.worker_budget_gpu_h,
               "execution_example_counts": execution_example_counts(defn.campaign.execution.execution_example_counts),
               "lease_overrun_policy": defn.campaign.execution.lease_overrun_policy,
@@ -1805,6 +1806,7 @@ def prepare(args) -> int:
               "resolved_evaluation_policy": selected_evaluation_policy.document(),
               "completion_policy": "allocation_cutoff",
               "canonical_evaluation_attempt_cap_s": L_cap, "observation_profile": template_tc["observation_profile"],
+              **canonical_evaluation_seed(template_tc["observation_profile"], launch.seed),
               "evaluation_tranche_size": defn.campaign.execution.evaluation_tranche_size,
               "target_profile": target_profile, "evaluator_profile": evaluator["profile"],
               "evaluator_qualification_report": evaluator["report"]["path"] if evaluator["report"] else None,
@@ -2337,7 +2339,7 @@ def drain(args) -> int:
 
     Committed work = admitted canonical L, admitted advisory observations and the
     tau-calibration repeats committed with already reserved Stage A blocks
-    (the controller admits them once each member's seed-0 L is complete and
+    (the controller admits them once each member's canonical L is complete and
     writes the calibration receipt; they drain like L). No planning or generation.
 
     The drain holds the archive's controller lock, stops at the allocation end
@@ -2411,6 +2413,9 @@ def drain(args) -> int:
                 controller.TARGET_CHAIN_IDS = tuple(constraint.chain_ids)
                 controller.TARGET_RES_COUNT = len(config["target_profile"]["residue_mapping"])
                 controller.RUN_SEED = campaign.config.run.seed
+                frozen_seed = getattr(adapter, "campaign_seed", None)
+                if frozen_seed is not None and frozen_seed != controller.RUN_SEED:
+                    raise PrepareError("run.seed differs from the frozen canonical evaluation seed of this campaign")
                 pending, retries, deferred = [], {}, set()
                 # Same order as the controller resume: salvage finished worker receipts, then
                 # refuse unresolved claims (operator: tranche_operator.py resolve-held / release-claimed).

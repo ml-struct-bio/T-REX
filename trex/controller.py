@@ -1959,6 +1959,9 @@ def _main(
     if task_enabled():
         raise ValueError("Sequence tranches cannot run a second task-portfolio controller")
     tranches = TrancheController(archive, target=target, target_pdb=TARGET_PDB_PATH, config=tranche_config)
+    if tranches.campaign_seed is not None and tranches.campaign_seed != RUN_SEED:
+        raise ControllerStartupError(f"--seed {RUN_SEED} differs from the frozen canonical evaluation seed "
+                                     f"{tranches.campaign_seed} of this campaign")
     from .execution import cutoff
     if cutoff.enabled(tranche_config) and tranches.ledger.read().get("allocation_closed_at") is not None:
         raise ControllerStartupError("Campaign allocation is closed; use CPU readout")

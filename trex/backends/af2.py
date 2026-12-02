@@ -5,12 +5,13 @@ scientific command contract so it can be reviewed and tested independently.
 """
 
 from __future__ import annotations
-from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES
+from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, STRUCTURAL_TARGET_PROFILE
 
 
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Mapping
 
@@ -20,6 +21,61 @@ from .process_management import WorkerLaunch, isolated_subprocess_environment
 def _launch_seed(candidate_id: str, campaign_seed: int) -> int:
     seed_key = f"{candidate_id}|af2_refilter|s{campaign_seed}".encode()
     return int(hashlib.sha256(seed_key).hexdigest()[:8], 16) % 1_000_000
+
+
+#: Seed rule of a canonical L under ``canonical_af2_structural_target_aligned``: a per-candidate
+#: hash of the attempt-stable L id ``tranche_L_{obligation_id}`` and the frozen campaign seed.
+CANDIDATE_HASH_SEED_RULE = "candidate_hash_af2_refilter_v1"
+#: Seed rule of every other canonical evaluation (other profiles, observations, canaries).
+SEED_ZERO_RULE = "seed_zero"
+L_PREFIX = "tranche_L_"
+
+
+def canonical_seed_rule(observation_profile: str) -> str:
+    return CANDIDATE_HASH_SEED_RULE if observation_profile == STRUCTURAL_TARGET_PROFILE else SEED_ZERO_RULE
+
+
+def canonical_l_seed(obligation_id: str, campaign_seed: int) -> int:
+    """The AF2 seed of canonical L ``tranche_L_{obligation_id}``; a retry keeps it."""
+    if type(campaign_seed) is not int or campaign_seed < 0:
+        raise ValueError("Canonical L seed requires the frozen nonnegative campaign seed")
+    return _launch_seed(f"{L_PREFIX}{obligation_id}", campaign_seed)
+
+
+SEED_CONFIG_KEY = "canonical_evaluation_seed"
+
+
+def canonical_evaluation_seed(observation_profile: str, campaign_seed: int) -> dict:
+    """Tranche-config entry freezing the campaign seed of the hash rule ({} under seed zero)."""
+    if canonical_seed_rule(observation_profile) != CANDIDATE_HASH_SEED_RULE:
+        return {}
+    if type(campaign_seed) is not int or campaign_seed < 0:
+        raise ValueError("Canonical L seed requires the frozen nonnegative campaign seed")
+    return {SEED_CONFIG_KEY: {"rule": CANDIDATE_HASH_SEED_RULE, "campaign_seed": campaign_seed}}
+
+
+def frozen_campaign_seed(config: dict) -> int | None:
+    """The frozen campaign seed of a hash-rule controller config; None under seed zero."""
+    if canonical_seed_rule(config.get("observation_profile")) != CANDIDATE_HASH_SEED_RULE:
+        if SEED_CONFIG_KEY in config:
+            raise ValueError("A seed-zero observation profile carries no canonical evaluation seed")
+        return None
+    value = config.get(SEED_CONFIG_KEY)
+    if (not isinstance(value, dict) or set(value) != {"rule", "campaign_seed"}
+            or value["rule"] != CANDIDATE_HASH_SEED_RULE
+            or type(value["campaign_seed"]) is not int or value["campaign_seed"] < 0):
+        raise ValueError("Controller config lacks its frozen canonical evaluation seed")
+    return value["campaign_seed"]
+
+
+def _canonical_seed(observation_profile: str, candidate_id: str, campaign_seed: int) -> int:
+    """Seed 0, except a canonical L under the per-candidate hash rule."""
+    if canonical_seed_rule(observation_profile) != CANDIDATE_HASH_SEED_RULE or not candidate_id.startswith(L_PREFIX):
+        return 0
+    match = re.fullmatch(re.escape(L_PREFIX) + r"(.+)_a[1-9][0-9]*", candidate_id)
+    if match is None:
+        raise ValueError("Canonical L candidate lacks its attempt-stable obligation id")
+    return canonical_l_seed(match.group(1), campaign_seed)
 
 
 def prepare_af2_refilter_launch(
@@ -48,7 +104,8 @@ def prepare_af2_refilter_launch(
     expected = effective_refilter_protocol(profile, delta)
     model_names = ",".join(expected["model_names"])
     num_recycles = expected["num_recycles"]
-    seed = 0 if observation_profile in CANONICAL_OBSERVATION_PROFILES else _launch_seed(candidate_id, campaign_seed)
+    seed = (_canonical_seed(observation_profile, candidate_id, campaign_seed)
+            if observation_profile in CANONICAL_OBSERVATION_PROFILES else _launch_seed(candidate_id, campaign_seed))
     # Extra seeds require an explicitly advisory refold, never seed shopping.
     if "advisory_evaluator_seed" in delta:
         seed = delta["advisory_evaluator_seed"]
@@ -123,4 +180,4 @@ def prepare_af2_refilter_launch(
     )
 
 
-__all__ = ["prepare_af2_refilter_launch"]
+__all__ = ["prepare_af2_refilter_launch", "canonical_l_seed", "canonical_seed_rule"]

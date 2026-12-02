@@ -52,8 +52,10 @@ def af2_evaluation_key(*, molecule_key, target, input_pose_sha256, audit, refere
     """Exact key of one AF2 observation: the canonical L rule (``trex.identity.af2_evaluation_key``).
 
     One definition. ``seed`` is the evaluator seed actually run: 0 for every
-    advisory observation and canonical L; 1/2 only for the tau calibration
-    repeats, whose keys therefore differ per seed and never equal a seed-0 key.
+    advisory observation and for canonical L under the seed-zero rule; the
+    per-candidate hash seed for canonical L under
+    ``canonical_af2_structural_target_aligned``; 1/2 only for the tau calibration
+    repeats, whose keys therefore differ per seed.
     """
     return _af2_key(molecule=molecule_key, target_profile=target, input_pose_sha256=input_pose_sha256, audit=audit,
                     reference_pose_sha256=reference_pose_sha256, evaluator=evaluator, seed=seed,

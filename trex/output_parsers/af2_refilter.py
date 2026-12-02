@@ -120,6 +120,30 @@ def target_aligned_binder_rmsd(report: dict) -> float | None:
     return float(value)
 
 
+def _expected_canonical_seed(report: dict, output_dir: Path, ctx) -> int | None:
+    """Seed of a canonical evaluation: 0, or the launch-recorded seed of a hash-rule canonical L.
+
+    Under the per-candidate hash rule the controller verifies the value itself against the
+    frozen campaign seed; here the launch-pinned expected input supplies it. Observations
+    and evaluator canaries keep seed 0.
+    """
+    from ..backends.af2 import L_PREFIX
+    if not str(getattr(ctx, "candidate_id", "") or "").startswith(L_PREFIX):
+        return 0
+    return launch_expected_seed(report, output_dir)
+
+
+def launch_expected_seed(report: dict, output_dir: Path) -> int | None:
+    """Canonical seed of a canonical L report without its spawning candidate (0, or launch-recorded)."""
+    from ..backends.af2 import CANDIDATE_HASH_SEED_RULE, canonical_seed_rule
+    profile = report.get("observation_profile")
+    if profile not in CANONICAL_OBSERVATION_PROFILES or canonical_seed_rule(profile) != CANDIDATE_HASH_SEED_RULE:
+        return 0
+    identity = _read_identity(Path(output_dir) / "af2_expected_input.json") or {}
+    seed = identity.get("seed")
+    return seed if type(seed) is int and identity.get("observation_profile") == profile else None
+
+
 def _read_identity(path: Path) -> dict | None:
     try:
         value = json.loads(path.read_text())
@@ -181,7 +205,8 @@ def parse_af2_refilter_output(
         _model_names = [m.strip() for m in _model_names.split(",") if m.strip()]
     _n_models = len(_model_names) if isinstance(_model_names, (list, tuple)) else 1
     _is_advisory = ctx.refilter_role == PARENT_MODEL_REFOLD or _n_models > 1
-    if audited_profile and (report.get("execution_input") or {}).get("seed") != 0:
+    if audited_profile and (report.get("execution_input") or {}).get("seed") != _expected_canonical_seed(
+            report, output_dir, ctx):
         _is_advisory = True
     if audited_profile:
         from ..af2_protocol import refilter_protocol
