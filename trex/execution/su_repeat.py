@@ -192,7 +192,11 @@ def _source_budget(adapter, state, batch):
                   if (row.task_context or {}).get("snapshot_id") == action["snapshot_id"]]
         if clocks:
             clock = min(clocks)
-    return (_amount(min(response["native_gpu_h"], batch["cap_gpu_h"]), positive=True),
+    # A copy is made only after its setup found an SU, so a source whose first lease the controller
+    # shortened (first_lease) is copied at the GPU-h the Supervisor approved, not at the shortened cap.
+    approved_gpu_h = (batch.get("first_lease_clamp") or {}).get("requested_gpu_h")
+    native = approved_gpu_h if approved_gpu_h is not None else min(response["native_gpu_h"], batch["cap_gpu_h"])
+    return (_amount(native, positive=True),
             _amount(inc["lease_expires_at"] - clock, positive=True),
             _amount(inc["next_review_after_s"], positive=True))
 

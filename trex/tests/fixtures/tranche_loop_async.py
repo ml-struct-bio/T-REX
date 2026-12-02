@@ -25,6 +25,9 @@ class _Ledger:
 
     _read_view = read
 
+    def lease(self, batch_id):
+        raise ValueError(f"No lease for batch {batch_id}")  # as TrancheLedger.lease for a batch it does not hold
+
     def barrier(self):
         return {"blocks_planning": False, "evaluator_health": "healthy"}
 

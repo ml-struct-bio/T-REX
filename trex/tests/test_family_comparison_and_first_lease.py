@@ -117,3 +117,114 @@ def test_the_review_view_shows_recorded_progress_without_projections():
     assert b2["family_evidence"]["su_per_gpu_h_90"] == pytest.approx([0.179, 1.196], abs=1e-3)
     assert not {"opportunity", "su_at_best_lower_bound"} & (b1.keys() | b2.keys())  # no projected SU
     assert "strict_so_far" not in view["items"]["q"] and "comparison_meaning" in view
+
+
+# --- A first lease is not ended before its first final (first_lease.extend_without_finals) ---------------
+
+class _Ledger:
+    """Lease views and a lock-free ``_mutate`` over one in-memory state."""
+
+    def __init__(self, state, refuse=False):
+        self.state, self.refuse, self.events = state, refuse, []
+
+    def lease(self, cid):
+        batch = self.state["batches"][cid]
+        return {k: batch.get(k) for k in ("cap_gpu_h", "native_resource", "lease_expires_at", "stop_requested",
+                                          "batch_sealed")}
+
+    def _mutate(self, event, payload, fn):
+        from trex.execution.tranches import ReservationRejected
+        self.events.append((event, payload))
+        if self.refuse and "refused" not in payload:
+            raise ReservationRejected("Campaign ceiling (GPU-h): short 0.4")
+        return fn(self.state)
+
+
+def _clamped(**extra):
+    return {"method_family": "bindcraft2", "cap_gpu_h": 0.5, "charged_gpu_h": 0.4, "lease_expires_at": 1e12,
+            "batch_sealed": False, "final_rows": [], "invalid_finals": {}, "lease_revision": 1,
+            "first_lease_clamp": {"requested_gpu_h": 1.5}, **extra}
+
+
+def _slot(cid, launched_at, **delta):
+    return SimpleNamespace(cand=SimpleNamespace(candidate_id=cid, config_delta=delta), gpu_id=0, launched_at=launched_at)
+
+
+NOW = 1_000_000.0
+NEAR = NOW - (0.5 * 3600 - 300)  # 300 s before the 0.5 GPU-h cap
+FAR = NOW - 600  # 20 minutes before it
+
+
+def test_a_clamped_launch_without_finals_gets_its_approved_gpu_h_once():
+    ledger, checked = _Ledger(_state(b=_clamped())), set()
+    [record] = first_lease.extend_without_finals(ledger, [_slot("b", NEAR)], checked, now=NOW)
+    batch = ledger.state["batches"]["b"]
+    assert record == {"candidate_id": "b", "rule": "first_lease_without_finals", "at": NOW, "cap_gpu_h_before": 0.5,
+                      "cap_gpu_h": 1.5}
+    assert (batch["cap_gpu_h"], batch["lease_revision"], batch["first_lease_extension"]["cap_gpu_h"]) == (1.5, 2, 1.5)
+    assert first_lease.extend_without_finals(ledger, [_slot("b", NEAR)], checked, now=NOW) == []
+    assert len(ledger.events) == 1
+
+
+@pytest.mark.parametrize("batch,launched_at", [
+    (_clamped(final_rows=[{"ordinal": 0}]), NEAR),                    # it has a final: the clamp stays
+    (_clamped(invalid_finals={"k": {"reason": "x"}}), NEAR),          # an invalid final is a final too
+    (_clamped(), FAR),                                                # not yet near the cap
+    (_clamped(first_lease_clamp=None), NEAR),                         # not a clamped first lease
+    (_clamped(stop_requested=True), NEAR),                            # the Supervisor stopped it
+    (_clamped(lease_expires_at=NOW + 60), NEAR),                      # its expiry, not its cap, ends it
+])
+def test_no_extension_with_a_final_far_from_the_cap_or_without_a_clamp(batch, launched_at):
+    ledger = _Ledger(_state(b=batch))
+    assert first_lease.extend_without_finals(ledger, [_slot("b", launched_at)], set(), now=NOW) == []
+    assert ledger.state["batches"]["b"]["cap_gpu_h"] == 0.5 and "first_lease_extension" not in ledger.state["batches"]["b"]
+
+
+def test_evaluation_attempts_and_short_copies_never_reach_the_ledger():
+    ledger = _Ledger(_state(b=_clamped(cap_gpu_h=0.05), e=_clamped()))
+    slots = [_slot("b", NOW - 120), _slot("e", NEAR, tranche_obligation_id="o1")]
+    assert first_lease.extend_without_finals(ledger, slots, set(), now=NOW) == [] and ledger.events == []
+
+
+def test_an_extension_the_budget_cannot_cover_is_refused_and_recorded():
+    ledger = _Ledger(_state(b=_clamped()), refuse=True)
+    [record] = first_lease.extend_without_finals(ledger, [_slot("b", NEAR)], set(), now=NOW)
+    assert record["refused"].startswith("Campaign ceiling") and ledger.state["batches"]["b"]["cap_gpu_h"] == 0.5
+    assert ledger.state["batches"]["b"]["first_lease_extension"] == {k: v for k, v in record.items() if k != "candidate_id"}
+
+
+# --- The same with the real ledger: reservation and the copy budget (su_repeat._source_budget) -----------
+
+from trex.tests.fixtures.campaign_control import bridge, campaign  # noqa: E402,F401
+
+
+@pytest.fixture
+def structural_rules(monkeypatch):
+    from trex import decision_rule_profiles
+    monkeypatch.setattr(decision_rule_profiles, "a5x_decision_rules", lambda: True)
+
+
+def test_the_ledger_reserves_the_extension_and_a_copy_gets_the_approved_gpu_h(campaign, structural_rules):
+    from trex.execution import su_repeat
+    from trex.execution.control_actions import apply_actions
+    from trex.tests.fixtures.campaign_control import action, built, launch
+    adapter, evidence = campaign
+    _, first = built(evidence)
+    native = 1.5
+    proposal = action(evidence, first, budget=native)
+    assert list(apply_actions(adapter, evidence.task_context, [proposal], [first], decision_id="one",
+                              selected_launches=[launch(first)])) == [first.candidate_id]
+    state = adapter.ledger.read()
+    batch = state["batches"][first.candidate_id]
+    assert batch["cap_gpu_h"] == first_lease.FIRST_LEASE_GPU_H and batch["first_lease_clamp"]["requested_gpu_h"] == native
+    # A copy of this setup (made only after it found an SU) gets the approved GPU-h, not the shortened cap.
+    assert su_repeat._source_budget(adapter, state, batch)[0] == native
+    reserved = adapter.ledger.summary()["reserved_gpu_h"]
+    cap_end = proposal["resource_increment"]["lease_expires_at"] - 3600  # well before the lease expiry
+    launched_at = cap_end - first_lease.FIRST_LEASE_GPU_H * 3600
+    [record] = first_lease.extend_without_finals(adapter.ledger, [_slot(first.candidate_id, launched_at)], set(),
+                                                 now=cap_end - 300)
+    assert record["cap_gpu_h"] == pytest.approx(native)
+    assert adapter.ledger.read()["batches"][first.candidate_id]["cap_gpu_h"] == pytest.approx(native)
+    assert adapter.ledger.lease(first.candidate_id)["cap_gpu_h"] == pytest.approx(native)  # what the watcher reads
+    assert adapter.ledger.summary()["reserved_gpu_h"] == pytest.approx(reserved + native - first_lease.FIRST_LEASE_GPU_H)

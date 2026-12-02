@@ -235,14 +235,19 @@ setup's founders and GPU-hours. If there is no eligible setup or the budget cann
 cover the new reservation, the controller can run available evaluation backfill or
 wait for the next decision.
 
-**First lease of an unproven family.** A launch the Supervisor approves for a GPU method
-family that has no strict success yet in the run is admitted exactly as requested and
-then shortened to at most 0.5 native GPU-hours (or, if an earlier launch of that family
-in this run produced finals, the smallest GPU-hours one of them was charged) with its
-first review at most 15 minutes later. More time needs an `extend` at that review.
-Controller copies, CPU-native work and families with a strict success are not shortened.
-For example, a first BindCraft2 launch granted 1.5 GPU-hours with a one-hour review runs
-with 0.5 GPU-hours and is reviewed after 15 minutes.
+**First lease of an unproven family.** Under the shared decision rules
+(`structural_campaign`), a launch the Supervisor approves for a GPU method family that
+has no strict success yet in the run is admitted exactly as requested and then shortened
+to at most 0.5 native GPU-hours (or, if an earlier launch of that family in this run
+produced finals, the smallest GPU-hours one of them was charged) with its first review at
+most 15 minutes later. More time needs an `extend` at that review. A shortened launch is
+not ended before its first final: if it has none 10 minutes before the shortened cap, the
+controller returns its cap, once, to the approved GPU-hours (if the budget covers it;
+`first_lease_extension` in the ledger). Controller copies, CPU-native work and families
+with a strict success are not shortened, and a copy of a shortened launch gets the
+approved GPU-hours. For example, a first BindCraft2 launch granted 1.5 GPU-hours with a
+one-hour review runs with 0.5 GPU-hours and is reviewed after 15 minutes; if it has no
+final after 20 minutes, it may run to 1.5 GPU-hours.
 
 **Family comparison.** Both roles see `evidence.family_comparison`: for every enabled
 family the recorded GPU-hours, evaluated designs, strict rows, owned SU, SU per GPU-hour
