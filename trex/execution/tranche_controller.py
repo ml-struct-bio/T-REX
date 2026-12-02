@@ -23,6 +23,7 @@ from ..observations.evaluation import (ADMINISTRATIVE_REASONS, EvaluationFailure
                                        _PROCESS_FAILURES, classify_evaluation_failure, evaluator_profile)
 from ..output_identity import chain_sequences, resolve_output_chains
 from ..schemas import ActionCandidate, LaunchDecision, ResultRecord, to_jsonable
+from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
 from ..candidate_hypotheses import candidate_hypothesis_ids, candidate_hypothesis_refs
 from .tranches import TrancheLedger
 from .worker_accounting import read_unless_absent
@@ -560,6 +561,13 @@ class TrancheController:
                 or report.get("observation_profile") != getattr(self, "observation_profile", "canonical_af2_target_aligned")):
             raise ValueError("Not a canonical observation with its frozen seed")
 
+    def inline_evaluated_launch(self, candidate) -> bool:
+        """A Complexa launch under the inline profile whose own AF2 check uses the canonical gate's settings."""
+        from ..af2_protocol import complexa_inline_settings
+        from ..campaign_profiles import complexa_inline_profile
+        return (complexa_inline_profile(self.observation_profile) and candidate.method_family.startswith("complexa_")
+                and complexa_inline_settings(candidate.config_delta) is not None)
+
     def reserve_candidates(self, candidates: list[ActionCandidate], *, request_id: str):
         launches = []
         for candidate in candidates:
@@ -572,7 +580,9 @@ class TrancheController:
                              "native_cap_gpu_h": lease["max_worker_gpu_h"],
                              "lease_expires_at": lease["lease_expires_at"],
                              **({"native_max_outputs": lease["verified_max_outputs"]}
-                                if "verified_max_outputs" in lease else {})})
+                                if "verified_max_outputs" in lease else {}),
+                             **({"evaluation_source": COMPLEXA_INLINE_SOURCE}
+                                if self.inline_evaluated_launch(candidate) else {})})
             if candidate.method_family == "proton_pottsmpnn_redesign":
                 from ..proton.registry import execution_contract
                 from ..proton.contracts import request_arms
@@ -660,6 +670,8 @@ class TrancheController:
             request_identity['evaluation_policy_sha256'] = self.evaluation_policy.document()['sha256']
         return {"source_ref": ref.to_dict(), "molecule_key": identity["molecule_key"],
                 **({"design_key": record.bins["proton_design_key"]} if record.bins.get("proton_design_key") else {}),
+                **({"inline_evaluation_status": record.bins["inline_evaluation_status"]}
+                   if record.bins.get("inline_evaluation_status") else {}),
                 "request_key": digest(request_identity), "ordinal": ordinal,
                 "native_final_emission_ordinal": record.bins.get("final_emission_ordinal"),
                 # Keep the adapter's provenance for the native order.

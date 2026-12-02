@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..identity import RecordRef, archive_uuid, atomic_json, digest, exclusive_lock, require_digest, storage_write
+from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
 
 PROFILE = "sequence_evaluation_batches"
 # The evaluation obligation is per launch; it is not a
@@ -428,6 +429,11 @@ def _invalid_final_labels(batch) -> dict:
 #: nearest-rank quantile below of their measured GPU-h, never above the attempt cap.
 L_RESERVE_MIN_ATTEMPTS = 8
 L_RESERVE_QUANTILE = 0.95
+
+
+def inline_evaluated(batch) -> bool:
+    """A launch whose finals are judged by Complexa's own AF2 check (no canonical L)."""
+    return batch.get("evaluation_source") == COMPLEXA_INLINE_SOURCE
 
 
 def measured_reservation(state) -> bool:
@@ -1509,6 +1515,9 @@ class TrancheLedger:
         if type(outputs) is not int or outputs < 1:
             raise ValueError("native_max_outputs must be a positive integer")
         quota = min(size, outputs, _count(initial_quota) if initial_quota is not None else size)
+        source = launch.get("evaluation_source")
+        if source not in (None, COMPLEXA_INLINE_SOURCE):
+            raise ValueError("Unknown launch evaluation source")
         batch = {"candidate_id": cid, "wave_request_id": request_id,
                  "lease_expires_at": expiry, "lease_set_at": now, "cap_gpu_h": cap, "charged_gpu_h": 0.,
                  "batch_sealed": False, "dispatch_token": None, "dispatch_state": "reserved",
@@ -1516,6 +1525,9 @@ class TrancheLedger:
         if family:
             # The method family is recorded outside the replayed request payload.
             batch["method_family"] = family
+        if source is not None:
+            # Complexa finals judged by Complexa's own launch-pinned AF2 check: no canonical L.
+            batch["evaluation_source"] = source
         if 'native_cpu_threads' in launch:
             self.bind_native_cpu_budget(batch, launch['native_cpu_threads'])
         paired_quota = self.paired_contract(state, launch, batch)
@@ -1542,6 +1554,8 @@ class TrancheLedger:
                                "admitted": [], "tranche_sealed": False, "seal_reason": None}
         if measured_reservation(state):
             _set_round_reserve(state, state["rounds"][rid])
+        if inline_evaluated(state["batches"][batch_id]):
+            state["rounds"][rid]["attempt_reserve_gpu_h"] = 0.  # its finals launch no L
         state["batches"][batch_id]["round_ids"].append(rid)
         return rid
 
@@ -1741,7 +1755,39 @@ class TrancheLedger:
             round_.update(tranche_sealed=True, seal_reason=reason)
 
     @staticmethod
+    def _admit_inline(state, batch, row):
+        """A final of an inline-evaluated launch: a complete obligation, no L and no reservation.
+
+        Its measurement is the archived final row itself (``receipt_ref`` = ``source_ref``).
+        The first obligation of a molecule claims it (``canonical_primary``); every final gets
+        its own complete obligation (no tranche quota: nothing is reserved or launched).
+        """
+        molecule = row["molecule_key"]
+        oid = digest([state["archive_id"], row["request_key"]])
+        if oid in state["obligations"]:
+            if state["obligations"][oid]["molecule_key"] != molecule:
+                raise ValueError("Observation request key collision across molecules")
+            row.update(selection="shared_inline_evaluation", obligation_id=oid)
+            return
+        previous = state["claims"].get(molecule)
+        if previous is None:
+            state["claims"][molecule] = oid
+        state["obligations"][oid] = {
+            "obligation_id": oid, "molecule_key": molecule, "request_key": row["request_key"],
+            "source_ref": row["source_ref"], "frozen_input": _obligation_frozen(row["frozen_input"]),
+            "round_id": batch["round_ids"][-1], "batch_id": batch["candidate_id"], "status": "complete",
+            "attempts": [], "reserved_gpu_h": 0., "evaluation_key": None,
+            "receipt_ref": copy.deepcopy(row["source_ref"]), "failure_reason": None, "quarantined": False,
+            "canonical_primary": previous is None, "cost_lane": "core", "queued_at": time.time(),
+            "failure_class": None, "evaluation_source": COMPLEXA_INLINE_SOURCE,
+            "inline_evaluation_status": row.get("inline_evaluation_status", "unmeasured")}
+        row.update(selection="inline_evaluated", obligation_id=oid)
+        batch["observation_ids"].append(oid)
+
+    @staticmethod
     def _admit(state, batch, round_, row):
+        if inline_evaluated(batch):
+            return TrancheLedger._admit_inline(state, batch, row)
         molecule = row["molecule_key"]
         previous = state["claims"].get(molecule)
         paired = batch.get("admission_mode") == "paired_block"
@@ -1908,6 +1954,9 @@ class TrancheLedger:
             raise TailRejected("unknown_subject", "Unknown batch")
         if batch.get("admission_mode") == "paired_block":
             raise TailRejected("paired_contract", "Paired blocks have no tranche tail extension (no unselected tranche tail)")
+        if inline_evaluated(batch):
+            raise TailRejected("inline_evaluated_launch", "This launch's finals are judged by Complexa's own AF2 "
+                                                           "check; it has no canonical L to extend")
         # An explicit Supervisor request can overlap the preceding sealed round.
         # An open round must keep receiving streamed finals until its own quota is met.
         evidence = TrancheLedger._launch_evidence(state, batch_id)
@@ -1965,7 +2014,7 @@ class TrancheLedger:
         this batch's L drains, through the same tail rule and budget check as ``evaluate_more``."""
         batch = state["batches"][batch_id]
         if (not enabled or state.get("evaluation_tail_policy") == "supervisor"
-                or batch.get("admission_mode") == "paired_block"
+                or batch.get("admission_mode") == "paired_block" or inline_evaluated(batch)
                 or batch.get("stop_requested") or state.get("scientific_stop_requested")):
             return
         remaining = sum(1 for row in batch["final_rows"] if row["selection"] == "not_selected")
@@ -1980,6 +2029,8 @@ class TrancheLedger:
     def _admit_row_tail(state, batch_id, request) -> str | None:
         """One explicit canonical-L row; None if it was admitted or claimed meanwhile."""
         batch = state["batches"][batch_id]
+        if inline_evaluated(batch):
+            raise TailRejected("inline_evaluated_launch", "This launch's finals are judged by Complexa's own AF2 check")
         row = next((r for r in batch["final_rows"] if r["request_key"] == request["request_key"]), None)
         if row is None:
             raise TailRejected("unknown_subject", "Deferred row is no longer a final of this batch")
@@ -2080,7 +2131,7 @@ class TrancheLedger:
             return None
         best = None
         for bid, batch in state["batches"].items():
-            if batch.get("admission_mode") == "paired_block" or batch.get("stop_requested"):
+            if batch.get("admission_mode") == "paired_block" or batch.get("stop_requested") or inline_evaluated(batch):
                 continue
             if not any(r["selection"] == "not_selected" and r["molecule_key"] not in state["claims"]
                        for r in batch["final_rows"]):
@@ -2654,6 +2705,9 @@ class TrancheLedger:
                 "unselected_tail": len(tail_molecules),
                 "alternate_poses": sum(r["selection"] == "alternate_pose" for r in rows),
                 "admission_mode": batch.get("admission_mode", "sequence_tranche"),
+                **({"evaluation_source": batch["evaluation_source"],
+                    "inline_evaluated": sum(r["selection"] in {"inline_evaluated", "shared_inline_evaluation"}
+                                            for r in rows)} if inline_evaluated(batch) else {}),
                 "dispatch_state": batch["dispatch_state"],
                 **({"release": batch["release"]} if batch.get("release") else {}),
                 "rounds": [{"request_id": r["request_id"], "quota": r["quota"], "admitted": len(r["admitted"]),
