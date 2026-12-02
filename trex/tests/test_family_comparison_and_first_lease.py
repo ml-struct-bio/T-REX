@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from trex.evidence.family_comparison import PROBE_FLOOR_GPU_H, compare, poisson_interval
+from trex.evidence.family_comparison import BEST_MIN_GPU_H, compare, poisson_interval
 from trex.execution import first_lease
 from trex.execution.campaign_runtime import review_comparison
 
@@ -18,29 +18,43 @@ def test_poisson_interval_matches_the_exact_garwood_bounds():
 
 
 def _accounting():
-    # CD45 I1+I3 seed 0 at the end of the run, plus two made-up families.
-    return {"bindcraft2": {"native_gpu_h": 7.6086, "canonical_evaluation_gpu_h": 0.0427, "owned_su": 4},
-            "rfd4_proteina": {"native_gpu_h": 0.0151, "canonical_evaluation_gpu_h": 0.0443, "owned_su": 0},
-            "complexa_mcts": {"native_gpu_h": 2.0, "canonical_evaluation_gpu_h": 0.0, "owned_su": 0},
-            "pxdesign": {"native_gpu_h": 40.0, "canonical_evaluation_gpu_h": 0.0, "owned_su": 0}}
+    # Route GPU-h, evaluated designs, strict rows and SU of CD45 L1-L4 seed 0 at the end of the run
+    # (native/evaluation split made up), plus a made-up long family without SU.
+    return {"complexa_mcts": {"native_gpu_h": 9.0, "canonical_evaluation_gpu_h": 0.2879, "canonical_L_evaluated": 203,
+                              "strict_rows": 29, "owned_su": 25},
+            "rfd4_proteina": {"native_gpu_h": 0.0337, "canonical_evaluation_gpu_h": 0.077, "canonical_L_evaluated": 16,
+                              "strict_rows": 0, "owned_su": 0},
+            "pxdesign": {"native_gpu_h": 40.0, "canonical_evaluation_gpu_h": 0.0, "canonical_L_evaluated": 400,
+                         "strict_rows": 0, "owned_su": 0}}
 
 
-def test_a_zero_from_a_tiny_sample_is_unexplored_not_worse():
-    out = compare(_accounting(), ["bindcraft2", "rfd4_proteina", "complexa_mcts", "pxdesign", "esmfold2_design"])
+def test_a_zero_from_few_designs_is_not_ruled_out_and_a_long_zero_is_below_best():
+    out = compare(_accounting(), ["complexa_mcts", "rfd4_proteina", "pxdesign", "esmfold2_design"])
     rows = out["families"]
-    assert out["best_family"] == "bindcraft2" and out["best_su_per_gpu_h_lower"] == pytest.approx(0.179, abs=1e-3)
-    assert rows["bindcraft2"]["evidence"] == "measured"
-    assert rows["bindcraft2"]["su_per_gpu_h_90"] == pytest.approx([0.179, 1.196], abs=1e-3)
-    assert rows["rfd4_proteina"]["evidence"] == "unexplored" and rows["rfd4_proteina"]["route_gpu_h"] < PROBE_FLOOR_GPU_H
-    assert rows["rfd4_proteina"]["su_per_gpu_h_90"][1] > 40  # 0 SU over 0.06 GPU-h still allows ~50 SU per GPU-h
-    assert rows["complexa_mcts"]["evidence"] == "inconclusive"  # 0 SU over 2 GPU-h: upper bound 1.5 > 0.179
-    assert rows["pxdesign"]["evidence"] == "below_best"  # 0 SU over 40 GPU-h: upper bound 0.075 < 0.179
-    assert rows["esmfold2_design"] == {"route_gpu_h": 0.0, "su": None, "evidence": "unexplored"}
+    assert out["best_family"] == "complexa_mcts" and out["best_su_per_gpu_h_lower"] == pytest.approx(1.871, abs=1e-3)
+    assert rows["complexa_mcts"]["evidence"] == "measured"
+    assert rows["rfd4_proteina"] == {"route_gpu_h": 0.1107, "evaluated": 16, "strict": 0, "su": 0, "su_per_gpu_h": 0.0,
+                                     "su_per_gpu_h_90": [0.0, pytest.approx(27.06, abs=0.01)], "evidence": "not_ruled_out"}
+    assert rows["pxdesign"]["evidence"] == "below_best"  # 0 SU over 40 GPU-h: upper bound 0.075 < 1.871
+    assert rows["esmfold2_design"] == {"route_gpu_h": 0.0, "evaluated": 0, "strict": 0, "su": 0, "evidence": "not_ruled_out"}
+    assert {row["evidence"] for row in rows.values()} <= {"measured", "not_ruled_out", "below_best", "unknown"}
 
 
-def test_without_a_measured_family_nothing_is_below_best():
-    out = compare({"rfd4_proteina": {"native_gpu_h": 1.0, "owned_su": 0}}, [])
-    assert out["best_family"] is None and out["families"]["rfd4_proteina"]["evidence"] == "inconclusive"
+def test_a_family_with_su_can_be_below_best():
+    # CbAgo L1-L4 seed 0: PXDesign 3 SU over 1.62 GPU-h next to RFD4 255 SU over 7.21 GPU-h.
+    out = compare({"rfd4_proteina": {"native_gpu_h": 7.21, "owned_su": 255},
+                   "pxdesign": {"native_gpu_h": 1.62, "owned_su": 3}})
+    assert out["families"]["pxdesign"]["evidence"] == "below_best" and out["families"]["rfd4_proteina"]["evidence"] == "measured"
+
+
+def test_the_best_family_needs_the_minimum_recorded_gpu_h_and_missing_counts_are_unknown():
+    out = compare({"proteinmpnn_redesign": {"native_gpu_h": 0.02, "owned_su": 1},
+                   "rfd4_proteina": {"native_gpu_h": 1.0, "owned_su": 0},
+                   "bindcraft2": {"native_gpu_h": 1.0, "owned_su": None}})
+    assert out["best_family"] is None and out["best_min_gpu_h"] == BEST_MIN_GPU_H
+    assert out["families"]["proteinmpnn_redesign"]["evidence"] == "measured"
+    assert out["families"]["rfd4_proteina"]["evidence"] == "not_ruled_out"  # nothing to compare with
+    assert out["families"]["bindcraft2"]["evidence"] == "unknown"
 
 
 def _state(**batches):
@@ -98,7 +112,7 @@ def test_the_review_view_shows_recorded_progress_without_projections():
     review_comparison(SimpleNamespace(archive=archive), evidence, _state(), view,
                       {"bindcraft2": {"executable": True}, "rfd4_proteina": {"executable": True}})
     b1, b2 = view["items"]["b1"], view["items"]["b2"]
-    assert b1["strict_so_far"] == 1 and b1["family_evidence"]["evidence"] == "unexplored"
+    assert b1["strict_so_far"] == 1 and b1["family_evidence"]["evidence"] == "not_ruled_out"
     assert b2["strict_so_far"] == 2 and b2["family_evidence"]["su"] == 4
     assert b2["family_evidence"]["su_per_gpu_h_90"] == pytest.approx([0.179, 1.196], abs=1e-3)
     assert not {"opportunity", "su_at_best_lower_bound"} & (b1.keys() | b2.keys())  # no projected SU

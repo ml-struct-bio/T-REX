@@ -245,12 +245,15 @@ For example, a first BindCraft2 launch granted 1.5 GPU-hours with a one-hour rev
 with 0.5 GPU-hours and is reviewed after 15 minutes.
 
 **Family comparison.** Both roles see `evidence.family_comparison`: for every enabled
-family the recorded GPU-hours, owned SU, SU per GPU-hour with a two-sided 90% Poisson
-interval, and a label: `unexplored` (under 0.1 recorded GPU-hours), `measured`,
-`inconclusive` (no SU yet, but the interval still reaches the best family's lower bound)
-or `below_best`. For example, 0 SU over 0.06 GPU-hours is `unexplored` (0 to 50 SU per
-GPU-hour), not worse than a family with 4 SU over 7.65 GPU-hours (0.18 to 1.2). A running
-launch under review also shows its strict successes so far and its family's row.
+family the recorded GPU-hours, evaluated designs, strict rows, owned SU, SU per GPU-hour
+with a two-sided 90% Poisson interval, and a label. The best family is the one with at
+least one SU and 0.1 recorded GPU-hours whose interval has the highest lower bound. A family
+is `below_best` when its interval's upper bound is under that lower bound, `measured` when it
+has an SU, and otherwise `not_ruled_out`. For example, 0 SU from 16 evaluated designs over
+0.11 GPU-hours (0 to 27 SU per GPU-hour) is `not_ruled_out` next to a best family with 25 SU
+over 9.29 GPU-hours (lower bound 1.87); 0 SU over 40 GPU-hours (at most 0.075) is
+`below_best`. A running launch under review also shows its strict successes so far and its
+family's row.
 See [worker idle accounting](outputs-and-analysis.md#worker-idle-accounting).
 
 ## Operator commands

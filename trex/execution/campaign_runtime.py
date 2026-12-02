@@ -1877,13 +1877,13 @@ def review_comparison(adapter, evidence, state, work_view, capabilities) -> None
         family = row.get('method') or (state['batches'].get(bid) or {}).get('method_family')
         fam = comparison['families'].get(family) or {}
         row['strict_so_far'] = strict.get(bid, 0)
-        row['family_evidence'] = {k: fam.get(k) for k in ('evidence', 'route_gpu_h', 'su', 'su_per_gpu_h', 'su_per_gpu_h_90')
-                                  if k in fam}
+        row['family_evidence'] = {k: fam.get(k) for k in ('evidence', 'route_gpu_h', 'evaluated', 'strict', 'su',
+                                                          'su_per_gpu_h', 'su_per_gpu_h_90') if k in fam}
     work_view['comparison_meaning'] = (
         "strict_so_far counts this launch's canonical strict successes. family_evidence is the launch family's row of "
-        "evidence.family_comparison (recorded GPU-h, SU, SU per GPU-h and its 90% interval, evidence label); "
-        "compare it with evidence.family_comparison.best_family. An unexplored or inconclusive family is not "
-        "shown as worse.")
+        "evidence.family_comparison (recorded GPU-h, evaluated designs, strict rows, SU, SU per GPU-h and its 90% "
+        "interval, evidence label); compare it with evidence.family_comparison.best_family. A not_ruled_out family "
+        "is not shown as worse.")
 
 
 def controller_copy(batch) -> bool:

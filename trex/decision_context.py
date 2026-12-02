@@ -305,11 +305,12 @@ def evidence_view(evidence):
                                       "this summary's complete route_ledger before display caps. "
                                       "Family SU/GPU-h uses sum of those routes' route_gpu_h, with unknowns preserved. "
                                       "Other family observations retain their recorded scope. Exact source: full_summary_ref.",
-            "family_comparison": "Per enabled family: recorded route GPU-h, owned SU, SU per GPU-h and its two-sided "
-                                 "90% Poisson interval. evidence = unexplored (< probe_floor_gpu_h recorded), measured "
-                                 "(>= 1 SU), inconclusive (0 SU, interval still reaches the best family's lower bound), "
-                                 "below_best (interval upper bound < best family's lower bound). A 0 from a small "
-                                 "sample is not evidence that a family is worse.",
+            "family_comparison": "Per enabled family: recorded route GPU-h, evaluated designs, strict rows, owned SU, "
+                                 "SU per GPU-h and its two-sided 90% Poisson interval. best_family = the family with "
+                                 ">= 1 SU and >= best_min_gpu_h recorded whose interval has the highest lower bound. "
+                                 "evidence = below_best (interval upper bound < best family's lower bound), measured "
+                                 "(>= 1 SU), not_ruled_out (0 SU, interval still reaches the best family's lower bound, "
+                                 "or never launched). A 0 from few evaluated designs is not evidence that a family is worse.",
             "execution_realization": "Recorded starts keep their existing non-chain dispatch scope. "
                              "Failure categories count whole-history raw-family failure records. "
                              "Current work_records retain the selected "

@@ -3,22 +3,28 @@
 One row per enabled family from the family route accounting of the evidence:
 
 - ``route_gpu_h``: native generation plus canonical evaluation GPU-h recorded for the family;
-- ``su``: SU owned by the family's launches; ``su_per_gpu_h``: their ratio;
+- ``evaluated``: its designs with a canonical evaluation row; ``strict``: its canonical strict rows;
+- ``su``: SU owned by the family's launches; ``su_per_gpu_h``: SU over ``route_gpu_h``;
 - ``su_per_gpu_h_90``: a two-sided 90% interval for that rate, treating the SU count as Poisson
   over the recorded GPU-h (exact Garwood bounds);
-- ``evidence``: ``unexplored`` (less than ``PROBE_FLOOR_GPU_H`` recorded), ``measured`` (at least one SU),
-  ``inconclusive`` (no SU yet, but the interval still reaches the best family's lower bound),
-  ``below_best`` (the interval's upper bound is below the best family's lower bound), or ``unknown``.
+- ``evidence``: ``below_best`` (the interval's upper bound is below the best family's lower bound),
+  ``measured`` (at least one SU), ``not_ruled_out`` (no SU, but the run's data cannot rule out a rate at
+  or above the best family's lower bound, including a family never launched), or ``unknown``
+  (the recorded GPU-h or SU is missing).
 
-Example: 0 SU over 0.06 GPU-h gives 0 to 50 SU per GPU-h (unexplored); 4 SU over 7.65 GPU-h gives
-0.18 to 1.2. The best family is the measured one with the highest lower bound.
+The best family is the family with at least one SU and at least ``BEST_MIN_GPU_H`` recorded whose
+interval has the highest lower bound.
+
+Example: 0 SU from 16 evaluated designs over 0.11 GPU-h gives 0 to 27 SU per GPU-h; with a best
+family at 25 SU over 9.29 GPU-h (lower bound 1.87) it is ``not_ruled_out``. 0 SU over 40 GPU-h
+(upper bound 0.075) is ``below_best``.
 """
 from __future__ import annotations
 
 import math
 
-#: Recorded GPU-h below which a family counts as not yet explored.
-PROBE_FLOOR_GPU_H = 0.1
+#: Recorded GPU-h a family needs before it can be the best family (the comparison reference).
+BEST_MIN_GPU_H = 0.1
 #: Two-sided coverage of the SU-rate interval.
 INTERVAL = 0.90
 
@@ -65,35 +71,41 @@ def _gpu_h(entry) -> float | None:
     return float(sum(p for p in parts if p is not None))
 
 
+def _count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def compare(accounting: dict, enabled_families=()) -> dict:
     """Comparison rows for every family in ``accounting`` (``route_views.family_accounting``) and every
-    enabled family; families never launched have 0 GPU-h."""
+    enabled family; families never launched have 0 GPU-h, 0 evaluated designs and 0 SU."""
     rows = {}
     for family in sorted(set(accounting or {}) | set(enabled_families or ())):
-        entry = (accounting or {}).get(family) or {}
-        gpu_h = _gpu_h(entry) if isinstance(entry, dict) else None
-        su = entry.get("owned_su") if isinstance(entry, dict) else None
-        row = {"route_gpu_h": None if gpu_h is None else round(gpu_h, 4), "su": su}
-        if gpu_h is not None and gpu_h > 0 and isinstance(su, int) and not isinstance(su, bool) and su >= 0:
+        entry = (accounting or {}).get(family)
+        if entry is None:
+            gpu_h, evaluated, strict, su = 0.0, 0, 0, 0
+        elif isinstance(entry, dict):
+            gpu_h = _gpu_h(entry)
+            evaluated, strict, su = (_count(entry.get(key)) for key in ("canonical_L_evaluated", "strict_rows", "owned_su"))
+        else:
+            gpu_h = evaluated = strict = su = None
+        row = {"route_gpu_h": None if gpu_h is None else round(gpu_h, 4), "evaluated": evaluated, "strict": strict, "su": su}
+        if gpu_h is not None and gpu_h > 0 and su is not None:
             lo, hi = poisson_interval(su)
             row["su_per_gpu_h"] = round(su / gpu_h, 3)
             row["su_per_gpu_h_90"] = [round(lo / gpu_h, 3), round(hi / gpu_h, 3)]
         rows[family] = row
     measured = {f: r for f, r in rows.items()
-                if r.get("su") and r.get("route_gpu_h") is not None and r["route_gpu_h"] >= PROBE_FLOOR_GPU_H}
+                if r["su"] and r["route_gpu_h"] is not None and r["route_gpu_h"] >= BEST_MIN_GPU_H}
     best = max(measured, key=lambda f: (measured[f]["su_per_gpu_h_90"][0], f), default=None)
     best_lower = measured[best]["su_per_gpu_h_90"][0] if best else None
-    for family, row in rows.items():
-        gpu_h = row["route_gpu_h"]
-        if gpu_h is None or row["su"] is None and gpu_h >= PROBE_FLOOR_GPU_H:
+    for row in rows.values():
+        if row["route_gpu_h"] is None or row["su"] is None:
             row["evidence"] = "unknown"
-        elif gpu_h < PROBE_FLOOR_GPU_H:
-            row["evidence"] = "unexplored"
-        elif best_lower is not None and row["su_per_gpu_h_90"][1] < best_lower:
+        elif best_lower is not None and "su_per_gpu_h_90" in row and row["su_per_gpu_h_90"][1] < best_lower:
             row["evidence"] = "below_best"
         elif row["su"]:
             row["evidence"] = "measured"
         else:
-            row["evidence"] = "inconclusive"
-    return {"probe_floor_gpu_h": PROBE_FLOOR_GPU_H, "interval": INTERVAL, "best_family": best,
+            row["evidence"] = "not_ruled_out"
+    return {"best_min_gpu_h": BEST_MIN_GPU_H, "interval": INTERVAL, "best_family": best,
             "best_su_per_gpu_h_lower": best_lower, "families": rows}
