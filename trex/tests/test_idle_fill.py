@@ -325,3 +325,14 @@ def test_no_fill_between_decisions(hook):
     loop.runner.busy = False
     _TrancheLoop._dispatch_standby(loop)
     assert loop.dispatched == [] and hook.fills == []
+
+
+def test_fills_while_a_failed_decision_waits_to_retry(hook):
+    """A failed or faulted planning decision waiting for its retry leaves the workers free, as a decision
+    in flight does: idle fills take them."""
+    from trex.controller import _TrancheLoop
+    loop = hook.make(free=2)
+    loop.runner.busy = False
+    loop.retry_planning_at = time.time() + 600
+    _TrancheLoop._dispatch_standby(loop)
+    assert loop.dispatched == ["fill-1", "fill-2"] and hook.fills == ["tick005", "tick005"]

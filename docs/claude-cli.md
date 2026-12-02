@@ -69,8 +69,10 @@ Claude service.
   `launch.sbatch` loads it before the controller starts. Do not load it on a login
   node.
 
-If authentication fails during a run, the controller writes
-`llm_auth_stop_*.json` into the archive, stops planning and is not restarted.
+If authentication fails repeatedly during a run, the controller writes
+`llm_auth_stop_*.json` and `planning_fault.json` into the archive and pauses planning:
+approved work keeps running and planning is retried with a growing delay (up to 15
+minutes) until a call authenticates again.
 
 ## Connectivity smoke
 

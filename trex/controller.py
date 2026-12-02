@@ -2310,8 +2310,8 @@ def _main(
     return _loop_exit_code(tranche_loop)
 
 
-#: A campaign whose planning stopped permanently (an LLM auth/context health stop or a
-#: context-integrity stop) drains admitted work, then exits
+#: A campaign whose planning stopped permanently (a context-integrity stop; LLM auth/context
+#: health stops are planning faults, retried) drains admitted work, then exits
 #: with this code so the launch loop and Slurm do not report it as a completed campaign.
 PLANNING_STOP_EXIT_CODE = 3
 
@@ -2493,6 +2493,7 @@ class _TrancheLoop:
         self.consecutive_errors = 0
         self.consecutive_tick_errors = 0  # consecutive planning ticks that raised
         self.planning_fault: str | None = None  # set after persistent planning-tick exceptions
+        self.health_faults = 0  # LLM health stops since the last planning tick that returned
         self.unsettled = []  # detached finished workers not yet parsed and settled
         from .decision_rule_profiles import a5x_decision_rules
         from .execution.ready_pool import ReadyPool
@@ -2659,8 +2660,7 @@ class _TrancheLoop:
             if cutoff.drained(tranches, tranches.ledger.read()):
                 print("[sequence_tranche] fixed qualification wave and admitted L drained", flush=True)
                 return "stop"
-        if self.llm_stop is None:
-            self.llm_stop = _llm_outage_stop(self.guards, self.archive, tranches)
+        _check_llm_health(self, tranches)
         _require_owned_local_server(self.archive, tick_id=f"tick{self.round_id:03d}_loop")
         maximum = self.loop_config.maximum_iterations
         if maximum is not None and self.completed_iterations >= maximum:
@@ -2965,9 +2965,11 @@ class _TrancheLoop:
                 committed_ids.append(repeat.candidate_id)
                 self.last_repeat_anchor = anchor
                 print(f"  [su_repeat] {repeat.candidate_id} from SU result {self.last_repeat_anchor}", flush=True)
-        if room and not pool and not queued and publication is not None and self.runner.busy:
-            # While a decision is in flight, nothing was queued and no standby offer remains:
-            # one fill per free worker. Between decisions the next decision's launches go first.
+        planning_waits = time.time() < getattr(self, "retry_planning_at", 0.0)  # a failed decision waits to retry
+        if room and not pool and not queued and publication is not None and (self.runner.busy or planning_waits):
+            # While a decision is in flight or a failed one waits to retry, nothing was queued and no
+            # standby offer remains: one fill per free worker. Between decisions the next decision's
+            # launches go first.
             from .execution.idle_fill import try_idle_fill
             evidence = publication[0]
             while room > 0:
@@ -3187,7 +3189,6 @@ class _TrancheLoop:
             _record_controller_error(self.archive, tick_id=tick_id, phase="live_tick", error=error)
             print(f"  [live_tick exception] {type(error).__name__}: {error}", flush=True)
             self.llm_stop = self.llm_stop or _context_integrity_stop(error, self.archive, tranches)
-            self.llm_stop = self.llm_stop or _llm_outage_stop(self.guards, self.archive, tranches)
             # Persistent planning-tick errors are a planning fault, not an LLM outage: the
             # campaign keeps dispatching approved, standby and backfill work, and planning
             # is retried with a doubling delay until a tick returns.
@@ -3203,6 +3204,7 @@ class _TrancheLoop:
                               DECISION_RETRY_S * 2 ** (self.consecutive_tick_errors - MAX_CONSECUTIVE_LOOP_ERRORS + 1))
                 print(f"[planning_fault] {fault}; dispatch continues, planning retried in {retry_s:.0f}s", flush=True)
             self.retry_planning_at = time.time() + retry_s
+            _check_llm_health(self, tranches)  # may lengthen the wait; never stops dispatch
             if self.llm_stop is None:
                 # Launches the tick recorded before it raised are queued, as on success.
                 self._queue_launches(tick_id)
@@ -3211,8 +3213,9 @@ class _TrancheLoop:
         if getattr(self, "planning_fault", None) is not None:
             print(f"[planning_fault] cleared: {tick_id} returned after {self.planning_fault}", flush=True)
             self.planning_fault = None
-        # Check before accepting this tick's work; a stopped campaign only drains L.
-        self.llm_stop = self.llm_stop or _llm_outage_stop(self.guards, self.archive, tranches)
+        # A tick that returned is accepted; a health stop seen now only delays the next tick.
+        self.health_faults = 0
+        _check_llm_health(self, tranches)
         if self.llm_stop is not None:
             return
         self.latest_state = (summary.get("evidence") or {}).get("state_label", self.latest_state)
@@ -3329,13 +3332,35 @@ def _record_planning_fault(archive, reason: str) -> None:
     })
 
 
+def _check_llm_health(loop, tranches) -> None:
+    """An LLM authentication or context health stop is a planning fault in an adaptive campaign.
+
+    Planning is retried after a doubling delay (DECISION_RETRY_S up to PLANNING_FAULT_MAX_RETRY_S),
+    recorded in ``planning_fault.json``; approved, standby, idle-fill and backfill work keep
+    dispatching. The guards keep their evidence file per stop. Outside adaptive tranche mode the
+    stop still propagates (``_llm_outage_stop``)."""
+    if loop.llm_stop is not None:
+        return
+    reason = _llm_outage_stop(loop.guards, loop.archive, tranches)
+    if reason is None:
+        return
+    loop.health_faults = getattr(loop, "health_faults", 0) + 1
+    retry_s = min(PLANNING_FAULT_MAX_RETRY_S, DECISION_RETRY_S * 2 ** (loop.health_faults - 1))
+    fault = f"llm_health: {reason}"
+    if getattr(loop, "planning_fault", None) is None:
+        _record_planning_fault(loop.archive, fault)
+    loop.planning_fault = fault
+    loop.retry_planning_at = max(getattr(loop, "retry_planning_at", 0.0), time.time() + retry_s)
+    print(f"[planning_fault] {fault}; dispatch continues, planning retried in {retry_s:.0f}s", flush=True)
+
+
 def _llm_outage_stop(guards, archive, tranches) -> str | None:
     """An LLM authentication/context stop is an outage of planning only.
 
-    In an adaptive tranche campaign the stop reason is returned: the loop then stops
-    planning and new generation but keeps dispatching admitted L until it drains
-    (``TrancheController.outage_drain_complete``). Elsewhere the stop propagates
-    (to the worker-drain ``finally`` of ``main``)."""
+    In an adaptive tranche campaign the stop reason is returned and the loop treats it as a
+    planning fault (``_TrancheLoop._check_llm_health``): planning waits and is retried, and
+    approved, standby, idle-fill and backfill work keep dispatching. Elsewhere the stop
+    propagates (to the worker-drain ``finally`` of ``main``)."""
     from .llm.auth_health import AuthenticationHealthStop
     from .llm.context_health import ContextHealthStop
     try:
@@ -3344,7 +3369,7 @@ def _llm_outage_stop(guards, archive, tranches) -> str | None:
     except (AuthenticationHealthStop, ContextHealthStop) as exc:
         if tranches is None or not getattr(tranches, "adaptive", False):
             raise
-        print(f"[llm_outage] {exc}; planning and new generation stop, admitted L keeps draining", flush=True)
+        print(f"[llm_outage] {exc}; planning pauses and is retried, dispatch continues", flush=True)
         return str(exc)
     return None
 
