@@ -1490,9 +1490,9 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
 
     Restart only after a crash: exit 1 (uncaught exception) or 2 (OSError/ValueError reported
     by the CLI), or a signal death without a stop signal (137 SIGKILL, e.g. the kernel OOM
-    killer; 139 SIGSEGV), with no new LLM authentication/context health stop record. Such a stop
-    no longer ends the controller (planning pauses and is retried); a crash after a new record is
-    still not restarted. A signal death skips the controller's cleanup;
+    killer; 139 SIGSEGV). An LLM authentication/context health stop does not end the controller
+    (planning pauses and is retried), so its records do not block a restart after a crash.
+    A signal death skips the controller's cleanup;
     restart recovery fences surviving workers, but a run that owns a local LLM server
     (``owned_local_server``: llm.server) is not restarted after one, because the orphaned
     server keeps its port and every restart would fail at the port check. Exit 0 is an
@@ -1519,8 +1519,6 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
         'STOP_SIGNAL=""; CHILD=""',
         """trap 'STOP_SIGNAL=TERM; [[ -n "$CHILD" ]] && kill -TERM "$CHILD" 2>/dev/null || true' TERM""",
         """trap 'STOP_SIGNAL=INT; [[ -n "$CHILD" ]] && kill -INT "$CHILD" 2>/dev/null || true' INT""",
-        '_health_stops() { local n=0 f; for f in "$RUN/archive"/llm_auth_stop_*.json '
-        '"$RUN/archive"/llm_context_stop_*.json; do [[ -e "$f" ]] && n=$(( n + 1 )); done; echo "$n"; }',
         '_restart_log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) job=${SLURM_JOB_ID:-none} $*" '
         '| tee -a "$RESTART_LOG" >&2; }',
         "restarts=0",
@@ -1533,7 +1531,7 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
         'controller not started"; exit "${rc:-0}"; fi',
         '  if [[ "$verify_rc" != 0 ]]; then _restart_log "launch verification failed (exit $verify_rc); '
         'controller not started"; exit 2; fi',
-        "  stops_before=$(_health_stops); started=$(date +%s)",
+        "  started=$(date +%s)",
         '  "$PY" -m trex.cli design "$RUN/campaign.yaml" --profile "$RUN/runtime.env" &',
         "  CHILD=$!",
         "  while true; do",
@@ -1544,10 +1542,6 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
         '  if [[ -n "$STOP_SIGNAL" ]]; then _restart_log "controller exit $rc after SIG$STOP_SIGNAL; not restarted"; '
         'exit "$rc"; fi',
         '  if [[ "$rc" == 0 ]]; then _restart_log "controller exit 0 (intentional end); job done"; exit 0; fi',
-        '  if (( $(_health_stops) > stops_before )); then',
-        '    _restart_log "controller exit $rc with a new LLM auth/context health stop record; not restarted"; '
-        'exit "$rc"',
-        "  fi",
         '  if [[ "$rc" == 3 ]]; then',
         '    reason=$(grep -o \'"reason": "[^"]*"\' "$RUN/archive/context_integrity_stop.json" 2>/dev/null '
         '| head -n 1 | cut -d\'"\' -f4 || true)',

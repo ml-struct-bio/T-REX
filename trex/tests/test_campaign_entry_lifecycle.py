@@ -390,7 +390,7 @@ def test_crash_is_restarted_once_then_a_normal_exit_ends_the_job(tmp_path):
     assert designs[0].endswith('DEADLINE=unset') and (not designs[1].endswith('DEADLINE=unset'))
     assert 'restart 1/5' in log and 'intentional end' in log
 
-@pytest.mark.parametrize('exits,code,expected_designs,message', [('auth', 1, 1, 'health stop record'), ('3', 3, 1, 'not a crash code'), ('1', 1, 6, 'restart limit 5 reached'), ('0', 0, 1, 'intentional end')])
+@pytest.mark.parametrize('exits,code,expected_designs,message', [('auth 0', 0, 2, 'restart 1/5'), ('3', 3, 1, 'not a crash code'), ('1', 1, 6, 'restart limit 5 reached'), ('0', 0, 1, 'intentional end')])
 def test_no_restart_after_auth_stop_other_codes_or_the_limit(tmp_path, exits, code, expected_designs, message):
     (done, calls, log) = _restart_script(tmp_path, exits)
     assert done.returncode == code
