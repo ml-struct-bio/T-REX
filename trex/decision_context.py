@@ -237,9 +237,13 @@ def evidence_view(evidence):
         out["execution_realization"] = execution
     from .evidence.route_ledger import accounting_view
     from .evidence.route_views import family_accounting
+    families = family_accounting(raw)
     out["family_route_accounting"] = {
         family: accounting_view(entry)
-        for family, entry in family_accounting(raw).items()}
+        for family, entry in families.items()}
+    from .evidence.family_comparison import compare as compare_families
+    methods = (raw.get("task_context") or {}).get("methods")
+    out["family_comparison"] = compare_families(families, methods if isinstance(methods, dict) else ())
     if modern:
         if raw.get("route_ledger"):  # the archive keeps every route; the view applies the cap
             from .evidence.route_ledger import view as route_ledger_view
@@ -301,6 +305,12 @@ def evidence_view(evidence):
                                       "this summary's complete route_ledger before display caps. "
                                       "Family SU/GPU-h uses sum of those routes' route_gpu_h, with unknowns preserved. "
                                       "Other family observations retain their recorded scope. Exact source: full_summary_ref.",
+            "family_comparison": "Per enabled family: recorded route GPU-h, evaluated designs, strict rows, owned SU, "
+                                 "SU per GPU-h and its two-sided 90% Poisson interval. best_family = the family with "
+                                 ">= 1 SU and >= best_min_gpu_h recorded whose interval has the highest lower bound. "
+                                 "evidence = below_best (interval upper bound < best family's lower bound), measured "
+                                 "(>= 1 SU), not_ruled_out (0 SU, interval still reaches the best family's lower bound, "
+                                 "or never launched). A 0 from few evaluated designs is not evidence that a family is worse.",
             "execution_realization": "Recorded starts keep their existing non-chain dispatch scope. "
                              "Failure categories count whole-history raw-family failure records. "
                              "Current work_records retain the selected "
@@ -735,6 +745,34 @@ def episode_stub(item):
     return stub
 
 
+#: Request-receipt lists shown in full up to this length; longer lists are shown as counts
+#: (the question's detail_ref and the ledger keep every member).
+RECEIPT_LIST_SHOWN = 8
+_RECEIPT_LISTS = {"obligation_ids": "obligation_count", "receipt_refs": "completed_receipt_count",
+                  "paired_inadmissible_design_keys": "paired_inadmissible_count"}
+
+
+def receipts_view(receipts):
+    """LLM view of request receipts: status and counts always; member lists only when short."""
+    out = []
+    for receipt in receipts or []:
+        row = {k: v for k, v in receipt.items() if k not in _RECEIPT_LISTS}
+        for key, count in _RECEIPT_LISTS.items():
+            if key in receipt:
+                row[count] = len(receipt[key])
+                if len(receipt[key]) <= RECEIPT_LIST_SHOWN:
+                    row[key] = receipt[key]
+        out.append(row)
+    return out
+
+
+def _receipt_fields(question):
+    return {**({"observation_request_status": question["observation_request_status"]}
+               if "observation_request_status" in question else {}),
+            **({"request_receipts": receipts_view(question["request_receipts"])}
+               if "request_receipts" in question else {})}
+
+
 def compact_question(question):
     deps = question.get("dependencies", [])
     unresolved = question.get("unresolved_dependencies", [])
@@ -744,7 +782,7 @@ def compact_question(question):
             "intent": question.get("intent"),
             **_question_narrative(question),
             **({"reference_origin": question["reference_origin"]} if question.get("reference_origin") else {}),
-            **{k: question[k] for k in ("observation_request_status", "request_receipts") if k in question},
+            **_receipt_fields(question),
             "retention_reason": question.get("retention_reason"),
             "dependencies": deps[:cap], "dependency_count": len(deps),
             "unresolved_dependencies": unresolved[:cap], "unresolved_dependency_count": len(unresolved)}
@@ -754,7 +792,7 @@ def question_stub(question):
     return {"hypothesis_id": question.get("hypothesis_id"), "detail_ref": question.get("detail_ref"),
             **{k: question[k] for k in ("assessment_evidence_signature", "scientific_assessment") if k in question},
             "intent": question.get("intent"), "retention_reason": question.get("retention_reason"),
-            **{k: question[k] for k in ("observation_request_status", "request_receipts") if k in question},
+            **_receipt_fields(question),
             **_question_narrative(question),
             "dependency_count": question.get("dependency_count", len(question.get("dependencies", []))),
             "stub": True}
@@ -1289,7 +1327,7 @@ CORE_CAPS = {"rows": 6, "episodes": 3, "questions": 4, "groups": 2, "plans": 4, 
 CORE_SCALARS = ("profile", "card_profile", "archive_id", "snapshot_id", "ledger_revision", "ledger_sha256",
                 "context_efficiency_profile", "output_profile", "reference_profile", "parent_history_coverage", "context_scope_lookup", "lineage_return_summaries",
                 "summary_ref", "subject_watermark", "capability_snapshot_sha256", "method_cards_sha256",
-                "dispatch_slots", "idle_worker_gpus", "standby_requested", "current_time_unix", "allocation_remaining_wall_s", "review_scope", "active_work",
+                "dispatch_slots", "idle_worker_gpus", "standby_requested", "capacity_until_next_decision", "current_time_unix", "allocation_remaining_wall_s", "review_scope", "active_work",
                 "decision_instruction", "goal", "success_hierarchy",
                 "previous_rejections_coverage", "source_presentation_sha256", "context_sha256", "qualification_task", "llm_budget")
 # Keys the core reduces or replaces; any other task_context key is copied unchanged

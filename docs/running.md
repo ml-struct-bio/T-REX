@@ -208,7 +208,14 @@ after the first evaluation completes. Only evaluated sequences can earn SU.
 
 Both roles see the free worker count in `task_context.idle_worker_gpus`. During
 asynchronous planning, `standby_requested` estimates how many additional workers
-may become available. The archive retains builder-passed proposals. The structural
+may become available. Standby is capped at twice the GPU worker count. With
+standby, both roles also see `capacity_until_next_decision`. It gives the
+expected seconds until the next decision (the median of the last ten intervals
+between planning-decision starts, null before three intervals), the worker GPU
+count, the idle worker GPUs, and the GPU-minutes that running and queued work
+covers until then (`covered_gpu_min`, from remaining leases and attempt caps) or
+leaves free (`free_gpu_min`). The values come from the controller's own records
+and are null when unknown. The archive retains builder-passed proposals. The structural
 campaign keeps runnable proposals across decisions, using each candidate's own
 budget and lease. When a worker frees up, the controller first dispatches admitted
 evaluations and queued launches. It then takes an explicit `continue` ahead of a
@@ -224,9 +231,47 @@ original generation cap plus the first canonical AF2 evaluation (the original in
 round quota with Supervisor-directed tails). Existing retry,
 allocation and stop rules apply. The ledger identifies the source result and the
 controller's reason for the new job. The next decision sees the running batch
-and can leave it running, extend its lease or stop it. If there is no eligible SU
-or the budget cannot cover the new reservation, the controller can run available
-evaluation backfill or wait for the next decision.
+and can leave it running, extend its lease or stop it.
+
+While a decision is being made, if nothing is queued and no standby offer can start,
+each remaining free worker can take one idle fill per pass. An idle fill copies a generation setup (method,
+settings and execution parent) behind a confirmed new SU published in the last two
+hours. Setups with the fewest controller copies go first. Among them, the highest
+SU per generation GPU-hour goes first: the SU founders of the setup and its copies
+divided by their charged generation GPU-hours. A tie goes to the newest founder.
+A setup gets four controller copies, the SU repeat included, plus four more for
+every confirmed new SU founder that one of its copies found, and none after a stop
+request on the setup. The funding, the blocks and the next
+decision's controls are those of the SU repeat.
+The ledger records `idle_fill` with the origin result ID, the reason and the
+setup's founders and GPU-hours. If there is no eligible setup or the budget cannot
+cover the new reservation, the controller can run available evaluation backfill or
+wait for the next decision.
+
+**First lease of an unproven family.** Under the shared decision rules
+(`structural_campaign`), a launch the Supervisor approves for a GPU method family that
+has no strict success yet in the run is admitted exactly as requested and then shortened
+to at most 0.5 native GPU-hours (or, if an earlier launch of that family in this run
+produced finals, the smallest GPU-hours one of them was charged) with its first review at
+most 15 minutes later. More time needs an `extend` at that review. A shortened launch is
+not ended before its first final: if it has none 10 minutes before the shortened cap, the
+controller returns its cap, once, to the approved GPU-hours (if the budget covers it;
+`first_lease_extension` in the ledger). Controller copies, CPU-native work and families
+with a strict success are not shortened, and a copy of a shortened launch gets the
+approved GPU-hours. For example, a first BindCraft2 launch granted 1.5 GPU-hours with a
+one-hour review runs with 0.5 GPU-hours and is reviewed after 15 minutes; if it has no
+final after 20 minutes, it may run to 1.5 GPU-hours.
+
+**Family comparison.** Both roles see `evidence.family_comparison`: for every enabled
+family the recorded GPU-hours, evaluated designs, strict rows, owned SU, SU per GPU-hour
+with a two-sided 90% Poisson interval, and a label. The best family is the one with at
+least one SU and 0.1 recorded GPU-hours whose interval has the highest lower bound. A family
+is `below_best` when its interval's upper bound is under that lower bound, `measured` when it
+has an SU, and otherwise `not_ruled_out`. For example, 0 SU from 16 evaluated designs over
+0.11 GPU-hours (0 to 27 SU per GPU-hour) is `not_ruled_out` next to a best family with 25 SU
+over 9.29 GPU-hours (lower bound 1.87); 0 SU over 40 GPU-hours (at most 0.075) is
+`below_best`. A running launch under review also shows its strict successes so far and its
+family's row.
 See [worker idle accounting](outputs-and-analysis.md#worker-idle-accounting).
 
 ## Operator commands

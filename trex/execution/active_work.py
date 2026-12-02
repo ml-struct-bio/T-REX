@@ -93,8 +93,10 @@ def project(batches, dispatches, *, review_batch_ids=(), now, allocation_deadlin
                "termination_starts_at": None, "termination_starts_in_s": None,
                "native_progress": {"status": "unavailable", "reason": "no_matching_started_dispatch", "eta_s": None}}
         if origin := batch.get("su_repeat_origin"):
-            row["su_repeat_of"] = {"candidate_id": origin["source_candidate_id"],
-                                   "su_result_id": origin["receipt_ref"]["local_id"]}
+            # A controller idle fill records kind=idle_fill; SU repeats have no kind.
+            name = "idle_fill_of" if origin.get("kind") == "idle_fill" else "su_repeat_of"
+            row[name] = {"candidate_id": origin["source_candidate_id"],
+                         "su_result_id": origin["receipt_ref"]["local_id"]}
         if cpu:
             row.update(native_resource='cpu', cpu_threads=batch.get('native_cpu_threads'),
                        cap_wall_h=wall_cap, cap_cpu_core_h=batch.get('cpu_cap_core_h'),

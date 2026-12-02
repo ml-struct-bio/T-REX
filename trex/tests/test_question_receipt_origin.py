@@ -162,3 +162,37 @@ def test_explicit_input_reuse_across_questions_preserves_exact_request_matching(
         else:
             assert result["request_receipts"] == []
     assert state == before
+
+
+def test_controller_copies_of_the_setup_do_not_change_the_question_receipts():
+    """An SU repeat or idle fill copies the question's candidate; it is not the question's own launch."""
+    adapter, card, state = _setup("local")
+    expected = runtime.derived_request_completion(adapter, card, state=deepcopy(state))
+    for n, kind in enumerate(("su_repeat", "idle_fill")):
+        copy = deepcopy(state["batches"]["local-batch"])
+        copy.update(candidate_id=f"copy-{n}", batch_sealed=False, observation_ids=[f"obligation-copy-{n}"],
+                    round_ids=[f"round-copy-{n}"],
+                    su_repeat_origin={"kind": kind} if kind == "idle_fill" else {"origin_result_id": "r"})
+        state["batches"][f"copy-{n}"] = copy
+        state["rounds"][f"round-copy-{n}"] = {"tranche_sealed": False}
+        state["obligations"][f"obligation-copy-{n}"] = {"status": "running", "receipt_ref": None}
+    assert runtime.controller_copy(state["batches"]["copy-0"]) and runtime.controller_copy(state["batches"]["copy-1"])
+    assert not runtime.controller_copy(state["batches"]["local-batch"])
+    result = runtime.derived_request_completion(adapter, card, state=state)
+    assert result == expected and result["observation_request_status"] == "observed"
+    assert result["request_receipts"][0]["obligation_ids"] == ["obligation-local"]
+
+
+def test_the_llm_view_of_long_receipt_lists_keeps_counts_only():
+    from trex.decision_context import RECEIPT_LIST_SHOWN, compact_question, question_stub, receipts_view
+    short = {"request_id": "r", "status": "complete", "protocol_id": "canonical",
+             "obligation_ids": ["o1", "o2"], "receipt_refs": [{"local_id": "x"}]}
+    long = dict(short, status="incomplete", obligation_ids=[f"o{n}" for n in range(RECEIPT_LIST_SHOWN + 1)])
+    assert receipts_view([short]) == [{**short, "obligation_count": 2, "completed_receipt_count": 1}]
+    view = receipts_view([long])[0]
+    assert "obligation_ids" not in view and view["obligation_count"] == RECEIPT_LIST_SHOWN + 1
+    assert view["receipt_refs"] == [{"local_id": "x"}] and view["status"] == "incomplete"
+    question = {"hypothesis_id": "Q1", "observation_request_status": "incomplete", "request_receipts": [long]}
+    for shown in (compact_question(question), question_stub(question)):
+        assert shown["request_receipts"] == [view] and shown["observation_request_status"] == "incomplete"
+    assert question["request_receipts"] == [long]  # the source question is not changed

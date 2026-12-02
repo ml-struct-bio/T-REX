@@ -136,7 +136,9 @@ def test_events_are_append_only_and_no_change_writes_nothing(tmp_path):
         assert ledger.claim_evaluation(oid, token='first') == 1
     committed = ledger.read()
     assert committed['revision'] == state['revision'] + 1
-    assert encode.call_args_list.count(call(committed)) == 1
+    # Each member of the committed state is encoded once; the whole state is not encoded again.
+    assert encode.call_args_list.count(call(committed)) == 0
+    assert encode.call_args_list.count(call(committed['obligations'])) == 1
     mutate = inspect.getsource(TrancheLedger._mutate)
     assert mutate.count('_encode(state)') <= 3 and 'digest(state)' not in mutate and ('atomic_json' not in mutate)
 

@@ -21,8 +21,8 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = SOURCE_ROOT / "trex" / "tests" / "fixtures" / "snapshots" / "decision_guidance.txt"
 REGENERATE = "python scripts/decision_guidance_snapshot.py"
 EXAMPLE = SOURCE_ROOT / "examples" / "publication_campaign"
-#: Standby counts (GPU workers minus one): one worker offers none; the README's four-worker layout three.
-STANDBY_SLOTS = (0, 1, 3)
+#: Standby counts (twice the GPU workers): none without standby; one worker two; the README's four-worker layout eight.
+STANDBY_SLOTS = (0, 2, 8)
 #: Remaining GPU-h for the budget guidance: ample, the initial-tranche boundary, tight, none.
 REMAINING_GPU_H = (20.0, 0.8, 0.35, 0.0)
 RULE = "=" * 88

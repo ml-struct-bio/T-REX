@@ -1649,10 +1649,14 @@ def _campaign_refill_slots(*, pool_size: int, free_slots: int, pending_count: in
     return max(0, free_slots - pending_count)
 
 
+#: Standby cap per GPU worker (``_standby_slots``).
+STANDBY_SLOTS_PER_GPU_WORKER = 2
+
+
 def _standby_slots(pool, *, asynchronous: bool = True) -> int:
     """Extra candidates a planning decision is encouraged to supply.
 
-    The GPU worker count minus one, a constant for the run, so the decision instruction
+    Twice the GPU worker count, a constant for the run, so the decision instruction
     (static block) does not change between ticks. Only under the shared decision rules
     (structural_campaign), where a continue beyond dispatch_slots is
     ranked-not-dispatched; under the other profiles it rejects the whole decision, so they
@@ -1661,7 +1665,7 @@ def _standby_slots(pool, *, asynchronous: bool = True) -> int:
     if not asynchronous or not a5x_decision_rules():
         return 0
     from .execution.cpu_workers import gpu_slots
-    return max(0, len(gpu_slots(pool)) - 1)
+    return STANDBY_SLOTS_PER_GPU_WORKER * len(gpu_slots(pool))
 
 
 #: Recent planning decisions whose median duration estimates the next one, and recent
@@ -2453,9 +2457,9 @@ class _TrancheLoop:
     then parse the finished outputs and enforce leases; write the progress
     checkpoint; ledger maintenance and queueing (admitted L, observations, approved
     launches); add the launches of a finished LLM decision; dispatch admitted L
-    first, then other queued work. Use unused funded proposals and a recent SU repeat
-    on free workers. Plan or review with the updated worker state, and evaluate
-    remaining finals on workers still free.
+    first, then other queued work. Use unused funded proposals, a recent SU repeat and,
+    with nothing queued, idle fills of recent productive setups on free workers. Plan or
+    review with the updated worker state, and evaluate remaining finals on workers still free.
     This is the campaign's sole execution loop."""
 
     def __init__(self, *, args, archive, target, tranches, pool, pending, cfg, round_id, elapsed_offset_h,
@@ -2505,7 +2509,12 @@ class _TrancheLoop:
         # GPU launch runtimes per method family (``_standby_requested``).
         self.decision_seconds: collections.deque = collections.deque(maxlen=RUNTIME_ESTIMATE_WINDOW)
         self.family_runtime_s: dict[str, collections.deque] = {}
+        # Wall-clock starts of recent planning decisions (``capacity.decision_interval_s``).
+        from .execution.capacity import DECISION_CYCLE_WINDOW
+        self.decision_starts: collections.deque = collections.deque(maxlen=DECISION_CYCLE_WINDOW + 1)
         self.planning_started_at: float | None = None
+        # Launches whose first-lease extension was decided (``first_lease.extend_without_finals``).
+        self.first_lease_checked: set[str] = set()
 
     # ------------------------------------------------------------------ loop
     def run(self) -> None:
@@ -2675,6 +2684,7 @@ class _TrancheLoop:
             self._refill_before_settlement()
         self._settle()
         self._supervise_running(running)
+        self._extend_first_leases()
         self._stop_on_settlement_error()
         # 2. Wall-clock progress checkpoint (no evidence recomputation).
         self._checkpoint(elapsed_h)
@@ -2739,6 +2749,23 @@ class _TrancheLoop:
                         family, collections.deque(maxlen=RUNTIME_ESTIMATE_WINDOW)).append(time.time() - slot.launched_at)
                 self.unsettled.append(dc_replace(slot, archived_result_ids=set(slot.archived_result_ids)))
                 slot.free()
+
+    def _extend_first_leases(self) -> None:
+        """A clamped first lease whose launch has no final shortly before its cap gets the GPU-h the
+        Supervisor approved (``first_lease``), after this pass parsed the running outputs."""
+        if not self.tranches.adaptive:
+            return
+        from .execution.first_lease import extend_without_finals
+        running = [slot for slot in self.pool if slot.busy and not slot.is_done()]
+        try:
+            records = extend_without_finals(self.tranches.ledger, running, self.first_lease_checked)
+        except Exception as exc:  # noqa: BLE001 - an extension is optional; the run continues
+            # The launch that failed is already in first_lease_checked, so it keeps its shortened
+            # cap and is not retried; the other launches are checked on the next pass.
+            print(f"  [first_lease_error] {type(exc).__name__}: {exc}"[:400], flush=True)
+            return
+        for record in records:
+            print(f"  [first_lease] {record}"[:400], flush=True)
 
     def _refill_before_settlement(self) -> None:
         # Newly published finals may not have reached the in-memory dispatch queue.
@@ -2887,16 +2914,19 @@ class _TrancheLoop:
             self.repeat_evidence = (evidence, anchor) if anchor else None
 
     def _dispatch_standby(self) -> None:
-        """Fill otherwise free GPU slots from the ranked pool, then one confirmed SU repeat."""
+        """Fill otherwise free GPU slots from the ranked pool, then one confirmed SU repeat, then,
+        while a decision is in flight and nothing was queued, one idle fill per remaining free
+        worker (``idle_fill``)."""
         pool = self.ready_pool
         if pool is None or self.llm_stop is not None or self.runner._outcome is not None:
             return
         publication = self.repeat_evidence
         can_repeat = publication is not None and publication[1] != self.last_repeat_anchor
-        if not pool and not can_repeat:
+        if not pool and publication is None:
             return
         from .execution.cpu_workers import gpu_slots
-        room = sum(not slot.busy for slot in gpu_slots(self.pool)) - len(self._gpu_pending())
+        queued = len(self._gpu_pending())
+        room = sum(not slot.busy for slot in gpu_slots(self.pool)) - queued
         if room <= 0:
             return
         from .execution.provider_budget import ProviderBudget
@@ -2935,6 +2965,18 @@ class _TrancheLoop:
                 committed_ids.append(repeat.candidate_id)
                 self.last_repeat_anchor = anchor
                 print(f"  [su_repeat] {repeat.candidate_id} from SU result {self.last_repeat_anchor}", flush=True)
+        if room and not pool and not queued and publication is not None and self.runner.busy:
+            # While a decision is in flight, nothing was queued and no standby offer remains:
+            # one fill per free worker. Between decisions the next decision's launches go first.
+            from .execution.idle_fill import try_idle_fill
+            evidence = publication[0]
+            while room > 0:
+                fill = try_idle_fill(self.tranches, evidence, tick_id=evidence.tick_id)
+                if fill is None:
+                    break
+                committed_ids.append(fill.candidate_id)
+                room -= 1
+                print(f"  [idle_fill] {fill.candidate_id}: {fill.system_reason}"[:400], flush=True)
         if committed_ids:
             # The ledger outbox recovers every committed launch after an interrupted poll.
             queue_approved_generation(self.tranches, self.pending, candidate_ids=committed_ids)
@@ -3083,9 +3125,17 @@ class _TrancheLoop:
         # Running workers' compute counts toward the time since the last new SU; so does a
         # detached finished worker's until it is settled.
         inflight_gpu_h = _inflight_gpu_h([*pool, *self.unsettled], now)
-        current_work = _current_work_snapshot(
-            pool, pending, {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)})
+        candidates = {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)}
+        current_work = _current_work_snapshot(pool, pending, candidates)
         remaining_h = max(0.0, min(self.args.max_wall_h - elapsed_h, (self.planning_deadline - now) / 3600))
+        capacity = None
+        if self.standby_slots:
+            from .execution.capacity import capacity_until_next_decision, decision_interval_s
+            expected_s = decision_interval_s(self.decision_starts)
+            capacity = capacity_until_next_decision(
+                expected_s=expected_s, gpu_pool=gpu_pool, pending=gpu_pending, candidates=candidates,
+                state=self.tranches.ledger._read_view() if expected_s is not None else None, now=now)
+        self.decision_starts.append(now)
 
         standby = self.ready_pool.subjects() if self.ready_pool else ()
 
@@ -3095,8 +3145,8 @@ class _TrancheLoop:
                                  cfg=self.cfg, available_slots_override=refill_n, inflight_gpu_h=inflight_gpu_h,
                                  current_work=current_work, review_batch_ids=tuple(folded),
                                  standby=standby, on_published_evidence=self._remember_repeat_evidence if self.ready_pool is not None else None,
-                                 **({"standby_slots": self.standby_slots, "standby_requested": standby_requested}
-                                    if self.standby_slots else {}))
+                                 **({"standby_slots": self.standby_slots, "standby_requested": standby_requested,
+                                     "capacity": capacity} if self.standby_slots else {}))
 
         self.observe("awaiting_llm")
         self.planning_started_at = time.monotonic()

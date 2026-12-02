@@ -775,6 +775,21 @@ def apply_actions(adapter, context, actions, selected_candidates, *, decision_id
         rejected = errors + problems
         if rejected and not (responses or replays or startup_offers or not_dispatched):
             raise ActionRejected.group(rejected)
+        # Every action above was admitted or refused exactly as asked. Then a new launch of a family without a
+        # strict success in this run gets a short first lease (first_lease); shortening only lowers its
+        # reservation, which later decisions can use.
+        from .first_lease import clamp as first_lease_clamp, strict_families
+        proven = None
+        for request_id, response in list(responses.items()):
+            if response.get('initial_quota') is None or response.get('batch_id') not in state['batches']:
+                continue
+            if proven is None:
+                proven = strict_families(adapter, state)
+            clamped = first_lease_clamp(state['batches'][response['batch_id']], state, proven)
+            if clamped:
+                response = {**response, 'native_gpu_h': clamped['cap_gpu_h'], 'first_lease_clamp': clamped}
+                responses[request_id] = response
+                state['scientific_request_ids'][request_id]['response'] = response
         receipts = rejection_rows(adapter, context, rejected, role='supervisor', stage='transaction',
                                   decision_id=decision_id, attempt=attempt)
         if receipts:
@@ -1206,7 +1221,7 @@ def refreshed_context(adapter, evidence, *, classified_results=None, spawning_ac
 
     ``standby_slots`` is the run's standby count; the caller passes the value
     the first projection used, so a re-projected context keeps the same instruction
-    (and the same ``standby_requested``)."""
+    (and the same ``standby_requested`` and ``capacity_until_next_decision``)."""
     from dataclasses import replace
     from .campaign_runtime import project_evidence
     context = evidence.task_context
@@ -1224,4 +1239,6 @@ def refreshed_context(adapter, evidence, *, classified_results=None, spawning_ac
                             **({"standby_slots": standby_slots} if standby_slots else {}),
                             **({"standby_requested": context["standby_requested"]}
                                if standby_slots and "standby_requested" in context else {}),
+                            **({"capacity": context["capacity_until_next_decision"]}
+                               if standby_slots and "capacity_until_next_decision" in context else {}),
                             **({"standby": standby} if standby else {}))

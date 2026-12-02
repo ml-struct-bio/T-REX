@@ -108,7 +108,9 @@ def test_observation_progress_is_derived_without_scientific_support_or_card_muta
     assert derived == {'observation_request_status': 'observed', 'request_receipts': receipts}
     assert to_jsonable(h) == original
     stub = question_stub({'hypothesis_id': h.hypothesis_id, **derived})
-    assert stub['observation_request_status'] == 'observed' and stub['request_receipts'] == receipts
+    # The LLM view adds list counts and keeps short lists (decision_context.receipts_view).
+    assert stub['observation_request_status'] == 'observed'
+    assert stub['request_receipts'] == [{**receipts[0], 'completed_receipt_count': 1}]
     assert not {'status', 'support_points', 'contradiction_points'} & stub.keys()
 
 

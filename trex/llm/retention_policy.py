@@ -217,6 +217,8 @@ POLICY = (
     _keep("task_context.dispatch_slots", "How many launches are allowed."),
     _keep("task_context.idle_worker_gpus", "Free GPU workers at the decision snapshot."),
     _keep("task_context.standby_requested", "Estimated spare GPU workers when this decision arrives."),
+    _keep("task_context.capacity_until_next_decision", "Controller-recorded worker GPU capacity until the next "
+          "decision: expected seconds, workers, idle workers, covered and free GPU-minutes; null when unknown."),
     _keep("task_context.current_time_unix", "Clock the lease arithmetic uses."),
     _keep("task_context.active_work", "Live work identity, due-review subjects and sourced operational progress; bounded by active work, not archive length."),
     _keep("task_context.allocation_remaining_wall_s", "Remaining wall time."),
@@ -436,6 +438,11 @@ POLICY = (
           "Whole-run generating-family SU, recorded/settled route costs and scoped attribution. "
           "Three counts derive from the full frozen route table; family efficiency sums its route denominators. Independent observations retain their original scope.",
           notes="complete family view survives core/emergency; count source is summary_ref.route_ledger, independent observations are summary_ref.family_route_accounting"),
+    _keep("evidence.family_comparison",
+          "Per enabled family: recorded route GPU-h, evaluated designs, strict rows, owned SU, SU per GPU-h, its 90% Poisson "
+          "interval and an evidence label (measured/not_ruled_out/below_best/unknown). Derived from family_route_accounting; "
+          "one short row per family.",
+          notes="bounded by the enabled family count; survives core/emergency with family_route_accounting"),
     _compact("evidence.axis_stats", "Optional archived pooled axis statistics, absent from the default role view.",
              [(38, "report-only; scoped route outcomes and selected result metrics drive decisions", "core_evidence")],
              recover="summary_ref"),

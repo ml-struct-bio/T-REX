@@ -27,13 +27,16 @@ class ContextHealthGuard:
         # deterministic candidates and never stops the campaign.
         self.enabled = model == LOCAL_QWEN_MODEL and qualified_local_qwen_transport()
         self.threshold = threshold
-        self.seen = {r.call_id for r in archive.iter_records(LLMCallRecord)} if self.enabled else set()
+        self.seen = ({r.call_id for r in archive.iter_records(LLMCallRecord, copy_records=False)}
+                     if self.enabled else set())
         self.failures: dict[str, list[str]] = {}
 
     def check(self, archive):
         if not self.enabled:
             return
-        for record in archive.iter_records(LLMCallRecord):
+        # Read-only: the controller checks on every loop iteration, and a copy of every call
+        # record (prompt audit and response text included) grows with the run.
+        for record in archive.iter_records(LLMCallRecord, copy_records=False):
             if record.call_id in self.seen:
                 continue
             self.seen.add(record.call_id)

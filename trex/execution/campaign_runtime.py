@@ -571,7 +571,7 @@ def project(adapter, evidence, **options) -> dict:
     return _project(adapter, evidence, **options)[0]
 
 
-def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_clusters=None, classified_results=None, spawning_actions=None, review_batch_ids=(), advisory_rows=None, ledger_state=None, method_capabilities=None, work_inputs=None, standby_slots=0, standby_requested=0, standby=()):
+def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_clusters=None, classified_results=None, spawning_actions=None, review_batch_ids=(), advisory_rows=None, ledger_state=None, method_capabilities=None, work_inputs=None, standby_slots=0, standby_requested=0, capacity=None, standby=()):
     """``standby``: ``(planning decision ID, candidate ID)`` of the controller's pending standby launches;
     a control review lists those not yet started or stopped as ``subjects.standby_launches``.
     ``near_miss_clusters``: result_id -> near-miss pool cluster (the profile's near-miss TM) of this tick
@@ -613,7 +613,8 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
             raise ValueError('External origin requires explicit registered import')
         entries.append((RecordRef(origin, 'result', result.result_id, digest(row)), row))
     from .. import assessment_memory
-    pending_hypotheses = {hid for (bid, batch) in state['batches'].items() if not summary['batches'][bid].get('obligation_closed', False) for hid in candidate_hypothesis_ids(batch.get("approved_candidate"), archive_id=adapter.origin)}
+    # A controller copy (SU repeat or idle fill) is not the question's own launch; it keeps no question open.
+    pending_hypotheses = {hid for (bid, batch) in state['batches'].items() if not summary['batches'][bid].get('obligation_closed', False) and not controller_copy(batch) for hid in candidate_hypothesis_ids(batch.get("approved_candidate"), archive_id=adapter.origin)}
     pending_hypotheses.update((assessment_memory._request_hypothesis_id(r, archive_id=adapter.origin) for obs in state.get('advisory_observations', {}).values() if obs.get('status') in {'queued', 'running', 'held'} for r in obs.get('requests', [])))
     (latest, source_revisions) = ({}, {})
     for hypothesis in adapter.archive.iter_records(HypothesisCard, copy_records=False):
@@ -946,6 +947,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     from ..schemas import DispatchRecord
     work_view = active_work_view(state['batches'], (to_jsonable(row) for row in adapter.archive.iter_records(DispatchRecord, copy_records=False)), review_batch_ids=review_batch_ids, now=context['current_time_unix'], allocation_deadline=float(os.environ.get('TREX_ALLOCATION_DEADLINE_EPOCH', 'inf')))
     if work_view['items']:
+        review_comparison(adapter, evidence, state, work_view, context.get('capabilities') or {})
         context['active_work'] = work_view
     context['allocation_remaining_wall_s'] = max(0, evidence.remaining_wall_h * 3600)
     context['review_scope'] = 'existing_work_control_only' if control_only else 'drained_tranche_planning'
@@ -959,6 +961,9 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     if standby_slots > 0 and not control_only:
         # Per tick, so outside the static instruction: workers expected to free mid-decision.
         context['standby_requested'] = max(0, min(int(standby_requested), int(standby_slots)))
+        if capacity is not None:
+            # The controller's own records (trex.execution.capacity); never estimated here.
+            context['capacity_until_next_decision'] = dict(capacity)
     context['subjects'] ={**({'campaign': {'archive_id': adapter.origin, 'kind': 'campaign', 'local_id': adapter.target.target_id}} if llm_campaign_stop_allowed() else {}), 'batches': [{'archive_id': adapter.origin, 'kind': 'batch', 'local_id': k} for k in state['batches']]}
     # Both a control-only and a folded review may STOP a queued candidate.
     stopped = {stop['candidate_id'] for stop in state.get('standby_stops', {}).values()}
@@ -1161,7 +1166,10 @@ RANKED_DECISION_INSTRUCTION = (
 )
 STANDBY_INSTRUCTION = (
     " Standby capacity estimates up to {n} additional GPU workers. task_context.standby_requested "
-    "is the expected number free when this decision arrives. You may approve none."
+    "is the expected number free when this decision arrives. Approved work that leaves capacity unused "
+    "before the next decision leaves GPUs idle; prefer filling task_context.capacity_until_next_decision "
+    "with launches worth running (more or larger launches within the contract ranges and budget). "
+    "You may approve none."
 )
 BUDGET_BACKUP_INSTRUCTION = (
     " If a higher-ranked continue is refused for budget, the next continued candidate in global_rank "
@@ -1183,7 +1191,10 @@ PLANNER_STANDBY_INSTRUCTION = (
     "Besides the immediate dispatch_slots wave, propose independent options worth running on a "
     "vacant worker using current evidence. At most four cards still applies. Funded options remain "
     "available across decisions. task_context.standby_requested estimates near-term spare capacity "
-    "among up to {n} additional GPU workers. Leave standby empty if the next experiment needs pending results."
+    "among up to {n} additional GPU workers. Approved work that leaves capacity unused before the next "
+    "decision leaves GPUs idle; prefer options that fill task_context.capacity_until_next_decision with "
+    "launches worth running (more or larger launches within the contract ranges and budget). Leave standby "
+    "empty if the next experiment needs pending results."
 )
 
 
@@ -1843,11 +1854,53 @@ def derived_request_completion(adapter, hypothesis, *, state=None):
             "request_receipts": receipts}
 
 
+def review_comparison(adapter, evidence, state, work_view, capabilities) -> None:
+    """Add to each running launch of the active-work view its strict successes so far and its family's row of
+    the family comparison (recorded facts and their interval; no projection of future SU)."""
+    import collections
+    from ..evidence.family_comparison import compare
+    from ..evidence.route_views import family_accounting
+    from ..schemas import ResultRecord
+    running = {bid: row for bid, row in work_view['items'].items() if row.get('state') == 'claimed'}
+    if not running:
+        return
+    strict = collections.Counter()
+    for record in adapter.archive.iter_records(ResultRecord, copy_records=False):
+        bins = record.bins or {}
+        if bins.get('canonical_evaluation_class') == 'strict' and bins.get('generation_launch_id') in running:
+            strict[bins['generation_launch_id']] += 1
+    accounting = family_accounting({'family_route_accounting': evidence.family_route_accounting,
+                                    'route_ledger': evidence.route_ledger})
+    enabled = [family for family, cap in capabilities.items() if isinstance(cap, dict) and cap.get('executable')]
+    comparison = compare(accounting, enabled)
+    for bid, row in running.items():
+        family = row.get('method') or (state['batches'].get(bid) or {}).get('method_family')
+        fam = comparison['families'].get(family) or {}
+        row['strict_so_far'] = strict.get(bid, 0)
+        row['family_evidence'] = {k: fam.get(k) for k in ('evidence', 'route_gpu_h', 'evaluated', 'strict', 'su',
+                                                          'su_per_gpu_h', 'su_per_gpu_h_90') if k in fam}
+    work_view['comparison_meaning'] = (
+        "strict_so_far counts this launch's canonical strict successes. family_evidence is the launch family's row of "
+        "evidence.family_comparison (recorded GPU-h, evaluated designs, strict rows, SU, SU per GPU-h and its 90% "
+        "interval, evidence label); compare it with evidence.family_comparison.best_family. A not_ruled_out family "
+        "is not shown as worse.")
+
+
+def controller_copy(batch) -> bool:
+    """A batch the controller started as a copy of an approved setup (SU repeat or idle fill)."""
+    return isinstance(batch.get("su_repeat_origin"), dict)
+
+
 def question_receipts(adapter, hypothesis, *, state=None):
-    """Derive request completion from one admitted ledger snapshot, never prose."""
+    """Derive request completion from one admitted ledger snapshot, never prose.
+
+    Only the question's own launches count. Controller copies of its setup (SU repeat, idle fill)
+    carry the same candidate but were not requested by the question; their results reach the
+    route and family tables, not this question's completion."""
     state = adapter.ledger.read() if state is None else state
     batches = [batch for batch in state["batches"].values()
-               if hypothesis.hypothesis_id in candidate_hypothesis_ids(
+               if not controller_copy(batch)
+               and hypothesis.hypothesis_id in candidate_hypothesis_ids(
                    batch.get("approved_candidate"), archive_id=getattr(adapter, "origin", None))]
     if not batches:
         from ..observations.ingest import question_receipts as observation_question_receipts
