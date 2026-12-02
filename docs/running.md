@@ -136,8 +136,10 @@ example `PYTHONPATH`, `TREX_REPO_ROOT`, `TREX_BACKEND_PLUGINS`, `TREX_METHODS_RU
 `launch.sbatch` verifies the frozen run, then runs `trex design` from `source/`. If
 the controller crashes, it is restarted up to 5 times, 120 s apart, while more than
 1200 s of the allocation would remain after the 120 s back-off (`CONTROLLER_MAX_RESTARTS`,
-`CONTROLLER_RESTART_BACKOFF_S`, `CONTROLLER_RESTART_MIN_LEFT_S`); an intentional
-end, a stop signal or an LLM authentication or context stop is not restarted. A run
+`CONTROLLER_RESTART_BACKOFF_S`, `CONTROLLER_RESTART_MIN_LEFT_S`); a controller that ran
+at least an hour before crashing starts a fresh count (`CONTROLLER_RESTART_RESET_S`). An
+intentional end, a stop signal, a context-integrity stop (exit 3) or a crash after a new
+LLM authentication or context stop record is not restarted. A run
 that starts its own local LLM server (`llm.server`) is not restarted after a SIGKILL
 or SIGSEGV (exit code 137 or 139), because the orphaned server keeps its port.
 `post_drain.sbatch` is not used for these runs: it only reports that no separate GPU

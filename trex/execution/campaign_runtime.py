@@ -1552,11 +1552,14 @@ def resolve_context_refs(adapter, context, refs):
         raise ContextIntegrityError("Context belongs to another archive or changed")
     if not isinstance(refs, list) or not 1 <= len(refs) <= LIMITS["max_refs_per_lookup"]:
         raise ValueError("Invalid context reference count")
-    try:  # the bound snapshot itself: unreadable or changed is integrity, never a refusal
+    # The bound snapshot itself: missing, malformed or changed is integrity, never a refusal. Any
+    # other storage read error (an OSError other than a missing file) says nothing about its content
+    # and propagates as an ordinary planning-tick error, retried by the controller.
+    try:
         snapshot = load_snapshot(adapter, context["snapshot_id"])
     except ContextIntegrityError:
         raise
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
         raise ContextIntegrityError(f"Bound evidence snapshot unreadable: {type(exc).__name__}: {exc}") from exc
     from ..evidence_pages import project_page, validate_request
     from .. import context_discovery

@@ -478,7 +478,7 @@ folder to your workstation if the cluster has no browser.
 | No archive yet | Startup is still running; check the controller log. |
 | `PARTIAL ARCHIVE` in a report | A JSONL line is truncated or malformed; counts cover readable records only. The archive is never repaired in place. |
 | Exit code 4 at startup | Configuration or binding error; fix it and prepare a new run. |
-| `llm_auth_stop_*.json` or `llm_context_stop_*.json` in the archive | Planning stopped because of LLM authentication or an oversized context; the controller is not restarted automatically. Check the login and the controller log. |
+| `llm_auth_stop_*.json` or `llm_context_stop_*.json` in the archive | LLM authentication or an oversized context failed repeatedly; planning pauses and is retried with a growing delay while approved work keeps running (`planning_fault.json`). Check the login and the controller log. |
 | `context_integrity_stop.json` in the archive, controller exit 3 | Planning stopped because the evidence view was inconsistent; admitted evaluations drain and the controller is not restarted. |
 | `planning_fault.json` in the archive | Planning has failed repeatedly; approved work keeps running and planning is retried with a growing delay (up to 15 minutes). |
 | Job exit 2 with `launch verification failed` in `logs/controller_restarts.log` | The launch check failed (for example a changed or missing pinned executable, or an unavailable backend or model); the controller was not started. The log line gives the reason. |

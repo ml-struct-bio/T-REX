@@ -1490,15 +1490,18 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
 
     Restart only after a crash: exit 1 (uncaught exception) or 2 (OSError/ValueError reported
     by the CLI), or a signal death without a stop signal (137 SIGKILL, e.g. the kernel OOM
-    killer; 139 SIGSEGV), with no new LLM authentication/context health stop record
-    (restarting does not fix authentication). A signal death skips the controller's cleanup;
+    killer; 139 SIGSEGV), with no new LLM authentication/context health stop record. Such a stop
+    no longer ends the controller (planning pauses and is retried); a crash after a new record is
+    still not restarted. A signal death skips the controller's cleanup;
     restart recovery fences surviving workers, but a run that owns a local LLM server
     (``owned_local_server``: llm.server) is not restarted after one, because the orphaned
     server keeps its port and every restart would fail at the port check. Exit 0 is an
     intentional end (wall reached, stop-generation and drain complete, provider attempts
     exhausted, SIGTERM/SIGINT salvage); any other code is not restarted. At most
     CONTROLLER_MAX_RESTARTS restarts, CONTROLLER_RESTART_BACKOFF_S apart, and only while more
-    than CONTROLLER_RESTART_MIN_LEFT_S of the allocation remain. A restart resumes the same
+    than CONTROLLER_RESTART_MIN_LEFT_S of the allocation remain; a controller that ran for at
+    least CONTROLLER_RESTART_RESET_S before crashing starts a fresh count, so a long allocation
+    is not ended by crashes hours apart. A restart resumes the same
     archive (verify-run first) and is capped at the original allocation end. Every decision
     is appended to $RUN/logs/controller_restarts.log.
     """
@@ -1510,6 +1513,7 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
         'CONTROLLER_MAX_RESTARTS="${CONTROLLER_MAX_RESTARTS:-5}"',
         'CONTROLLER_RESTART_BACKOFF_S="${CONTROLLER_RESTART_BACKOFF_S:-120}"',
         'CONTROLLER_RESTART_MIN_LEFT_S="${CONTROLLER_RESTART_MIN_LEFT_S:-1200}"',
+        'CONTROLLER_RESTART_RESET_S="${CONTROLLER_RESTART_RESET_S:-3600}"',
         f'JOB_END_EPOCH="${{SLURM_JOB_END_TIME:-$(( ${{SLURM_JOB_START_TIME:-$(date +%s)}} + {wall_s} ))}}"',
         'RESTART_LOG="$RUN/logs/controller_restarts.log"',
         'STOP_SIGNAL=""; CHILD=""',
@@ -1529,7 +1533,7 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
         'controller not started"; exit "${rc:-0}"; fi',
         '  if [[ "$verify_rc" != 0 ]]; then _restart_log "launch verification failed (exit $verify_rc); '
         'controller not started"; exit 2; fi',
-        "  stops_before=$(_health_stops)",
+        "  stops_before=$(_health_stops); started=$(date +%s)",
         '  "$PY" -m trex.cli design "$RUN/campaign.yaml" --profile "$RUN/runtime.env" &',
         "  CHILD=$!",
         "  while true; do",
@@ -1556,6 +1560,9 @@ def controller_restart_lines(max_wall_h: float, *, owned_local_server: bool = Fa
         f'  if [[ {not_crash} ]]; then _restart_log "controller exit $rc is not a crash code; '
         'not restarted"; exit "$rc"; fi',
         "  left=$(( JOB_END_EPOCH - $(date +%s) ))",
+        '  if (( $(date +%s) - started >= CONTROLLER_RESTART_RESET_S && restarts > 0 )); then',
+        '    _restart_log "controller ran $(( $(date +%s) - started ))s before this crash; restart count reset"; restarts=0',
+        "  fi",
         "  if (( restarts >= CONTROLLER_MAX_RESTARTS )); then",
         '    _restart_log "controller crash exit $rc; restart limit $CONTROLLER_MAX_RESTARTS reached"; exit "$rc"',
         "  fi",

@@ -22,11 +22,20 @@ Current presentation settings use names that describe their behavior:
 | `output_profile` | `supervisor_explanation`, `explicit_explanation`, `legacy` |
 | `reference_profile` | `full_refs`, `aliases` |
 | `assessment_profile` | `advisory`, `legacy` |
+| `execution_example_counts` | `{recent, failure, su}`, each an integer >= 0; default 4 each |
 
 `assessment_profile: advisory` adds the Planner's optional advisory assessments of its
 hypotheses (`unresolved`, `supported`, `contradicted` or `mixed`); `legacy` leaves them
 out. The Planner's state assessment always uses the common six-label vocabulary; no
 presentation setting changes it.
+
+`execution_example_counts` sets how many recorded executions per method family the LLMs
+see for each reason (recent, failed, contributed an SU). Each example carries its
+settings, outcomes and costs, about 2 to 4 KB, and the examples are not shortened to fit
+the request, so a long run that tries many families can approach the request size limit.
+For example, nine families with three examples each add about 80 KB. Lower counts
+(for example `{recent: 2, failure: 2, su: 2}`) keep long runs smaller; execution and
+scoring are unchanged.
 
 `core` and `goals` expand into the existing presentation fields. Individual fields
 are alternatives to a preset, not additional overrides. These names select
