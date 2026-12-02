@@ -735,6 +735,34 @@ def episode_stub(item):
     return stub
 
 
+#: Request-receipt lists shown in full up to this length; longer lists are shown as counts
+#: (the question's detail_ref and the ledger keep every member).
+RECEIPT_LIST_SHOWN = 8
+_RECEIPT_LISTS = {"obligation_ids": "obligation_count", "receipt_refs": "completed_receipt_count",
+                  "paired_inadmissible_design_keys": "paired_inadmissible_count"}
+
+
+def receipts_view(receipts):
+    """LLM view of request receipts: status and counts always; member lists only when short."""
+    out = []
+    for receipt in receipts or []:
+        row = {k: v for k, v in receipt.items() if k not in _RECEIPT_LISTS}
+        for key, count in _RECEIPT_LISTS.items():
+            if key in receipt:
+                row[count] = len(receipt[key])
+                if len(receipt[key]) <= RECEIPT_LIST_SHOWN:
+                    row[key] = receipt[key]
+        out.append(row)
+    return out
+
+
+def _receipt_fields(question):
+    return {**({"observation_request_status": question["observation_request_status"]}
+               if "observation_request_status" in question else {}),
+            **({"request_receipts": receipts_view(question["request_receipts"])}
+               if "request_receipts" in question else {})}
+
+
 def compact_question(question):
     deps = question.get("dependencies", [])
     unresolved = question.get("unresolved_dependencies", [])
@@ -744,7 +772,7 @@ def compact_question(question):
             "intent": question.get("intent"),
             **_question_narrative(question),
             **({"reference_origin": question["reference_origin"]} if question.get("reference_origin") else {}),
-            **{k: question[k] for k in ("observation_request_status", "request_receipts") if k in question},
+            **_receipt_fields(question),
             "retention_reason": question.get("retention_reason"),
             "dependencies": deps[:cap], "dependency_count": len(deps),
             "unresolved_dependencies": unresolved[:cap], "unresolved_dependency_count": len(unresolved)}
@@ -754,7 +782,7 @@ def question_stub(question):
     return {"hypothesis_id": question.get("hypothesis_id"), "detail_ref": question.get("detail_ref"),
             **{k: question[k] for k in ("assessment_evidence_signature", "scientific_assessment") if k in question},
             "intent": question.get("intent"), "retention_reason": question.get("retention_reason"),
-            **{k: question[k] for k in ("observation_request_status", "request_receipts") if k in question},
+            **_receipt_fields(question),
             **_question_narrative(question),
             "dependency_count": question.get("dependency_count", len(question.get("dependencies", []))),
             "stub": True}

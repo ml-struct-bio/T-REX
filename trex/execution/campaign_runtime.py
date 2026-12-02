@@ -613,7 +613,8 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
             raise ValueError('External origin requires explicit registered import')
         entries.append((RecordRef(origin, 'result', result.result_id, digest(row)), row))
     from .. import assessment_memory
-    pending_hypotheses = {hid for (bid, batch) in state['batches'].items() if not summary['batches'][bid].get('obligation_closed', False) for hid in candidate_hypothesis_ids(batch.get("approved_candidate"), archive_id=adapter.origin)}
+    # A controller copy (SU repeat or idle fill) is not the question's own launch; it keeps no question open.
+    pending_hypotheses = {hid for (bid, batch) in state['batches'].items() if not summary['batches'][bid].get('obligation_closed', False) and not controller_copy(batch) for hid in candidate_hypothesis_ids(batch.get("approved_candidate"), archive_id=adapter.origin)}
     pending_hypotheses.update((assessment_memory._request_hypothesis_id(r, archive_id=adapter.origin) for obs in state.get('advisory_observations', {}).values() if obs.get('status') in {'queued', 'running', 'held'} for r in obs.get('requests', [])))
     (latest, source_revisions) = ({}, {})
     for hypothesis in adapter.archive.iter_records(HypothesisCard, copy_records=False):
@@ -1852,11 +1853,21 @@ def derived_request_completion(adapter, hypothesis, *, state=None):
             "request_receipts": receipts}
 
 
+def controller_copy(batch) -> bool:
+    """A batch the controller started as a copy of an approved setup (SU repeat or idle fill)."""
+    return isinstance(batch.get("su_repeat_origin"), dict)
+
+
 def question_receipts(adapter, hypothesis, *, state=None):
-    """Derive request completion from one admitted ledger snapshot, never prose."""
+    """Derive request completion from one admitted ledger snapshot, never prose.
+
+    Only the question's own launches count. Controller copies of its setup (SU repeat, idle fill)
+    carry the same candidate but were not requested by the question; their results reach the
+    route and family tables, not this question's completion."""
     state = adapter.ledger.read() if state is None else state
     batches = [batch for batch in state["batches"].values()
-               if hypothesis.hypothesis_id in candidate_hypothesis_ids(
+               if not controller_copy(batch)
+               and hypothesis.hypothesis_id in candidate_hypothesis_ids(
                    batch.get("approved_candidate"), archive_id=getattr(adapter, "origin", None))]
     if not batches:
         from ..observations.ingest import question_receipts as observation_question_receipts
