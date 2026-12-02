@@ -439,8 +439,9 @@ POLICY = (
           "Three counts derive from the full frozen route table; family efficiency sums its route denominators. Independent observations retain their original scope.",
           notes="complete family view survives core/emergency; count source is summary_ref.route_ledger, independent observations are summary_ref.family_route_accounting"),
     _keep("evidence.family_comparison",
-          "Per enabled family: recorded route GPU-h, owned SU, SU per GPU-h, its 90% Poisson interval and an "
-          "evidence label (unexplored/measured/inconclusive/below_best). Derived from family_route_accounting; one short row per family.",
+          "Per enabled family: recorded route GPU-h, evaluated designs, strict rows, owned SU, SU per GPU-h, its 90% Poisson "
+          "interval and an evidence label (measured/not_ruled_out/below_best/unknown). Derived from family_route_accounting; "
+          "one short row per family.",
           notes="bounded by the enabled family count; survives core/emergency with family_route_accounting"),
     _compact("evidence.axis_stats", "Optional archived pooled axis statistics, absent from the default role view.",
              [(38, "report-only; scoped route outcomes and selected result metrics drive decisions", "core_evidence")],
