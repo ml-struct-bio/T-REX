@@ -2757,7 +2757,14 @@ class _TrancheLoop:
             return
         from .execution.first_lease import extend_without_finals
         running = [slot for slot in self.pool if slot.busy and not slot.is_done()]
-        for record in extend_without_finals(self.tranches.ledger, running, self.first_lease_checked):
+        try:
+            records = extend_without_finals(self.tranches.ledger, running, self.first_lease_checked)
+        except Exception as exc:  # noqa: BLE001 - an extension is optional; the run continues
+            # The launch that failed is already in first_lease_checked, so it keeps its shortened
+            # cap and is not retried; the other launches are checked on the next pass.
+            print(f"  [first_lease_error] {type(exc).__name__}: {exc}"[:400], flush=True)
+            return
+        for record in records:
             print(f"  [first_lease] {record}"[:400], flush=True)
 
     def _refill_before_settlement(self) -> None:
