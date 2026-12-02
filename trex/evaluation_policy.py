@@ -46,11 +46,14 @@ class StructuralBaseline:
     axes: tuple[AxisPolicy, ...]
     near_miss_max_hard_fail_margin_multiplier: float
     rmsd_definitions: tuple[tuple[str, str], ...]
+    #: Profiles whose resolved policy uses another multiplier than the shared one.
+    near_miss_multiplier_by_profile: tuple[tuple[str, float], ...] = ()
 
     @classmethod
     def parse(cls, data):
         if (not isinstance(data, dict) or set(data) != {
-                "schema", "axes", "near_miss_max_hard_fail_margin_multiplier", "rmsd_definitions"}
+                "schema", "axes", "near_miss_max_hard_fail_margin_multiplier",
+                "near_miss_max_hard_fail_margin_multiplier_by_profile", "rmsd_definitions"}
                 or data["schema"] != "trex.structural-baseline"):
             raise ValueError("Unknown structural baseline schema/fields")
         axes = data["axes"]
@@ -75,8 +78,12 @@ class StructuralBaseline:
         for profile, definition in definitions.items():
             if definition != implemented_rmsd_definition(profile):
                 raise ValueError(f"RMSD definition does not match implemented evaluator: {profile}")
+        by_profile = data["near_miss_max_hard_fail_margin_multiplier_by_profile"]
+        if not isinstance(by_profile, dict) or set(by_profile) - set(definitions):
+            raise ValueError("Near-miss multipliers name unknown observation profiles")
         return cls(tuple(parsed), _number(data["near_miss_max_hard_fail_margin_multiplier"], positive=True),
-                   tuple(definitions.items()))
+                   tuple(definitions.items()),
+                   tuple(sorted((p, _number(v, positive=True)) for p, v in by_profile.items())))
 
 
 @lru_cache(maxsize=1)
@@ -126,6 +133,9 @@ def resolve(profile, strict_thresholds=None):
     values = baseline()
     if profile not in dict(values.rmsd_definitions):
         raise ValueError('Unknown canonical observation profile for evaluation policy')
+    multiplier = dict(values.near_miss_multiplier_by_profile).get(profile)
+    if multiplier is not None:
+        values = replace(values, near_miss_max_hard_fail_margin_multiplier=multiplier)
     if strict_thresholds is not None:
         if not isinstance(strict_thresholds, dict) or set(strict_thresholds) - set(OPERATORS):
             raise ValueError('strict_thresholds accepts only pLDDT, iPAE and binder_scRMSD')
