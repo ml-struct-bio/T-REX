@@ -159,8 +159,8 @@ from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES as _CANONICAL_PRO
 def is_complexa_inline_record(r: ResultRecord) -> bool:
     """A Complexa final whose own AF2 check completed as its canonical evaluation."""
     from ..campaign_profiles import COMPLEXA_INLINE_SCORE_SOURCE, COMPLEXA_INLINE_SOURCE, complexa_inline_profile
-    bins = r.bins or {}
-    return (r.method_family.startswith("complexa_")
+    bins = getattr(r, "bins", None) or {}
+    return (str(getattr(r, "method_family", "")).startswith("complexa_")
             and bins.get("evaluation_source") == COMPLEXA_INLINE_SOURCE
             and bins.get("strict_score_source") == COMPLEXA_INLINE_SCORE_SOURCE
             and bins.get("inline_evaluation_status") == "complete"

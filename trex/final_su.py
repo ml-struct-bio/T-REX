@@ -395,9 +395,11 @@ def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, clust
         # The archive identity is an input of the snapshot, compared like the rows.
         archive_id = json.loads(identity.read_text()).get("archive_id") if identity.is_file() else None
         results = list(archive.iter_records(ResultRecord))
-        if complexa_inline_profile(profile):
+        complexa = [r for r in results if str(getattr(r, "method_family", "")).startswith("complexa_")]
+        if complexa_inline_profile(profile) and complexa:
             # Complexa rows carry no L chain map of their own: cluster their verified output roles.
-            results = prepare_archive_results(results, archive.root)
+            prepared = {r.result_id: r for r in prepare_archive_results(complexa, run / "archive")}
+            results = [prepared.get(r.result_id, r) for r in results]
         spawning = index_actions_by_spawned_result(list(archive.iter_records(ActionCandidate)), results)
         strict = sorted({r.result_id for r in results
                          if r.target_id == target.target_id and is_canonical_su_record(r, spawning)})
