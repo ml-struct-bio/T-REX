@@ -255,3 +255,35 @@ def test_the_receipt_is_found_by_content_latest_first_and_indexed_once_per_launc
     row = annotate_native_result(SimpleNamespace(proc=SimpleNamespace(_trex_progress_path=lone), cand=slot.cand,
                                                  launched_at=0.), record, campaign_seed=2)
     assert row.bins["af2_model_source"] == "requested"
+
+
+
+@pytest.mark.native_library  # annotate_native_result's receipt verification of native final scores (native_af2 only)
+def test_a_native_receipt_of_the_scored_temporary_copy_verifies_the_final_structure(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from trex.af2_protocol import annotate_native_result, refilter_protocol
+    from trex.tests.fixtures.controller_integration_failure_reproductions import record, slot_at
+    monkeypatch.setenv("TREX_AF2_PROTOCOL", "af2_refold")
+    monkeypatch.setenv("TREX_CANONICAL_OBSERVATION_PROFILE", "native_af2")
+    slot = slot_at(tmp_path)
+    slot.proc = SimpleNamespace(_trex_progress_path=tmp_path / "trex_progress.jsonl", _trex_progress_protocol_id="launch")
+    final = tmp_path / "final.pdb"
+    final.write_text("final structure")
+    temporary = tmp_path / "tmp" / "temp_sample_0.pdb"  # Complexa scores a copy with the same bytes
+    result = replace(record(slot), metrics={"pLDDT": 95, "iPAE": .1, "binder_scRMSD": 1},
+                     artifacts={"pdb_path": str(final)})
+    directory = tmp_path / "af2_protocol_receipts"
+    directory.mkdir()
+    receipt = {"candidate_id": slot.cand.candidate_id, "launch_protocol_id": "launch", "timestamp": 110,
+               "pdb_path": str(temporary), "backprop": False, "use_initial_atom_pos": False,
+               "actual": refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"], num_recycles=3,
+                                           use_initial_guess=True),
+               "pdb_sha256": hashlib.sha256(final.read_bytes()).hexdigest()}
+    path = directory / (hashlib.sha256(str(temporary).encode()).hexdigest() + ".json")
+    path.write_text(json.dumps(receipt))
+    verified = annotate_native_result(slot, result)
+    assert verified.bins["scoring_protocol_status"] == "verified" and verified.metrics["pLDDT"] == 95
+    assert verified.artifacts["af2_protocol_receipt"] == str(path)
+    # Its other checks still hold: the receipt of another launch does not verify.
+    slot.proc = SimpleNamespace(_trex_progress_path=tmp_path / "trex_progress.jsonl", _trex_progress_protocol_id="other")
+    assert "pLDDT" not in annotate_native_result(slot, result).metrics
