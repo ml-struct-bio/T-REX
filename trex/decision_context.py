@@ -804,12 +804,17 @@ def _receipt_fields(question):
                if "request_receipts" in question else {})}
 
 
+QUESTION_OUTCOME_MEANING = ("outcome counts the question's own launches, not controller copies: pending = unfinished "
+                            "(numbers partial); gpu_h = native + canonical evaluation (null unknown); evaluated; "
+                            "strict; su = owned, as route_ledger.")
+
+
 def compact_question(question):
     deps = question.get("dependencies", [])
     unresolved = question.get("unresolved_dependencies", [])
     cap = CAPS["question_dependencies"]
     return {"hypothesis_id": question.get("hypothesis_id"), "detail_ref": question.get("detail_ref"),
-            **{k: question[k] for k in ("assessment_evidence_signature", "scientific_assessment") if k in question},
+            **{k: question[k] for k in ("assessment_evidence_signature", "scientific_assessment", "outcome") if k in question},
             "intent": question.get("intent"),
             **_question_narrative(question),
             **({"reference_origin": question["reference_origin"]} if question.get("reference_origin") else {}),
@@ -821,7 +826,7 @@ def compact_question(question):
 
 def question_stub(question):
     return {"hypothesis_id": question.get("hypothesis_id"), "detail_ref": question.get("detail_ref"),
-            **{k: question[k] for k in ("assessment_evidence_signature", "scientific_assessment") if k in question},
+            **{k: question[k] for k in ("assessment_evidence_signature", "scientific_assessment", "outcome") if k in question},
             "intent": question.get("intent"), "retention_reason": question.get("retention_reason"),
             **_receipt_fields(question),
             **_question_narrative(question),
@@ -1129,7 +1134,8 @@ def prompt_view(context):
     view["active_question_memory"] = [compact_question(q) for i, q in enumerate(questions) if i in keep_q]
     view["active_question_coverage"] = {"shown": len(keep_q), "total": len(questions),
         "omitted": len(questions) - len(keep_q), "index_ref": indexes.get("active_questions"),
-        "meaning": "Recorded questions/interpretations, not approval, execution or experimental evidence."}
+        "meaning": "Recorded questions/interpretations, not approval, execution or experimental evidence. "
+                   + QUESTION_OUTCOME_MEANING}
     # The catalogue does not enumerate every ref (that would add a ~206 B entry per
     # archived record to every request). The load-bearing refs are kept -- the summary,
     # every index, the static refs, the shown rows, and anything an open question, an
@@ -1758,7 +1764,7 @@ def core_view(view, *, supervisor):
         out["active_question_memory"] = retain_memory(
             questions, CORE_CAPS["questions"], "question", stub=question_stub)
     out["active_question_coverage"] = {"total": (view.get("active_question_coverage") or {}).get("total"),
-                                       "index_ref": indexes.get("active_questions")}
+                                       "index_ref": indexes.get("active_questions"), "meaning": QUESTION_OUTCOME_MEANING}
     if "paired_proton_groups" in view:
         groups, meta = _core_items(view["paired_proton_groups"])
         out["paired_proton_groups"] = {"items": [g if g.get("stub") else group_stub(g)

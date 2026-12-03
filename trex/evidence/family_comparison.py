@@ -66,7 +66,7 @@ def poisson_interval(k: int, level: float = INTERVAL) -> tuple[float, float]:
 
 def _gpu_h(entry) -> float | None:
     parts = [entry.get("native_gpu_h"), entry.get("canonical_evaluation_gpu_h")]
-    if any(isinstance(p, bool) or not isinstance(p, (int, float)) or p < 0 for p in parts if p is not None):
+    if all(p is None for p in parts) or any(isinstance(p, bool) or not isinstance(p, (int, float)) or p < 0 for p in parts if p is not None):
         return None
     return float(sum(p for p in parts if p is not None))
 

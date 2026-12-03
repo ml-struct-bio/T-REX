@@ -359,6 +359,7 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
     def fam(name: str) -> dict:
         return families.setdefault(name, {'owned_su': 0, 'strict_rows': 0, 'native_gpu_h': 0.0, 'canonical_evaluation_gpu_h': 0.0, 'canonical_L_rows': 0, 'canonical_L_valid': 0, 'timeouts': 0, 'near_miss_rows': 0})
     owner: dict[str, tuple[str, str]] = {}
+    by_launch: dict[str, dict] = {}
     for r in results:
         source = result_route_source(r, by_id, spawning)
         if source is None:
@@ -369,8 +370,10 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
         if not L_row and r.result_id in pending_parents:
             row['pending_score_conversion_count'] += 1
             row['pending_promising_score_conversion_count'] += int(pending_parents[r.result_id])
+        launch = {}
         if candidate is not None:
             row['launch_ids'].add(candidate.candidate_id)
+            launch = by_launch.setdefault(candidate.candidate_id, {'gpu_h': 0.0, 'evaluated': 0, 'strict': 0, 'su': 0})
         if gen.result_id not in root_of:
             root = root_generator_record(gen, by_id, spawning)
             root_of[gen.result_id] = (root.method_family, (root_clusters or {}).get(root.result_id) or (root.bins or {}).get('structural_root_cluster_id'))
@@ -379,6 +382,9 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
         f = fam(gen.method_family)
         f.setdefault('_unit_cost_records', []).append((r, L_row))
         gpu_h = _num(r.gpu_h)
+        if launch:
+            launch['gpu_h'] = _sum_cost((launch['gpu_h'], gpu_h))
+            launch['evaluated'] += int(L_row or is_complexa_inline_record(r))
         if L_row:
             _observed_variant(row['evaluation_conditions'], _evaluation_conditions(r))
         else:
@@ -401,6 +407,8 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
         if strict:
             row['strict_rows'] += 1
             f['strict_rows'] += 1
+            if launch:
+                launch['strict'] += 1
             root_row['strict_rows'] += 1
             key = _su_key(r)
             if key is not None and key not in owner:
@@ -408,6 +416,8 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
                 row['owned_su'] += 1
                 f['owned_su'] += 1
                 root_row['su'] += 1
+                if launch:
+                    launch['su'] += 1
         elif L_row:
             for axis in failed_strict_axes(r):
                 row['canonical_evaluation_failed_axes'][axis] = row['canonical_evaluation_failed_axes'].get(axis, 0) + 1
@@ -480,7 +490,7 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
         no_finals = [g for (state, finals, g) in launches if state == 'closed' and finals == 0]
         signals = {'reference_runtime_s': FAMILY_TIMEOUT_S.get(name), 'hard_ceiling_s': ceiling, 'launches_over_hard_ceiling': len(over), 'max_launch_charged_gpu_h': _round_cost(_max_cost((g for (_, _, g) in launches))), 'closed_launches_without_finals': len(no_finals), 'family_timeouts': f['timeouts'], 'circuit_breaker_would_trip': bool(f['native_gpu_h'] is not None and f['native_gpu_h'] >= 3.0 and (f['strict_rows'] == 0) and (f['near_miss_rows'] == 0) and (f['timeouts'] >= 2))}
         accounting[name] = {'native_gpu_h': _round_cost(f['native_gpu_h']), 'native_charged_gpu_h': _round_cost(charged), 'canonical_evaluation_gpu_h': _round_cost(f['canonical_evaluation_gpu_h']), 'su_per_route_gpu_h': f['owned_su'] / total if total is not None and total > 0 else None, **({'inline_evaluated': f['inline_evaluated']} if f.get('inline_evaluated') else {}), 'canonical_L_evaluated': f['canonical_L_rows'], 'canonical_L_valid': f['canonical_L_valid'], 'recorded_unit_costs': _recorded_unit_costs(f.get('_unit_cost_records', [])), 'root_credit': roots.get(name, {'strict_rows': 0, 'su': 0, 'near_miss_rows': 0}), 'advisory_runtime_signals': signals}
-    return {'route_ledger': ledger, 'family_route_accounting': accounting, 'root_of_generating_design': root_of}
+    return {'route_ledger': ledger, 'family_route_accounting': accounting, 'root_of_generating_design': root_of, 'launch_outcomes': by_launch}
 
 
 def _order(row: dict, rid: str) -> tuple:
@@ -538,4 +548,5 @@ def evidence_fields(archive_snapshot_actions, results, spawning, evaluation_stat
     batches = (evaluation_state or {}).get("batches") or {}
     leases = (lease_context or {}).get("leases") or {}
     built = build(list(results), dict(spawning), candidates, batches, leases, near_miss_clusters, recent_window=recent_window, su_status=su_status)
-    return {"route_ledger": built["route_ledger"], "family_route_accounting": built["family_route_accounting"]}
+    return {"route_ledger": built["route_ledger"], "family_route_accounting": built["family_route_accounting"],
+            "launch_outcomes": built["launch_outcomes"]}

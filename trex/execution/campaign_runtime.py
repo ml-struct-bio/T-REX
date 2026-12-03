@@ -549,6 +549,7 @@ def project_evidence(adapter, evidence, *, actions=None, classified_results=None
         except Exception as exc:  # Reported evidence must not block planning.
             fields = {"route_ledger": {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:300]},
                       "family_route_accounting": {}}
+    launch_outcomes = fields.pop("launch_outcomes", None)
     if recent_window is not None:
         fields['route_ledger']['recent_window'] = dict(recent_window)
     fields["execution_realization"] = {**(evidence.execution_realization or {}),
@@ -569,7 +570,7 @@ def project_evidence(adapter, evidence, *, actions=None, classified_results=None
                       spawning_actions=spawning_actions, ledger_state=state,
                       method_capabilities=caps, work_inputs={"actions": actions,
                           "dispatches": dispatch_records, "launches": launch_records,
-                          "current": current_work}, **projection_options)
+                          "current": current_work}, launch_outcomes=launch_outcomes, **projection_options)
     return replace(prepared, task_context=context,
                    evaluation_state=context["evaluation_state"])
 
@@ -579,7 +580,7 @@ def project(adapter, evidence, **options) -> dict:
     return _project(adapter, evidence, **options)[0]
 
 
-def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_clusters=None, classified_results=None, spawning_actions=None, review_batch_ids=(), advisory_rows=None, ledger_state=None, method_capabilities=None, work_inputs=None, standby_slots=0, standby_requested=0, capacity=None, standby=()):
+def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_clusters=None, classified_results=None, spawning_actions=None, review_batch_ids=(), advisory_rows=None, ledger_state=None, method_capabilities=None, work_inputs=None, standby_slots=0, standby_requested=0, capacity=None, standby=(), launch_outcomes=None):
     """``standby``: ``(planning decision ID, candidate ID)`` of the controller's pending standby launches;
     a control review lists those not yet started or stopped as ``subjects.standby_launches``.
     ``near_miss_clusters``: result_id -> near-miss pool cluster (the profile's near-miss TM) of this tick
@@ -624,6 +625,23 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     # A controller copy (SU repeat or idle fill) is not the question's own launch; it keeps no question open.
     pending_hypotheses = {hid for (bid, batch) in state['batches'].items() if not summary['batches'][bid].get('obligation_closed', False) and not controller_copy(batch) for hid in candidate_hypothesis_ids(batch.get("approved_candidate"), archive_id=adapter.origin)}
     pending_hypotheses.update((assessment_memory._request_hypothesis_id(r, archive_id=adapter.origin) for obs in state.get('advisory_observations', {}).values() if obs.get('status') in {'queued', 'running', 'held'} for r in obs.get('requests', [])))
+    (outcomes, no_launches) = ({}, {'launches': 0, 'pending': 0, 'gpu_h': 0.0, 'evaluated': 0, 'strict': 0, 'su': 0})
+    if launch_outcomes is not None:
+        from ..evidence.route_ledger import L_FAMILY, OBSERVATION_PREFIX, _round_cost, _sum_cost
+        for (bid, batch) in state['batches'].items():
+            family = (batch.get('approved_candidate') or {}).get('method_family') or ''
+            if controller_copy(batch) or family.startswith(OBSERVATION_PREFIX) or family == L_FAMILY:
+                continue
+            launch = launch_outcomes.get(bid, {})
+            for hid in candidate_hypothesis_ids(batch.get('approved_candidate'), archive_id=adapter.origin):
+                o = outcomes.setdefault(hid, dict(no_launches))
+                o['launches'] += 1
+                o['pending'] += not summary['batches'][bid].get('obligation_closed', False)
+                o['gpu_h'] = _sum_cost((o['gpu_h'], launch.get('gpu_h', 0.0)))
+                for k in ('evaluated', 'strict', 'su'):
+                    o[k] += launch.get(k, 0)
+        for o in outcomes.values():
+            o['gpu_h'] = _round_cost(o['gpu_h'])
     (latest, source_revisions) = ({}, {})
     for hypothesis in adapter.archive.iter_records(HypothesisCard, copy_records=False):
         if adapter.archive.hypothesis_matches_target(hypothesis, adapter.target.target_id):
@@ -649,7 +667,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         entries.append((ref, row))
         dependencies = hypothesis_comparison_refs(hypothesis)
         dependencies.extend((ref for ref in hypothesis_parent_refs(hypothesis) if ref not in dependencies))
-        questions.append({'detail_ref': ref.to_dict(), 'hypothesis_id': hypothesis.hypothesis_id, **assessment_views.get(hypothesis.hypothesis_id, {}), **{'description': hypothesis.description}, 'intent': hypothesis.intent, **{'proposals': hypothesis_proposals(hypothesis), 'comparison_refs': hypothesis.comparison_refs}, **({'reference_origin': hypothesis.reference_origin} if getattr(hypothesis, 'reference_origin', None) else {}), **derived_request_completion(adapter, hypothesis, state=question_state), 'dependencies': dependencies, 'unresolved_dependencies': [r for r in dependencies if digest(r) not in available_refs], 'retention_reason': 'pending_execution' if pending else 'recent_question' if hypothesis.hypothesis_id in recent_stateless else 'archived_question', 'interpretation': 'Recorded question/interpretation, not approval, execution or experimental evidence.'})
+        questions.append({'detail_ref': ref.to_dict(), 'hypothesis_id': hypothesis.hypothesis_id, **assessment_views.get(hypothesis.hypothesis_id, {}), **{'description': hypothesis.description}, 'intent': hypothesis.intent, **{'proposals': hypothesis_proposals(hypothesis), 'comparison_refs': hypothesis.comparison_refs}, **({'reference_origin': hypothesis.reference_origin} if getattr(hypothesis, 'reference_origin', None) else {}), **derived_request_completion(adapter, hypothesis, state=question_state), **({'outcome': outcomes.get(hypothesis.hypothesis_id, no_launches)} if launch_outcomes is not None else {}), 'dependencies': dependencies, 'unresolved_dependencies': [r for r in dependencies if digest(r) not in available_refs], 'retention_reason': 'pending_execution' if pending else 'recent_question' if hypothesis.hypothesis_id in recent_stateless else 'archived_question', 'interpretation': 'Recorded question/interpretation, not approval, execution or experimental evidence.'})
     from ..observations import geometry as observation_geometry
     from ..observations.ingest import context_entries as observation_entries
     geometry_reviews = None
