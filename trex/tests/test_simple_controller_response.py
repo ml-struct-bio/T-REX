@@ -125,5 +125,3 @@ def test_control_cycle_owns_one_semantic_rewrite(campaign, monkeypatch, second_v
     calls = list(adapter.archive.iter_records(LLMCallRecord))
     assert len(calls) == 2 and all("schema_repair" not in row.provider_usage for row in calls)
     assert [row.provider_usage["rejection_reinvocation"] for row in calls] == [0, 1]
-
-

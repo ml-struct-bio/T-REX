@@ -32,4 +32,3 @@ def test_actual_prepare_goal_profile_and_frozen_identity(prepared_fixture, defin
     frozen = run / ce.FILES['resolved_definition']
     frozen.write_text(frozen.read_text() + ' ')
     assert ce._manifest_files_unchanged(run, manifest)
-
