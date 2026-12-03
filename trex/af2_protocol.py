@@ -1,6 +1,6 @@
 """Named AF2 evaluation settings; a recorded score keeps the meaning of the protocol that produced it."""
 from __future__ import annotations
-from .campaign_profiles import (CANONICAL_OBSERVATION_PROFILES,
+from .campaign_profiles import (BINDER_ALIGNED_PROFILES, CANONICAL_OBSERVATION_PROFILES,
                                 goal_profile, observation_for_goal)
 from .execution.artifact_paths import progress_artifact
 
@@ -159,26 +159,54 @@ def _receipt_problem(receipt, slot, expected_actual) -> str | None:
     return None
 
 
-def _inline_receipt_model(slot, progress, pdb_sha256):
-    """(model the launch's latest AF2 receipt for the structure ran, why it is not usable).
+def _inline_receipt(slot, progress, pdb_sha256):
+    """(the launch's latest AF2 receipt for the structure, the model it ran, why it is not usable).
 
-    (None, None) without a receipt; (None, reason) when the receipt is not a record of the
-    launch's pinned settings (one multimer model, 3 recycles, initial guess).
+    (None, None, None) without a receipt; (receipt, None, reason) when the receipt is not a
+    record of the launch's pinned settings (one multimer model, 3 recycles, initial guess).
     """
     from .af2_models import MULTIMER_MODELS
     if not isinstance(progress, Path):
-        return None, None
+        return None, None, None
     found = _receipt_index(progress_artifact(progress, "af2_protocol_receipts")).get(
         (slot.cand.candidate_id, pdb_sha256))
     if found is None:
-        return None, None
+        return None, None, None
     receipt = found[1]
     names = (receipt.get("actual") or {}).get("model_names") if isinstance(receipt.get("actual"), dict) else None
     if not (isinstance(names, list) and len(names) == 1 and names[0] in MULTIMER_MODELS):
-        return None, "model_names"
+        return receipt, None, "model_names"
     problem = _receipt_problem(receipt, slot, refilter_protocol(
         "af2_refold", model_names=names, num_recycles=3, use_initial_guess=True))
-    return (None, problem) if problem else (names[0], None)
+    return (receipt, None, problem) if problem else (receipt, names[0], None)
+
+
+def inline_binder_aligned_rmsd(receipt, pdb_path):
+    """(binder self-aligned CA RMSD of an AF2 receipt's prediction against the design, binder chain).
+
+    The design's binder is its last chain (Complexa writes the target chains first), read as
+    the canonical L reads its frozen input (``af2_observation.ca_reference``); the receipt's
+    ``prediction_binder_CA`` and ``target_length`` come from the same AF2 run that produced the
+    row's pLDDT and iPAE. (None, None) when the receipt records no prediction or it does not
+    correspond to the design.
+    """
+    from .af2_observation import binder_self_aligned_rmsd, ca_reference
+    predicted = receipt.get("prediction_binder_CA") if isinstance(receipt, dict) else None
+    if not isinstance(predicted, list):
+        return None, None
+    try:
+        from Bio.PDB import PDBParser
+        chains = [chain.id for chain in PDBParser(QUIET=True).get_structure("design", str(pdb_path))[0]]
+        if len(chains) < 2:
+            return None, None
+        coordinates, mapping = ca_reference(Path(pdb_path), ",".join(chains[:-1]), chains[-1])
+    except (OSError, ValueError, KeyError):
+        return None, None
+    binder = [c for c, m in zip(coordinates, mapping) if m["role"] == "binder"]
+    if receipt.get("target_length") != len(mapping) - len(binder):
+        return None, None
+    value = binder_self_aligned_rmsd(predicted, binder)
+    return (value, chains[-1]) if value is not None else (None, None)
 
 
 def annotate_native_result(slot, result, *, campaign_seed=None):
@@ -222,7 +250,7 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
                     scoring_protocol_sha256=protocol_hash(scope))
         requested = (complexa_inline_settings(slot.cand.candidate_id, campaign_seed)["model_names"][0]
                      if campaign_seed is not None else None)
-        ran, rejected = _inline_receipt_model(slot, progress, final_sha) if final_sha else (None, None)
+        receipt, ran, rejected = _inline_receipt(slot, progress, final_sha) if final_sha else (None, None, None)
         if ran or requested:
             bins.update(af2_model_name=ran or requested, af2_model_source="receipt" if ran else "requested")
         if rejected:
@@ -230,6 +258,17 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
             bins["af2_model_receipt_rejected"] = rejected
             print(f"[complexa_inline] WARNING: {slot.cand.candidate_id} AF2 receipt rejected ({rejected})",
                   flush=True)
+        if selected_observation_profile() in BINDER_ALIGNED_PROFILES:
+            # Strict binder scRMSD is the binder self-aligned fit of the same AF2 prediction
+            # (recorded in the receipt); without it the row has no strict RMSD (never a pass).
+            # Complexa's own RMSD stays in complexa_native_binder_scRMSD.
+            value, chain = inline_binder_aligned_rmsd(receipt, artifact) if ran else (None, None)
+            metrics.pop("binder_scRMSD", None)
+            if value is not None:
+                metrics["binder_scRMSD"] = value
+                bins["inline_binder_chain"] = chain
+            else:
+                bins["inline_binder_aligned_rmsd"] = "missing"
         if ran is not None and requested is not None and ran != requested:
             # Still one AF2-Multimer judgement: kept, flagged and counted in final_su.json.
             bins.update(af2_model_requested=requested, af2_model_mismatch="1")

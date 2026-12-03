@@ -133,7 +133,22 @@ def self_aligned_scrmsd_ca(arrays: Mapping) -> float | None:
             or not 0 < target_length < len(ref) or not np.isfinite(ref).all()
             or not np.isfinite(pred).all()):
         return None
-    x, y = pred[target_length:], ref[target_length:]
+    return binder_self_aligned_rmsd(pred[target_length:], ref[target_length:])
+
+
+def binder_self_aligned_rmsd(prediction, reference) -> float | None:
+    """Kabsch binder-on-binder CA RMSD (A) of a predicted binder against its design binder.
+
+    The fit of ``self_aligned_scrmsd_ca``; None for mismatched, non-finite or degenerate input.
+    """
+    try:
+        x = np.asarray(prediction, dtype=np.float64)
+        y = np.asarray(reference, dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    if (x.ndim != 2 or x.shape[1:] != (3,) or x.shape != y.shape or not len(x)
+            or not np.isfinite(x).all() or not np.isfinite(y).all()):
+        return None
     xc, yc = x - x.mean(0), y - y.mean(0)
     if min(np.linalg.matrix_rank(xc), np.linalg.matrix_rank(yc)) < 2:
         return None
@@ -276,7 +291,7 @@ def save_observation(*, aux, inputs, target_length, input_pdb: Path,
         }, sort_keys=True, indent=2) + "\n")
         raise ValueError(f"Native/raw metric disagreement: {differences}")
     extra = {}
-    if observation_profile == STRUCTURAL_BINDER_PROFILE:
+    if observation_profile in BINDER_ALIGNED_PROFILES:
         delta = _target_frame_delta(arrays["prediction_CA"], arrays["reference_CA"], target_length)
         extra["pose_diagnostics"] = {"target_aligned_binder_rmsd_A": float(np.sqrt(np.square(delta).sum(1).mean()))}
     return {**extra, "profile": observation_profile, "rmsd_definition": rmsd_definition(observation_profile), "status": "passed", "confidence_file": str(path.resolve()),
@@ -344,9 +359,9 @@ def verify_observation(report: dict, report_dir: Path, *, iptm_problems: list | 
     with np.load(confidence, allow_pickle=False) as saved:
         actual = recompute(saved, audit["profile"])
         if audit["profile"] in STRUCTURAL_PROFILES and audit.get("rmsd_definition") != rmsd_definition(audit["profile"]):
-            raise ValueError("Structural RMSD definition mismatch" if audit["profile"] != STRUCTURAL_BINDER_PROFILE
+            raise ValueError("Structural RMSD definition mismatch" if audit["profile"] not in BINDER_ALIGNED_PROFILES
                              else "Binder-aligned RMSD definition mismatch")
-        if audit["profile"] == STRUCTURAL_BINDER_PROFILE and audit.get("pose_diagnostics") is not None:
+        if audit["profile"] in BINDER_ALIGNED_PROFILES and audit.get("pose_diagnostics") is not None:
             delta = _target_frame_delta(saved["prediction_CA"], saved["reference_CA"], int(saved["target_length"]))
             expected_pose = {"target_aligned_binder_rmsd_A": float(np.sqrt(np.square(delta).sum(1).mean()))}
             recorded_pose = audit["pose_diagnostics"]

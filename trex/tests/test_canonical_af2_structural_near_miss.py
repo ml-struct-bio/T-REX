@@ -1,4 +1,4 @@
-"""Near miss under ``canonical_af2_structural_target_aligned``.
+"""Near miss under ``canonical_af2_structural``.
 
 At most one axis may lie beyond its near-pass margin, and that deficit is at most 10
 margins; the other profiles keep their packaged multiplier of 1.
@@ -7,7 +7,7 @@ from copy import deepcopy
 
 import pytest
 
-from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_TARGET_PROFILE as NEW
+from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE as NEW
 from trex.evaluation_policy import (StructuralBaseline, baseline, from_document, record_binding, record_policy,
                                     records_policy, resolve)
 from trex.success_criteria import is_near_miss

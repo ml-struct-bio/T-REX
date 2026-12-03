@@ -36,13 +36,13 @@ _COMPLEXA_COMMON = {
         "meaning": "i_con is ColabDesign's interface contact loss (lower = more contacts), passed raw in every "
                    "reward contract: the reward sums weight x loss, so a negative weight rewards more interface "
                    "contact and a positive weight fewer"},
-    # The launch selects it, except under canonical_af2_structural_target_aligned, where T-REX sets
+    # The launch selects it, except under canonical_af2_structural, where T-REX sets
     # one drawn AF2-Multimer model per launch (trex.af2_models) and it is not a launch parameter.
     "reward_af2_model_nums": {
         "official": "0,1,2,3,4", "source": _CX + "src/proteinfoundation/rewards/alphafold2_reward.py:110",
         "initial": "0", "decision": "original_trex_initial_default",
         "initial_basis": "original T-REX canonical_af2_overrides (one AF2 model, as the canonical L gate)",
-        "fixed_by_trex_under": "canonical_af2_structural_target_aligned",
+        "fixed_by_trex_under": "canonical_af2_structural",
         "effective_official": "0 (model_1_multimer_v3)",
         "effective_source": (_CX + "src/proteinfoundation/rewards/alphafold2_reward.py:279 (run() with "
                              "sample_models=False); community_models/colabdesign/af/model.py:49 (num_models=1); "

@@ -132,7 +132,7 @@ def test_overlay_strictness_is_campaign_only_and_ipae_bound_is_last_bin(monkeypa
     with pytest.raises(helper.AF2EvaluationError):
         helper.canonical_af2_metrics({"reward": {"plddt_log": 0.8, "i_pae": 1.03, "rmsd": 1.0},
                                       "total_reward": 0.0})
-    patch = (ROOT / "external/patches/proteina_complexa-runtime-v1.patch").read_text()
+    patch = (ROOT / "external/patches/proteina_complexa-runtime-v2.patch").read_text()
     raise_hunk = patch[patch.index("emit_af2_event(pdb_path, error=e"):patch.index("Phase 2")]
     assert "if strict_af2_verification():" in raise_hunk and "raise AF2EvaluationError" in raise_hunk
 

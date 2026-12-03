@@ -1,4 +1,4 @@
-"""One AF2-Multimer model per strict judgement under ``canonical_af2_structural_target_aligned``.
+"""One AF2-Multimer model per strict judgement under ``canonical_af2_structural``.
 
 T-REX draws the model from an attempt-stable id and the frozen campaign seed; it is never a
 launch setting, never shown to the LLMs, and every other evaluation keeps model_1.
@@ -12,7 +12,7 @@ import pytest
 
 from trex.af2_models import (CANDIDATE_HASH_MODEL_RULE, MODEL_1_RULE, MULTIMER_MODELS, drawn_model,
                              drawn_model_index, evaluator_weight_models, model_rule, scope_protocol)
-from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_TARGET_PROFILE as NEW
+from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE as NEW
 from trex.tests.fixtures.campaign_entry_prepare_and_approve import definition  # noqa: F401
 
 
@@ -28,7 +28,7 @@ def test_the_draw_is_uniform_stable_and_seeded():
             drawn_model_index("x", seed)
 
 
-def test_only_the_structural_target_aligned_profile_draws():
+def test_only_the_canonical_af2_structural_profile_draws():
     assert model_rule(NEW) == CANDIDATE_HASH_MODEL_RULE
     for other in (STRUCTURAL_BINDER_PROFILE, "canonical_af2_target_aligned", "native_af2", None):
         assert model_rule(other) == MODEL_1_RULE

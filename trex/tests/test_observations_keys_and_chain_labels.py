@@ -310,4 +310,4 @@ def test_canonical_observation_profile_requires_sequence_tranches():
                                    "campaign_goal_profile": goal, "information_profile": information,
                                    "planner_card_profile": "hypothesis_cards", "controller_policy": "llm_adaptive",
                                    "evaluation_policy": "legacy"})
-    assert ExecutionConfig.parse({"tranche_config_path": "fixture-prepared.json"}).canonical_observation_profile == "canonical_af2_structural_target_aligned"
+    assert ExecutionConfig.parse({"tranche_config_path": "fixture-prepared.json"}).canonical_observation_profile == "canonical_af2_structural"

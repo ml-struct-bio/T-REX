@@ -1286,6 +1286,10 @@ class TrancheController:
                 raise ValueError("Complexa output chain map differs from its admission chain map")
             if not canonical_metrics_valid(record.metrics):
                 raise ValueError("Complexa inline AF2 metrics are missing or invalid")
+            if record.bins.get("inline_binder_chain") != mapped.bins.get("binder_chain"):
+                # The strict RMSD is the binder self-aligned fit computed from the receipt's
+                # prediction for the verified binder chain (af2_protocol.inline_binder_aligned_rmsd).
+                raise ValueError("Complexa inline binder-aligned RMSD is missing or not of the verified binder chain")
         except StorageWriteError:
             raise  # Retried, never archived as a failed inline evaluation
         except (OSError, ValueError, KeyError, TypeError) as exc:

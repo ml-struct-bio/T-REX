@@ -3,8 +3,8 @@
   "overlays": {
     "proteina_complexa": {
       "base_commit": "5ae24b055d828918296f2aad63616b1f4cc0e491",
-      "patch": "proteina_complexa-runtime-v1.patch",
-      "patch_sha256": "0c872a662eb2011f027064d9d2c21bf401961c214ca8e2f7784d4afdc2740dd4",
+      "patch": "proteina_complexa-runtime-v2.patch",
+      "patch_sha256": "6ba189be8f1d0037062fe2a5f23e1ec18fd9fca1fdc1228880584d310445f660",
       "files": {
         "src/proteinfoundation/rewards/base_reward.py": {
           "before_sha256": "4eff56e8aa93e5a044b771154f120b26708cce372d3ea2ccfbe776cfece0a5dc",
@@ -12,7 +12,7 @@
         },
         "src/proteinfoundation/rewards/evaluation_events.py": {
           "before_sha256": null,
-          "after_sha256": "241703cc07898a5a518b6c6f9fabb94a09ed3873b77d9dad842dcaa3835179d4"
+          "after_sha256": "ae185db4e30879d34fd35719076cd766063824299dfaca051d3db1644596ee01"
         },
         "src/proteinfoundation/rewards/alphafold2_reward.py": {
           "before_sha256": "32c611c2c7c4cb849bd3432d2ae0f71854415139cd4b007878b9574241582294",

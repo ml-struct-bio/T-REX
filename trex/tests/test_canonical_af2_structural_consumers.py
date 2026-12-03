@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from trex.schemas import to_jsonable
-from trex.tests.fixtures.structural_target_aligned import complexa_record, controller
+from trex.tests.fixtures.canonical_af2_structural import complexa_record, controller
 from trex.tests.fixtures.target_neutral_campaign import target_campaign  # noqa: F401
 
 
@@ -34,7 +34,7 @@ def test_final_su_clusters_inline_rows_with_their_verified_binder_chain(tmp_path
     assert seen == {"r1": "B"}  # full chain coverage: no empty (excluded) binder chain
     assert out["strict_canonical_L_rows"] == 1
     assert out["strict_rows_by_source"] == {"complexa_inline": 1, "canonical_L": 0}
-    assert out["observation_profile"] == "canonical_af2_structural_target_aligned"
+    assert out["observation_profile"] == "canonical_af2_structural"
     assert all(row["coverage"] == 1.0 for row in out["by_tm"].values())
     assert "Complexa's own" in out["scope"]["numerator"] and "Complexa's own" in out["definition"]
 
@@ -113,8 +113,8 @@ def test_structural_contract_states_the_complexa_inline_rule(target_campaign, mo
     from trex import campaign_contract
     from trex.evaluation_policy import resolve
     target_campaign(goals=[])
-    monkeypatch.setenv("TREX_CANONICAL_OBSERVATION_PROFILE", "canonical_af2_structural_target_aligned")
-    policy = resolve("canonical_af2_structural_target_aligned")
+    monkeypatch.setenv("TREX_CANONICAL_OBSERVATION_PROFILE", "canonical_af2_structural")
+    policy = resolve("canonical_af2_structural")
     spec = campaign_contract.specification(policy=policy)
     assert spec["success_hierarchy"]["default_structural_success"] == \
         "canonical_primary_L_strict_or_complexa_inline_strict"

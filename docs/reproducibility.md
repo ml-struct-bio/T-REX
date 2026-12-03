@@ -47,8 +47,8 @@ panel selection; results with unresolved roles are excluded.
 A standalone AF2 rescore (`python -m trex.af2_refilter_runner`) defaults to
 `--protocol af2_refold`, `--observation-profile canonical_af2_binder_aligned` and
 `--seed 0`. To rescore a design of the CD45 example, whose `structural_campaign` profile
-evaluates with `canonical_af2_structural_target_aligned`, pass
-`--observation-profile canonical_af2_structural_target_aligned`, the evaluation's
+evaluates with `canonical_af2_structural`, pass
+`--observation-profile canonical_af2_structural`, the evaluation's
 seed (`--seed`, `execution_input.seed` in its `af2_refilter_result.json`) and its model
 (`--model-names`, `scoring_protocol.model_names` in the same file), with the design's target
 and binder chains. A Complexa design under that profile is judged by Complexa's own AF2 check

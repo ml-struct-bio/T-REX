@@ -1,4 +1,4 @@
-"""AF2 evaluation seed under ``canonical_af2_structural_target_aligned``.
+"""AF2 evaluation seed under ``canonical_af2_structural``.
 
 A canonical L uses a per-candidate hash seed of its attempt-stable id ``tranche_L_{oid}``
 and the frozen campaign seed; advisory observations, evaluator canaries and every other
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_TARGET_PROFILE as NEW
+from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE as NEW
 
 L_ID = "tranche_L_" + "ab" * 32
 
@@ -165,6 +165,8 @@ def _report(tmp_path, seed):
     pred37 = np.zeros((n, 37, 3)); pred37[:, 1] = a["prediction_CA"]
     mask = np.zeros((n, 37)); mask[:, 1] = 1
     native = recompute(a, NEW)
+    # ColabDesign's own RMSD is measured in its native (target-aligned) frame.
+    native["binder_scrmsd_ca"] = float(np.sqrt(np.square(a["prediction_CA"][72:] - a["reference_CA"][72:]).sum(1).mean()))
     audit = save_observation(aux=dict(plddt=a["plddt_0_1"], pae=a["pae_A"], atom_positions=pred37, i_ptm=.81),
         inputs=dict(seq_mask=a["seq_mask"], batch=dict(all_atom_positions=ref37, all_atom_mask=mask)),
         target_length=72, input_pdb=source, reference_pdb=source, target_chains="A,B,C", binder_chain="D",
@@ -223,7 +225,7 @@ def test_control_L_uses_the_launch_expected_seed(tmp_path):
 
 
 def _controller(tmp_path, monkeypatch, profile=NEW, *, seed_entry=True):
-    from trex.tests.fixtures.structural_target_aligned import controller
+    from trex.tests.fixtures.canonical_af2_structural import controller
     return controller(tmp_path, monkeypatch, profile, seed_entry=seed_entry)
 
 

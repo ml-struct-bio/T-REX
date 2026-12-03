@@ -16,7 +16,7 @@
       "role": "generation plus the Python environment used for AF2/ProteinMPNN dispatch",
       "reviewed_source_sha256": {
         "src/proteinfoundation/rewards/base_reward.py": "b31b3156182b7a7912f2c549478ba13a453917626bf8f016ac851f93f0285550",
-        "src/proteinfoundation/rewards/evaluation_events.py": "241703cc07898a5a518b6c6f9fabb94a09ed3873b77d9dad842dcaa3835179d4",
+        "src/proteinfoundation/rewards/evaluation_events.py": "ae185db4e30879d34fd35719076cd766063824299dfaca051d3db1644596ee01",
         "src/proteinfoundation/rewards/alphafold2_reward.py": "d6166cc052d7cca93812f55a815c400ce8129b9444f60c0a07f2a1ae607c0dd5",
         "src/proteinfoundation/search/sequence_hallucination.py": "090d7e65a0879c21e4d0386a5f889d9e2cf7d31ca035c9ba7ca228be0e30bf6f",
         "src/proteinfoundation/rewards/refinement_checkpoints.py": "7f681c64ec606e0d5c9ea3b537ea74cf868591af1acc0e3366174ea0bae0d23f",

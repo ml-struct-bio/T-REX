@@ -1,4 +1,4 @@
-"""Complexa inline judgement and the drawn AF2 model, end to end under ``canonical_af2_structural_target_aligned``.
+"""Complexa inline judgement and the drawn AF2 model, end to end under ``canonical_af2_structural``.
 
 * the Supervisor approval path (``apply_actions``) marks a Complexa launch inline: no canonical L
   is reserved or queued, its obligations close, and an SU repeat resolves its founder;
@@ -16,10 +16,10 @@ from types import SimpleNamespace
 import pytest
 
 from trex.af2_models import MULTIMER_MODELS, REWARD_MODEL_OVERRIDE
-from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_TARGET_PROFILE as NEW
+from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE as NEW
 from trex.identity import RecordRef, digest
 from trex.schemas import to_jsonable
-from trex.tests.fixtures.structural_target_aligned import complexa_record, controller
+from trex.tests.fixtures.canonical_af2_structural import complexa_record, controller
 
 DRAWN = "model_3_multimer_v3"  # a non-default model named by a Complexa row below
 

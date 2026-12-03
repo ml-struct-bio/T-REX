@@ -1,6 +1,6 @@
 """Which AF2-Multimer model judges a design.
 
-Under ``canonical_af2_structural_target_aligned`` T-REX draws one of the five AlphaFold-Multimer
+Under ``canonical_af2_structural`` T-REX draws one of the five AlphaFold-Multimer
 v3 models for every strict judgement: a canonical L uses the draw of its attempt-stable id
 ``tranche_L_{obligation_id}`` (a retry keeps it), a Complexa launch the draw of its candidate id;
 both use the frozen campaign seed. The canonical L of a Proton paired arm and the tau calibration
@@ -14,18 +14,18 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .campaign_profiles import STRUCTURAL_TARGET_PROFILE
+from .campaign_profiles import STRUCTURAL_DEFAULT_PROFILE
 
 MULTIMER_MODELS = tuple(f"model_{k}_multimer_v3" for k in range(1, 6))
 DEFAULT_MODEL = MULTIMER_MODELS[0]
-#: Model rule of a strict judgement under the structural target-aligned profile.
+#: Model rule of a strict judgement under canonical_af2_structural.
 CANDIDATE_HASH_MODEL_RULE = "candidate_hash_af2_model_v1"
 #: Model rule of every other evaluation.
 MODEL_1_RULE = "model_1_multimer_v3"
 
 
 def model_rule(observation_profile) -> str:
-    return CANDIDATE_HASH_MODEL_RULE if observation_profile == STRUCTURAL_TARGET_PROFILE else MODEL_1_RULE
+    return CANDIDATE_HASH_MODEL_RULE if observation_profile == STRUCTURAL_DEFAULT_PROFILE else MODEL_1_RULE
 
 
 def drawn_model_index(stable_id: str, campaign_seed: int) -> int:

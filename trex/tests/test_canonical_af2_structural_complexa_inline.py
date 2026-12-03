@@ -1,4 +1,4 @@
-"""Complexa designs judged by Complexa's own AF2 check under ``canonical_af2_structural_target_aligned``.
+"""Complexa designs judged by Complexa's own AF2 check under ``canonical_af2_structural``.
 
 The parser takes the strict axes from the Complexa row, the launch pins the canonical
 gate's AF2 settings, the controller verifies the structure before the archive append,
@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_TARGET_PROFILE as NEW
+from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE as NEW
 from trex.output_parsers.types import ParserContext
-from trex.tests.fixtures.structural_target_aligned import STRICT, complexa_record, controller
+from trex.tests.fixtures.canonical_af2_structural import STRICT, complexa_record, controller
 
 ROW = {"sample_type": "final", "af2folding_plddt_log": "0.93", "af2folding_i_pae": "0.1", "af2folding_rmsd": "1.0",
        "af2folding_i_ptm_log": "0.85"}

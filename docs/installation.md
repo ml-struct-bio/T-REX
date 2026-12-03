@@ -152,8 +152,9 @@ resulting file with
 [runtime_overlays.json](../config/reproducibility/runtime_overlays.json). It prints
 `applied`, or `already_applied` when the checkout already matches. A checkout with
 other changes to those files is refused; start again from a fresh checkout at the
-base commit. The Complexa overlay records AF2 evaluation events and checkpoints in
-`src/proteinfoundation/` (see the patch table in the [README](../README.md)).
+base commit. The Complexa overlay records AF2 evaluation events, checkpoints and, in each AF2
+receipt, the predicted binder Cα coordinates in `src/proteinfoundation/` (see the patch
+table in the [README](../README.md)); Complexa's reward and search are unchanged.
 
 Revision preflight (`--verify-backend-revisions`) compares these files with the
 reviewed hashes in [campaign_stack.json](../config/reproducibility/campaign_stack.json),

@@ -34,7 +34,7 @@ def no_profiles(monkeypatch):
 
 def test_missing_profile_environment_selects_coherent_common_defaults(no_profiles):
     assert campaign_profiles.goal_profile() == STRUCTURAL
-    assert selected_observation_profile() == "canonical_af2_structural_target_aligned"
+    assert selected_observation_profile() == "canonical_af2_structural"
     assert selected_protocol() == "af2_refold"
     assert active_profile() == "tm_score_0_6"
 
@@ -48,7 +48,7 @@ def test_omitted_execution_profiles_keep_frozen_config_and_original_numeric_defa
                 STRUCTURAL, "structural_task_aware", "hypothesis_cards", "llm_adaptive")
     assert actual.evaluation_policy == "sequence_evaluation_batches"
     assert actual.af2_protocol == "af2_refold"
-    assert actual.canonical_observation_profile == "canonical_af2_structural_target_aligned"
+    assert actual.canonical_observation_profile == "canonical_af2_structural"
     assert actual.structural_diversity_profile == "tm_score_0_6"
     assert actual.evaluation_tranche_size == 16
     assert actual.strict_thresholds is None

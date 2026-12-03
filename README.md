@@ -425,7 +425,7 @@ resolve next to the YAML file. Fields you normally change:
 
 Keep the other `execution` and `policy` values of the example: they select the
 current campaign profile (`structural_campaign`), the canonical evaluation
-(`canonical_af2_structural_target_aligned`, `af2_refold`) and the structural-diversity profile
+(`canonical_af2_structural`, `af2_refold`) and the structural-diversity profile
 (`tm_score_0_6`), which fixes the SU and collapse Foldseek thresholds
 (`policy.foldseek_su_tm_score`, `policy.foldseek_collapse_tm_score`) at TM-score 0.6. After a run is prepared, its inputs are frozen; to change
 anything, prepare a new run.
@@ -571,12 +571,14 @@ cutoffs ([`structural_baseline.yaml`](trex/data/config/evaluation/structural_bas
 |---|---|---|
 | `pLDDT` | ≥ 90 | Mean pLDDT (0–100) over binder residues |
 | `iPAE` | ≤ 7/31 (≈ 0.226) | Mean of the target→binder and binder→target PAE blocks, divided by 31 Å |
-| `binder_scRMSD` | < 1.5 Å | Cα RMSD between the predicted and the designed binder after superposing the target |
+| `binder_scRMSD` | < 1.5 Å | Cα RMSD between the predicted and the designed binder after superposing the binder onto itself |
 
-The default evaluation profile, `canonical_af2_structural_target_aligned`, measures
-`binder_scRMSD` after superposing the target. A campaign that sets
-`execution.canonical_observation_profile: canonical_af2_binder_aligned` measures it
-after superposing the binder onto itself.
+Both structural profiles, the default `canonical_af2_structural` and
+`canonical_af2_binder_aligned`, measure `binder_scRMSD` after superposing the binder
+onto itself, as the Proteina-Complexa benchmark does; the RMSD after superposing the
+target is recorded as a diagnostic. Under the default profile a Complexa design's value
+comes from the prediction of Complexa's own AF2 check (its runtime overlay records the
+predicted binder Cα coordinates).
 
 A missing or out-of-range metric never passes. Near misses are reported to the
 LLMs as evidence but earn no credit. Under the default profile, a near miss is a
@@ -783,7 +785,7 @@ and [production_stack.json](config/reproducibility/production_stack.json).
 
 | Patch | Upstream (licence) | Base commit | Change |
 |---|---|---|---|
-| `proteina_complexa-runtime-v1.patch` | Proteina-Complexa (Apache-2.0) | `5ae24b055d828918296f2aad63616b1f4cc0e491` | Records AF2 evaluation events and checkpoints in `src/proteinfoundation/` |
+| `proteina_complexa-runtime-v2.patch` | Proteina-Complexa (Apache-2.0) | `5ae24b055d828918296f2aad63616b1f4cc0e491` | Records AF2 evaluation events, checkpoints and each AF2 receipt's predicted binder Cα coordinates in `src/proteinfoundation/` |
 | `complexa-dependencies.patch` | Proteina-Complexa (Apache-2.0) | `5ae24b055d828918296f2aad63616b1f4cc0e491` | Dependency pins in `pyproject.toml` |
 | `bindcraft-production.patch` | BindCraft (MIT) | `b971db42ba6e091afab63ccb30ae02215150a990` | Executable mode bits of `functions/DAlphaBall.gcc` and `functions/dssp` |
 | `pxdesignbench-gpu-binding-v1.patch` | PXDesignBench (Apache-2.0) | `f6d0d72496c23ca1374df5943754f3454ae8c549` | Resolves child-process CUDA indices through the inherited visible-device list (`pxdbench/tools/base.py` and its callers) |

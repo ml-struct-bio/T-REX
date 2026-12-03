@@ -101,7 +101,7 @@ def test_task_context_observation_items_use_the_mouse_names():
 
 def test_strict_rmsd_key_names_its_definition(modern):
     from trex.decision_context import progress_legend
-    assert progress_legend('structural_campaign')['axes']['binder_scRMSD']['definition'] == 'target_aligned_binder_CA_RMSD_A'
+    assert progress_legend('structural_campaign')['axes']['binder_scRMSD']['definition'] == 'binder_cofold_self_aligned_CA_RMSD_A'
     assert 'definition' not in progress_legend('target_frame_campaign')['axes']['binder_scRMSD']
 
 def test_planner_owns_state_while_progress_facts_remain(modern):

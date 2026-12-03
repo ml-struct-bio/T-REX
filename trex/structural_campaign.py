@@ -63,7 +63,7 @@ def role_prompt(role, tranche_size, policy=None, *, campaign_context=None):
     supervisor_tail = ((campaign_context or {}).get("evaluation_state") or {}).get("evaluation_tail_policy") == "supervisor"
     tail_rule = _prompt_text('structural.tail.supervisor' if supervisor_tail else 'structural.tail.automatic')
     profile = structural_observation_profile(policy)
-    facts_block = 'structural.facts' if profile == STRUCTURAL_BINDER_PROFILE else 'structural.facts.target_aligned'
+    facts_block = 'structural.facts' if profile == STRUCTURAL_BINDER_PROFILE else 'structural.facts.canonical_af2_structural'
     facts = Template(_prompt_text(facts_block)).substitute(STRUCTURAL_BINDER_PROFILE=(STRUCTURAL_BINDER_PROFILE),
         STRUCTURAL_PROFILE=profile,
         p=format(p, '.17g' if custom else 'g'), ip=format(ip, '.17g' if custom else '.12g'),

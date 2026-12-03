@@ -122,7 +122,7 @@ def is_canonical_su_record(
     """Strict result eligible under its observation profile's SU policy.
 
     Canonical observation profiles require complete, primary canonical AF2. Under
-    ``canonical_af2_structural_target_aligned`` a Complexa final judged strict by
+    ``canonical_af2_structural`` a Complexa final judged strict by
     Complexa's own launch-pinned AF2 check (complete inline evaluation) is also
     eligible when it is its molecule's canonical primary; Foldseek deduplicates SU.
     Native AF2 measurements keep their own strict/SU interpretation.

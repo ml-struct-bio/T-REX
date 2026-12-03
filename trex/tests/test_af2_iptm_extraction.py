@@ -72,4 +72,4 @@ def test_campaign_af2_launch_passes_every_runner_argument_explicitly(tmp_path, m
     assert all(runner._parser().get_default(name) is None for name in ("metric_reference_pdb", "evaluation_policy"))
     parsed = runner._args(argv[3:])
     assert (parsed.protocol, parsed.observation_profile, parsed.use_multimer) == (
-        "af2_refold", "canonical_af2_structural_target_aligned", True)
+        "af2_refold", "canonical_af2_structural", True)

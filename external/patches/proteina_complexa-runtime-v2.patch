@@ -1,3 +1,15 @@
+diff --git a/src/proteinfoundation/proteina.py b/src/proteinfoundation/proteina.py
+index 07e6ffd..14774b7 100644
+--- a/src/proteinfoundation/proteina.py
++++ b/src/proteinfoundation/proteina.py
+@@ -741,6 +741,7 @@ class Proteina(L.LightningModule):
+                 final_prots,
+                 expanded_hotspot_mask,
+                 ligand,
++                checkpoint_finals=True,
+             )
+ 
+         # ---- Combine output ----
 diff --git a/src/proteinfoundation/rewards/alphafold2_reward.py b/src/proteinfoundation/rewards/alphafold2_reward.py
 index cb033ed..6ff57ec 100644
 --- a/src/proteinfoundation/rewards/alphafold2_reward.py
@@ -65,10 +77,10 @@ index 9b51f39..976983b 100644
          # Phase 2: Run all non-folding models
 diff --git a/src/proteinfoundation/rewards/evaluation_events.py b/src/proteinfoundation/rewards/evaluation_events.py
 new file mode 100644
-index 0000000..a460fdb
+index 0000000..5044515
 --- /dev/null
 +++ b/src/proteinfoundation/rewards/evaluation_events.py
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,167 @@
 +"""AF2 verification and durable, worker-local campaign progress.
 +
 +No GPU imports. Under the strict verification contract a failed verifier is
@@ -174,6 +186,21 @@ index 0000000..a460fdb
 +        os.close(fd)
 +
 +
++def _predicted_binder_ca(model, target_length):
++    """Binder CA coordinates (A) of the model's last prediction as [[x, y, z], ...], or None."""
++    try:
++        import numpy as np
++        positions = np.asarray(model.aux["atom_positions"], dtype=np.float32)
++        if positions.ndim != 3 or positions.shape[1] < 2 or positions.shape[2] != 3:
++            return None
++        binder = positions[target_length:, 1, :]
++        if not len(binder) or not np.isfinite(binder).all():
++            return None
++        return [[float(x) for x in row] for row in binder]
++    except (AttributeError, KeyError, TypeError, ValueError):
++        return None
++
++
 +def emit_protocol_receipt(pdb_path, evaluator, *, requires_grad, sequence):
 +    """Record observed AF2 settings before the native evaluator clears its inputs."""
 +    event_path = os.environ.get("TREX_AF2_PROGRESS_JSONL")
@@ -205,6 +232,12 @@ index 0000000..a460fdb
 +               "timestamp": time.time(), "actual": actual,
 +               "backprop": bool(requires_grad),
 +               "use_initial_atom_pos": bool(evaluator.use_initial_atom_pos)}
++    binder_ca = _predicted_binder_ca(model, target_length)
++    if binder_ca is not None:
++        # The prediction's binder CA coordinates (target first, then binder, as ColabDesign
++        # orders them), so the caller can compute a binder self-aligned RMSD against the
++        # design without a saved refolded structure. Recorded only; the reward is unchanged.
++        receipt.update(target_length=target_length, prediction_binder_CA=binder_ca)
 +    directory = Path(event_path).parent / "af2_protocol_receipts"
 +    directory.mkdir(exist_ok=True)
 +    key = hashlib.sha256(str(pdb).encode()).hexdigest()
@@ -215,6 +248,61 @@ index 0000000..a460fdb
 +        handle.flush()
 +        os.fsync(handle.fileno())
 +    temporary.replace(destination)
+diff --git a/src/proteinfoundation/rewards/native_final_checkpoints.py b/src/proteinfoundation/rewards/native_final_checkpoints.py
+new file mode 100644
+index 0000000..cb2ce1f
+--- /dev/null
++++ b/src/proteinfoundation/rewards/native_final_checkpoints.py
+@@ -0,0 +1,49 @@
++"""Preserve generated finals before native scoring; never assign metric credit.
++
++Enabled only by the existing strict AF2/progress contract. Intermediate search
++lookaheads do not call this helper. No GPU imports or scientific transformations.
++"""
++import hashlib
++import json
++import os
++from pathlib import Path
++import tempfile
++
++
++def checkpoint_final_pdbs(paths, *, target_chain, binder_chain, metadata_tags=None):
++    progress = os.environ.get("TREX_AF2_PROGRESS_JSONL")
++    if os.environ.get("TREX_AF2_STRICT_VERIFICATION") != "1" or not progress:
++        return None
++    candidate = os.environ.get("TREX_CANDIDATE_ID")
++    protocol = os.environ.get("TREX_AF2_PROGRESS_PROTOCOL_ID")
++    if not candidate or not protocol:
++        raise ValueError("Final checkpoint requires candidate and launch protocol identity")
++    root = Path(progress).resolve().parent / "native_final_checkpoints"
++    root.mkdir(parents=True, exist_ok=True)
++    directory = Path(tempfile.mkdtemp(prefix="finals_", dir=root))
++    rows = []
++    for index, source in enumerate(paths):
++        data = Path(source).read_bytes()
++        destination = directory / f"sample_{index:05d}.pdb"
++        with destination.open("xb") as handle:
++            handle.write(data)
++            handle.flush()
++            os.fsync(handle.fileno())
++        rows.append({"index": index, "path": destination.name,
++                     "sha256": hashlib.sha256(data).hexdigest(),
++                     "source_name": Path(source).name,
++                     "metadata_tag": metadata_tags[index] if metadata_tags is not None else None})
++    manifest = {"schema_version": "trex.native-final-checkpoint.v1",
++                "candidate_id": candidate, "protocol_id": protocol,
++                "stage": "generated_before_native_reward", "metric_status": "unmeasured",
++                "target_chain": target_chain, "binder_chain": binder_chain,
++                "count": len(rows), "structures": rows,
++                "interpretation": "Raw checkpoint only; consult separate native/canonical results for scores. No automatic admission or success credit."}
++    pending = directory / "manifest.json.tmp"
++    with pending.open("x") as handle:
++        json.dump(manifest, handle, sort_keys=True, indent=2)
++        handle.write("\n")
++        handle.flush()
++        os.fsync(handle.fileno())
++    pending.replace(directory / "manifest.json")
++    return directory / "manifest.json"
 diff --git a/src/proteinfoundation/rewards/refinement_checkpoints.py b/src/proteinfoundation/rewards/refinement_checkpoints.py
 new file mode 100644
 index 0000000..c22c8ae
@@ -289,6 +377,54 @@ index 0000000..c22c8ae
 +        return
 +    _atomic(artifact, payload)
 +    _atomic(manifest, json.dumps(data, sort_keys=True).encode())
+diff --git a/src/proteinfoundation/rewards/reward_utils.py b/src/proteinfoundation/rewards/reward_utils.py
+index ed1237e..a99b929 100644
+--- a/src/proteinfoundation/rewards/reward_utils.py
++++ b/src/proteinfoundation/rewards/reward_utils.py
+@@ -66,6 +66,8 @@ def compute_reward_from_samples(
+     sample_prots: dict[str, torch.Tensor],
+     target_hotspot_mask: torch.Tensor | None = None,
+     ligand: Any | None = None,
++    *,
++    checkpoint_finals: bool = False,
+ ) -> dict[str, torch.Tensor]:
+     """Compute reward for given sample_prots using the reward model.
+ 
+@@ -93,6 +95,7 @@ def compute_reward_from_samples(
+     target_chain, binder_chain = None, None
+     temp_dir = tempfile.mkdtemp()
+     temp_pdb_paths = []
++    cleanup_temp = True
+ 
+     try:
+         for i in range(batch_size):
+@@ -127,6 +130,15 @@ def compute_reward_from_samples(
+             if target_chain is None:
+                 target_chain, binder_chain = get_chain_ids_from_pdb(temp_pdb_path)
+ 
++        if checkpoint_finals:
++            from proteinfoundation.rewards.native_final_checkpoints import checkpoint_final_pdbs
++            # A storage failure must retain the original temporary structures too.
++            cleanup_temp = False
++            checkpoint_final_pdbs(temp_pdb_paths, target_chain=target_chain,
++                                  binder_chain=binder_chain,
++                                  metadata_tags=sample_prots.get("metadata_tag"))
++            cleanup_temp = True
++
+         # Collect per-sample total_reward and components, then stack into tensors
+         total_rewards_list = []
+         component_keys = set()
+@@ -182,6 +194,9 @@ def compute_reward_from_samples(
+         return result
+     finally:
+         try:
+-            shutil.rmtree(temp_dir)
++            if cleanup_temp:
++                shutil.rmtree(temp_dir)
++            else:
++                logger.error(f"Final checkpoint failed; original structures retained at {temp_dir}")
+         except Exception as e:
+             logger.warning(f"Failed to clean up temporary directory {temp_dir}: {e}")
 diff --git a/src/proteinfoundation/search/sequence_hallucination.py b/src/proteinfoundation/search/sequence_hallucination.py
 index 9ed21d1..49d57f3 100644
 --- a/src/proteinfoundation/search/sequence_hallucination.py
@@ -327,115 +463,3 @@ index 9ed21d1..49d57f3 100644
                      elapsed = time.time() - t0
                      logger.info(f"Refined sample {i + 1}/{bs} in {elapsed:.1f}s")
  
-diff --git a/src/proteinfoundation/proteina.py b/src/proteinfoundation/proteina.py
---- a/src/proteinfoundation/proteina.py
-+++ b/src/proteinfoundation/proteina.py
-@@ -741,6 +741,7 @@
-                 final_prots,
-                 expanded_hotspot_mask,
-                 ligand,
-+                checkpoint_finals=True,
-             )
- 
-         # ---- Combine output ----
-diff --git a/src/proteinfoundation/rewards/reward_utils.py b/src/proteinfoundation/rewards/reward_utils.py
---- a/src/proteinfoundation/rewards/reward_utils.py
-+++ b/src/proteinfoundation/rewards/reward_utils.py
-@@ -66,6 +66,8 @@
-     sample_prots: dict[str, torch.Tensor],
-     target_hotspot_mask: torch.Tensor | None = None,
-     ligand: Any | None = None,
-+    *,
-+    checkpoint_finals: bool = False,
- ) -> dict[str, torch.Tensor]:
-     """Compute reward for given sample_prots using the reward model.
- 
-@@ -93,6 +95,7 @@
-     target_chain, binder_chain = None, None
-     temp_dir = tempfile.mkdtemp()
-     temp_pdb_paths = []
-+    cleanup_temp = True
- 
-     try:
-         for i in range(batch_size):
-@@ -127,6 +130,15 @@
-             if target_chain is None:
-                 target_chain, binder_chain = get_chain_ids_from_pdb(temp_pdb_path)
- 
-+        if checkpoint_finals:
-+            from proteinfoundation.rewards.native_final_checkpoints import checkpoint_final_pdbs
-+            # A storage failure must retain the original temporary structures too.
-+            cleanup_temp = False
-+            checkpoint_final_pdbs(temp_pdb_paths, target_chain=target_chain,
-+                                  binder_chain=binder_chain,
-+                                  metadata_tags=sample_prots.get("metadata_tag"))
-+            cleanup_temp = True
-+
-         # Collect per-sample total_reward and components, then stack into tensors
-         total_rewards_list = []
-         component_keys = set()
-@@ -182,6 +194,9 @@
-         return result
-     finally:
-         try:
--            shutil.rmtree(temp_dir)
-+            if cleanup_temp:
-+                shutil.rmtree(temp_dir)
-+            else:
-+                logger.error(f"Final checkpoint failed; original structures retained at {temp_dir}")
-         except Exception as e:
-             logger.warning(f"Failed to clean up temporary directory {temp_dir}: {e}")
-diff --git a/src/proteinfoundation/rewards/native_final_checkpoints.py b/src/proteinfoundation/rewards/native_final_checkpoints.py
-new file mode 100644
---- /dev/null
-+++ b/src/proteinfoundation/rewards/native_final_checkpoints.py
-@@ -0,0 +1,49 @@
-+"""Preserve generated finals before native scoring; never assign metric credit.
-+
-+Enabled only by the existing strict AF2/progress contract. Intermediate search
-+lookaheads do not call this helper. No GPU imports or scientific transformations.
-+"""
-+import hashlib
-+import json
-+import os
-+from pathlib import Path
-+import tempfile
-+
-+
-+def checkpoint_final_pdbs(paths, *, target_chain, binder_chain, metadata_tags=None):
-+    progress = os.environ.get("TREX_AF2_PROGRESS_JSONL")
-+    if os.environ.get("TREX_AF2_STRICT_VERIFICATION") != "1" or not progress:
-+        return None
-+    candidate = os.environ.get("TREX_CANDIDATE_ID")
-+    protocol = os.environ.get("TREX_AF2_PROGRESS_PROTOCOL_ID")
-+    if not candidate or not protocol:
-+        raise ValueError("Final checkpoint requires candidate and launch protocol identity")
-+    root = Path(progress).resolve().parent / "native_final_checkpoints"
-+    root.mkdir(parents=True, exist_ok=True)
-+    directory = Path(tempfile.mkdtemp(prefix="finals_", dir=root))
-+    rows = []
-+    for index, source in enumerate(paths):
-+        data = Path(source).read_bytes()
-+        destination = directory / f"sample_{index:05d}.pdb"
-+        with destination.open("xb") as handle:
-+            handle.write(data)
-+            handle.flush()
-+            os.fsync(handle.fileno())
-+        rows.append({"index": index, "path": destination.name,
-+                     "sha256": hashlib.sha256(data).hexdigest(),
-+                     "source_name": Path(source).name,
-+                     "metadata_tag": metadata_tags[index] if metadata_tags is not None else None})
-+    manifest = {"schema_version": "trex.native-final-checkpoint.v1",
-+                "candidate_id": candidate, "protocol_id": protocol,
-+                "stage": "generated_before_native_reward", "metric_status": "unmeasured",
-+                "target_chain": target_chain, "binder_chain": binder_chain,
-+                "count": len(rows), "structures": rows,
-+                "interpretation": "Raw checkpoint only; consult separate native/canonical results for scores. No automatic admission or success credit."}
-+    pending = directory / "manifest.json.tmp"
-+    with pending.open("x") as handle:
-+        json.dump(manifest, handle, sort_keys=True, indent=2)
-+        handle.write("\n")
-+        handle.flush()
-+        os.fsync(handle.fileno())
-+    pending.replace(directory / "manifest.json")
-+    return directory / "manifest.json"

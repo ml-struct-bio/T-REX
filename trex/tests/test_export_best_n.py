@@ -353,4 +353,4 @@ def test_unselected_export_observation_mode_remains_current_common(monkeypatch):
     from trex.af2_protocol import selected_observation_profile
     from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE
     monkeypatch.delenv('TREX_CANONICAL_OBSERVATION_PROFILE', raising=False)
-    assert selected_observation_profile() == 'canonical_af2_structural_target_aligned'
+    assert selected_observation_profile() == 'canonical_af2_structural'

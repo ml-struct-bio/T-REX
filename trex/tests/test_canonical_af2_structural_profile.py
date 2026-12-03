@@ -1,21 +1,21 @@
-"""The structural evaluator ``canonical_af2_structural_target_aligned`` (the structural default).
+"""The structural evaluator ``canonical_af2_structural`` (the structural default).
 
-Strict binder scRMSD is the binder CA RMSD after superposing the target CA atoms.
+Strict binder scRMSD is the binder CA RMSD after superposing the binder onto itself.
 The existing profiles keep their behaviour.
 """
 import numpy as np
 import pytest
 
 from trex.campaign_profiles import (CANONICAL_OBSERVATION_PROFILES, STRUCTURAL_BINDER_PROFILE,
-                                    STRUCTURAL_GOAL_PROFILE, STRUCTURAL_PROFILES, STRUCTURAL_TARGET_PROFILE,
+                                    STRUCTURAL_GOAL_PROFILE, STRUCTURAL_PROFILES, STRUCTURAL_DEFAULT_PROFILE,
                                     implemented_rmsd_definition, observation_for_goal, rmsd_definition)
 from trex.tests.fixtures.target_neutral_campaign import target_campaign  # noqa: F401
 
-NEW = STRUCTURAL_TARGET_PROFILE
+NEW = STRUCTURAL_DEFAULT_PROFILE
 
 
 def test_profile_is_registered_and_is_the_structural_default(monkeypatch):
-    assert NEW == "canonical_af2_structural_target_aligned"
+    assert NEW == "canonical_af2_structural"
     assert NEW in CANONICAL_OBSERVATION_PROFILES and STRUCTURAL_PROFILES == {STRUCTURAL_BINDER_PROFILE, NEW}
     monkeypatch.delenv("TREX_CANONICAL_OBSERVATION_PROFILE", raising=False)
     assert observation_for_goal(STRUCTURAL_GOAL_PROFILE) == NEW
@@ -29,13 +29,13 @@ def test_profile_is_registered_and_is_the_structural_default(monkeypatch):
     assert observation_for_goal(STRUCTURAL_GOAL_PROFILE) == NEW
 
 
-def test_new_profile_metric_definition_is_target_aligned():
-    assert implemented_rmsd_definition(NEW) == rmsd_definition(NEW) == "target_aligned_binder_CA_RMSD_A"
+def test_new_profile_metric_definition_is_binder_aligned():
+    assert implemented_rmsd_definition(NEW) == rmsd_definition(NEW) == "binder_cofold_self_aligned_CA_RMSD_A"
     assert rmsd_definition(STRUCTURAL_BINDER_PROFILE) == "binder_cofold_self_aligned_CA_RMSD_A"
     assert rmsd_definition("canonical_af2_target_aligned") == "target_aligned_binder_CA_RMSD_A"
 
 
-def test_recompute_superposes_the_target_for_the_new_profile():
+def test_recompute_aligns_the_binder_for_the_new_profile():
     from trex.tests.fixtures.af2_observation_target_frame_rmsd import _arrays
     from trex.af2_observation import recompute
     rng = np.random.default_rng(3)
@@ -44,14 +44,14 @@ def test_recompute_superposes_the_target_for_the_new_profile():
     prediction[8:] += [0., 4., 0.]  # binder moved rigidly relative to the target
     arrays = _arrays(reference, prediction, 8)
     new = recompute(arrays, NEW)
-    assert new["binder_scrmsd_ca"] == pytest.approx(4.)
-    assert new == recompute(arrays, "canonical_af2_target_aligned")
-    assert recompute(arrays, STRUCTURAL_BINDER_PROFILE)["binder_scrmsd_ca"] == pytest.approx(0., abs=1e-8)
-    # A rigid motion of the whole complex keeps the target-superposed value.
+    assert new["binder_scrmsd_ca"] == pytest.approx(0., abs=1e-8)
+    assert new == recompute(arrays, STRUCTURAL_BINDER_PROFILE)
+    assert recompute(arrays, "canonical_af2_target_aligned")["binder_scrmsd_ca"] == pytest.approx(4.)
+    # A rigid motion of the whole complex keeps the binder self-aligned value.
     theta = .7
     rotation = np.array([[np.cos(theta), -np.sin(theta), 0], [np.sin(theta), np.cos(theta), 0], [0, 0, 1]])
     moved = _arrays(reference, prediction @ rotation.T + [5., -2., 1.], 8)
-    assert recompute(moved, NEW)["binder_scrmsd_ca"] == pytest.approx(4.)
+    assert recompute(moved, NEW)["binder_scrmsd_ca"] == pytest.approx(0., abs=1e-8)
 
 
 def test_policy_document_binds_the_new_profile_and_definition():
@@ -59,9 +59,9 @@ def test_policy_document_binds_the_new_profile_and_definition():
     policy = resolve(NEW)
     document = policy.document()
     assert document["observation_profile"] == NEW
-    assert document["rmsd_definition"] == "target_aligned_binder_CA_RMSD_A"
+    assert document["rmsd_definition"] == "binder_cofold_self_aligned_CA_RMSD_A"
     assert from_document(document) == policy
-    assert dict(baseline().rmsd_definitions)[NEW] == "target_aligned_binder_CA_RMSD_A"
+    assert dict(baseline().rmsd_definitions)[NEW] == "binder_cofold_self_aligned_CA_RMSD_A"
     # Existing profiles keep their documents byte for byte.
     assert resolve(STRUCTURAL_BINDER_PROFILE).document()["sha256"] == \
         "d640e8bb6c1d33dd9d1ff05070d66ef40dd844f40116745fb524ab68da494d2b"
@@ -96,13 +96,13 @@ def test_structural_success_hierarchy_and_prompt_name_the_bound_profile(target_c
     policy = resolve(NEW)
     spec = campaign_contract.specification(policy=policy)
     assert spec["success_hierarchy"]["observation_profile"] == NEW
-    assert spec["success_hierarchy"]["rmsd_definition"] == "target_aligned_binder_CA_RMSD_A"
+    assert spec["success_hierarchy"]["rmsd_definition"] == "binder_cofold_self_aligned_CA_RMSD_A"
     context = {"evaluation_state": {"evaluation_tranche_size": 8}, "resolved_evaluation_policy": policy.document()}
     text = campaign_contract.system_prompt("planner", campaign_context=context)
     assert f"Canonical evaluation: {NEW}." in text
-    assert "after superposing the target CA atoms" in text and "binder-aligned" not in text
+    assert "binder-aligned" in text and "after superposing the target CA atoms" not in text
     from trex.decision_context import progress_legend
     assert progress_legend(STRUCTURAL_GOAL_PROFILE, observation_profile=NEW)["axes"]["binder_scRMSD"][
-        "definition"] == "target_aligned_binder_CA_RMSD_A"
+        "definition"] == "binder_cofold_self_aligned_CA_RMSD_A"
     assert progress_legend(STRUCTURAL_GOAL_PROFILE)["axes"]["binder_scRMSD"][
-        "definition"] == "target_aligned_binder_CA_RMSD_A"
+        "definition"] == "binder_cofold_self_aligned_CA_RMSD_A"

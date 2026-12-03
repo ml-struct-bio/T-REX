@@ -1,7 +1,7 @@
-"""Shared builders for the ``canonical_af2_structural_target_aligned`` tests."""
+"""Shared builders for the ``canonical_af2_structural`` tests."""
 import time
 
-from trex.campaign_profiles import STRUCTURAL_TARGET_PROFILE as NEW
+from trex.campaign_profiles import STRUCTURAL_DEFAULT_PROFILE as NEW
 
 STRICT = {"pLDDT": 93.0, "iPAE": 0.1, "binder_scRMSD": 1.0, "ipTM": 0.85}
 NATIVE = {"complexa_native_pLDDT": 93.0, "complexa_native_iPAE": 0.1, "complexa_native_binder_scRMSD": 1.0}
@@ -63,5 +63,6 @@ def complexa_record(candidate, rid, pdb, *, metrics=None, bins=None, target_id="
                          "strict_score_source": "complexa_af2folding_canonical",
                          "scoring_protocol_status": "complexa_inline_launch_pinned",
                          "scoring_protocol_id": "complexa_af2folding_inline", "scoring_protocol_sha256": sha,
+                         "inline_binder_chain": "B",
                          **(bins or {})},
                         {"pdb_path": str(pdb)})

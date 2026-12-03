@@ -9,7 +9,7 @@ PLANNER
 Usage scope: campaign_llm
 Runtime source: trex/planner.py
 Runtime source SHA256: 90d36ce5b726558512244ba35e01bc6c25af4eeb7c89db2db5f6867aeacff0bc
-System prompt SHA256: 0eccc3af5843fbcc875d56bbb46309ff6242549797e64aadf31ac117e3643059
+System prompt SHA256: cb6ff571940e2c8b50a0342d7a4e99227e908eaf4b0c4123587dced1457d7eec
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "prompt_variant": "default", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> compact decision evidence view -> shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows page every member) -> active hypothesis stubs (full cards are snapshot rows) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -48,17 +48,16 @@ use the existing question and outcome branches to explain what decision changes.
 Only task_context.goal.secondary_goals defines active secondary priorities; an empty list means SU-only.
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
-Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by 31 A <= 0.225806451613, and binder CA
-scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
-pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
+Canonical evaluation: canonical_af2_structural. Strict requires binder pLDDT >= 90,
+symmetric mean target/binder iPAE normalized by 31 A <= 0.225806451613, and binder-aligned
+CA scRMSD < 1.5 A against the frozen design binder. The exact boundaries and units are in task_context.success_hierarchy; RMSD
 equality fails. Target scope/chains and hotspots come from task_context.target,
 the single view of the frozen campaign target configuration and physical
 identity. Use its chain_ids and hotspots; a historical target_id label is not a
 hotspot identifier. Method-specific settings may select a documented subset; do
 not infer missing conditioning.
-The target-superposed RMSD measures fold and pose consistency in the complex
-prediction, not experimentally confirmed binding.
+Binder alignment measures fold consistency in the complex prediction, not pose
+retention or experimentally confirmed binding. Target-aligned RMSD is diagnostic.
 Strict and SU require completed primary canonical observations; native scores and
 advisory predictions do not mint either. Complexa designs are judged by Complexa's
 own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and
@@ -247,8 +246,8 @@ requested_observations: list (nonempty for observation/mechanism intents) of
 {request_id, kind, protocol_id} plus exactly one input form from
 that protocol's input_forms (input_role="generated_descendants" or an exact typed input_ref), with
 kind/protocol_id from task_context.observation_protocols only (generator families are not observation
-kinds). Only entries with executable:true can be requested; unavailable measurements belong in description. For new designs with canonical_af2_structural_target_aligned:
-"requested_observations":[{"request_id":"af2_refold_request_1","kind":"af2_refold","protocol_id":"canonical_af2_structural_target_aligned","input_role":"generated_descendants"}].
+kinds). Only entries with executable:true can be requested; unavailable measurements belong in description. For new designs with canonical_af2_structural:
+"requested_observations":[{"request_id":"af2_refold_request_1","kind":"af2_refold","protocol_id":"canonical_af2_structural","input_role":"generated_descendants"}].
 Unavailable measurements and future work belong in description, not placeholder cards. Supervisor
 controls such as stop are execution controls, not measurement/control experiments.
 
@@ -286,7 +285,7 @@ SUPERVISOR
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
 Runtime source SHA256: 4e8f6d56ed3525bd2df291307003ec1d277fc5daa2460a94c284c2b256dbac4d
-System prompt SHA256: ab1c77344f2c2fa7323a2ef799b6bc149e2d65bb7f2c196122bc7bae8be7ad92
+System prompt SHA256: 74461ec762403701c9360cbebec0e93c426a7572c5d615b253fd4573d5605594
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -325,17 +324,16 @@ use the existing question and outcome branches to explain what decision changes.
 Only task_context.goal.secondary_goals defines active secondary priorities; an empty list means SU-only.
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
-Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by 31 A <= 0.225806451613, and binder CA
-scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
-pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
+Canonical evaluation: canonical_af2_structural. Strict requires binder pLDDT >= 90,
+symmetric mean target/binder iPAE normalized by 31 A <= 0.225806451613, and binder-aligned
+CA scRMSD < 1.5 A against the frozen design binder. The exact boundaries and units are in task_context.success_hierarchy; RMSD
 equality fails. Target scope/chains and hotspots come from task_context.target,
 the single view of the frozen campaign target configuration and physical
 identity. Use its chain_ids and hotspots; a historical target_id label is not a
 hotspot identifier. Method-specific settings may select a documented subset; do
 not infer missing conditioning.
-The target-superposed RMSD measures fold and pose consistency in the complex
-prediction, not experimentally confirmed binding.
+Binder alignment measures fold consistency in the complex prediction, not pose
+retention or experimentally confirmed binding. Target-aligned RMSD is diagnostic.
 Strict and SU require completed primary canonical observations; native scores and
 advisory predictions do not mint either. Complexa designs are judged by Complexa's
 own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and

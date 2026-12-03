@@ -103,6 +103,21 @@ def emit_af2_event(pdb_path, *, result=None, error=None, model="af2folding"):
         os.close(fd)
 
 
+def _predicted_binder_ca(model, target_length):
+    """Binder CA coordinates (A) of the model's last prediction as [[x, y, z], ...], or None."""
+    try:
+        import numpy as np
+        positions = np.asarray(model.aux["atom_positions"], dtype=np.float32)
+        if positions.ndim != 3 or positions.shape[1] < 2 or positions.shape[2] != 3:
+            return None
+        binder = positions[target_length:, 1, :]
+        if not len(binder) or not np.isfinite(binder).all():
+            return None
+        return [[float(x) for x in row] for row in binder]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
 def emit_protocol_receipt(pdb_path, evaluator, *, requires_grad, sequence):
     """Record observed AF2 settings before the native evaluator clears its inputs."""
     event_path = os.environ.get("TREX_AF2_PROGRESS_JSONL")
@@ -134,6 +149,12 @@ def emit_protocol_receipt(pdb_path, evaluator, *, requires_grad, sequence):
                "timestamp": time.time(), "actual": actual,
                "backprop": bool(requires_grad),
                "use_initial_atom_pos": bool(evaluator.use_initial_atom_pos)}
+    binder_ca = _predicted_binder_ca(model, target_length)
+    if binder_ca is not None:
+        # The prediction's binder CA coordinates (target first, then binder, as ColabDesign
+        # orders them), so the caller can compute a binder self-aligned RMSD against the
+        # design without a saved refolded structure. Recorded only; the reward is unchanged.
+        receipt.update(target_length=target_length, prediction_binder_CA=binder_ca)
     directory = Path(event_path).parent / "af2_protocol_receipts"
     directory.mkdir(exist_ok=True)
     key = hashlib.sha256(str(pdb).encode()).hexdigest()

@@ -28,19 +28,18 @@ blocks:
     An endpoint does not register a metric, activate an optimizer or establish a result.
     Use only executable methods/protocols in the current snapshot. Preserve unknown,
     pending, failed execution and measured failure as distinct states.
-  structural.facts.target_aligned: |2
+  structural.facts.canonical_af2_structural: |2
 
     Canonical evaluation: ${STRUCTURAL_PROFILE}. Strict requires binder pLDDT >= ${p},
-    symmetric mean target/binder iPAE normalized by 31 A <= ${ip}, and binder CA
-    scRMSD < ${r} A after superposing the target CA atoms, against the frozen design
-    pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
+    symmetric mean target/binder iPAE normalized by 31 A <= ${ip}, and binder-aligned
+    CA scRMSD < ${r} A against the frozen design binder. The exact boundaries and units are in task_context.success_hierarchy; RMSD
     equality fails. Target scope/chains and hotspots come from task_context.target,
     the single view of the frozen campaign target configuration and physical
     identity. Use its chain_ids and hotspots; a historical target_id label is not a
     hotspot identifier. Method-specific settings may select a documented subset; do
     not infer missing conditioning.
-    The target-superposed RMSD measures fold and pose consistency in the complex
-    prediction, not experimentally confirmed binding.
+    Binder alignment measures fold consistency in the complex prediction, not pose
+    retention or experimentally confirmed binding. Target-aligned RMSD is diagnostic.
     Strict and SU require completed primary canonical observations; native scores and
     advisory predictions do not mint either. Complexa designs are judged by Complexa's
     own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and

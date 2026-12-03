@@ -5,7 +5,7 @@ import math
 import os
 from dataclasses import asdict, dataclass, field
 from copy import deepcopy
-from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, STRUCTURAL_GOAL_PROFILE, STRUCTURAL_TARGET_PROFILE
+from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, STRUCTURAL_GOAL_PROFILE, STRUCTURAL_DEFAULT_PROFILE
 from ..methods.official_defaults import DEFAULT_COMPLEXA_REWARD_CONTRACT
 
 
@@ -72,7 +72,7 @@ class ExecutionConfig:
     require_esmfold2: bool = False
     diagnostic_credit: str = "legacy"
     af2_protocol: str = "af2_refold"
-    canonical_observation_profile: str = STRUCTURAL_TARGET_PROFILE
+    canonical_observation_profile: str = STRUCTURAL_DEFAULT_PROFILE
     structural_diversity_profile: str = "tm_score_0_6"
     assessment_profile: str = "legacy"
     context_profile: str = "legacy"

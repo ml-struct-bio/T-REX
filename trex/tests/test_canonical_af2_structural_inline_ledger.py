@@ -8,7 +8,7 @@ import pytest
 from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE
 from trex.identity import RecordRef, digest
 from trex.schemas import to_jsonable
-from trex.tests.fixtures.structural_target_aligned import complexa_record, controller
+from trex.tests.fixtures.canonical_af2_structural import complexa_record, controller
 
 
 def _append(built, candidate, rid, pdb, **kw):

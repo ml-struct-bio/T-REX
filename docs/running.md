@@ -152,7 +152,7 @@ out on CPU. Do not edit files in a prepared run; prepare a new run instead.
 registry: method qualification receipts (`methods.<family>` as `{path, sha256}`,
 written by `trex campaign method-receipt`), the canonical evaluator preflight report
 (`evaluator.preflight_report`, `model_1_multimer_v3`), for a campaign evaluated with
-`canonical_af2_structural_target_aligned` one preflight report per other AlphaFold-Multimer
+`canonical_af2_structural` one preflight report per other AlphaFold-Multimer
 model (`evaluator.model_reports`: `{"model_2_multimer_v3": {path, sha256}, ...}` through
 `model_5_multimer_v3`, each with the same evaluator identity), acceptance receipts (`acceptance` with kinds
 `af2_refold`, `tranche_restart`, `de_novo_feedback`) and an LLM provider receipt

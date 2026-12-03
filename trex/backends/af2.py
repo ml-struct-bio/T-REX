@@ -5,7 +5,7 @@ scientific command contract so it can be reviewed and tested independently.
 """
 
 from __future__ import annotations
-from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, STRUCTURAL_TARGET_PROFILE
+from ..campaign_profiles import CANONICAL_OBSERVATION_PROFILES, STRUCTURAL_DEFAULT_PROFILE
 
 
 import hashlib
@@ -23,7 +23,7 @@ def _launch_seed(candidate_id: str, campaign_seed: int) -> int:
     return int(hashlib.sha256(seed_key).hexdigest()[:8], 16) % 1_000_000
 
 
-#: Seed rule of a canonical L under ``canonical_af2_structural_target_aligned``: a per-candidate
+#: Seed rule of a canonical L under ``canonical_af2_structural``: a per-candidate
 #: hash of the attempt-stable L id ``tranche_L_{obligation_id}`` and the frozen campaign seed.
 CANDIDATE_HASH_SEED_RULE = "candidate_hash_af2_refilter_v1"
 #: Seed rule of every other canonical evaluation (other profiles, observations, canaries).
@@ -32,7 +32,7 @@ L_PREFIX = "tranche_L_"
 
 
 def canonical_seed_rule(observation_profile: str) -> str:
-    return CANDIDATE_HASH_SEED_RULE if observation_profile == STRUCTURAL_TARGET_PROFILE else SEED_ZERO_RULE
+    return CANDIDATE_HASH_SEED_RULE if observation_profile == STRUCTURAL_DEFAULT_PROFILE else SEED_ZERO_RULE
 
 
 def canonical_l_seed(obligation_id: str, campaign_seed: int) -> int:

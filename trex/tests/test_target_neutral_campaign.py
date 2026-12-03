@@ -40,7 +40,7 @@ def test_roles_keep_common_objective_and_explicit_optional_goals(target_campaign
     assert spec['campaign_goal']['secondary_goals']==goals
     text=campaign_contract.system_prompt(role,campaign_context={'evaluation_state':{'evaluation_tranche_size':8}})
     pass
-    assert 'canonical_af2_structural_target_aligned' in text
+    assert 'canonical_af2_structural' in text
     assert 'whole-trimer' not in text and 'C3' not in text
     assert 'up to 8' in text and 'SU-only' in text
     assert spec['campaign_goal']['experimental_endpoints'] == 'unmeasured'
