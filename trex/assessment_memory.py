@@ -143,7 +143,7 @@ def prepare(value, *, context, user_payload, usage):
     try:
         return _prepare(value, context=context, user_payload=user_payload, usage=usage)
     except (ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
-        # Advisory view/lookup failures must not escape into action parsing.
+        # Advisory view failures must not escape into action parsing.
         # No update is accepted without its validated actual-input provenance.
         return [], [{'index': i, 'reason': f'assessment_context_invalid:{type(exc).__name__}:{exc}'}
                     for i in range(len(value))]
@@ -160,15 +160,6 @@ def _prepare(value, *, context, user_payload, usage):
     body = json.loads(user_payload)
     visible = {q.get('hypothesis_id'): q for q in (body.get('task_context') or {}).get('active_question_memory', [])}
     questions = {q['hypothesis_id']: q for q in context.get('active_question_memory', [])}
-    # An omitted question remains assessable after an exact existing snapshot
-    # lookup. Do not require another copy in the default working set.
-    looked_up = set()
-    for expanded in body.get('context_expansions') or []:
-        ref, row = expanded.get('ref') or {}, expanded.get('row')
-        qid = ref.get('local_id')
-        if (ref.get('kind') == 'hypothesis' and qid in questions and isinstance(row, dict)
-                and ref == questions[qid]['detail_ref'] and digest(row) == ref.get('row_sha256')):
-            looked_up.add(qid)
     supplied = {digest(item['ref']) for item in (usage.get('evidence_exposure') or {}).get('records', [])
                 if any(o.get('representation') not in {'identity_only', 'unverified_row'}
                        for o in item.get('occurrences', []))}
@@ -179,13 +170,12 @@ def _prepare(value, *, context, user_payload, usage):
             if not isinstance(raw, dict) or set(raw) - MODEL_FIELDS - {'reference_origin'}:
                 raise ValueError('invalid_update_fields')
             qid = raw.get('question_id')
-            if not isinstance(qid, str) or qid not in questions or (qid not in visible and qid not in looked_up):
+            if not isinstance(qid, str) or qid not in questions or qid not in visible:
                 raise ValueError('question_not_supplied')
             if qid in seen:
                 raise ValueError('multiple_revisions_of_same_question_in_one_response')
             question = questions[qid]
-            if (qid not in looked_up and
-                    visible[qid].get('assessment_evidence_signature') != question.get('assessment_evidence_signature')):
+            if visible[qid].get('assessment_evidence_signature') != question.get('assessment_evidence_signature'):
                 raise ValueError('question_view_incomplete_or_stale')
             assessment = raw.get('assessment')
             if not isinstance(assessment, str) or assessment not in STATES:

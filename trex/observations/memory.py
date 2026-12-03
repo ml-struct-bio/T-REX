@@ -418,7 +418,7 @@ def row_view(entry) -> dict:
     """One design entry in the compact form shown on its input row (``input_rows[*].advisory``).
 
     Values are copied from the entry; every sample and the side-by-side view stay in the
-    receipt, one lookup away under ``detail_ref``.
+    receipt identified by ``detail_ref``.
     """
     if entry.get('kind') == 'goal_diagnostics':
         out = {key: entry[key] for key in ('kind', 'status', 'metrics', 'protocol_sha256', 'pose_source',

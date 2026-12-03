@@ -95,17 +95,6 @@ def test_cpu_preparation_does_not_pre_reserve_future_gpu_work(tmp_path,monkeypat
     assert out is None
 
 
-def test_shared_dependency_facts_do_not_carry_other_role_instruction():
-    from trex.llm.lookup_dialogue import _shared_facts
-    from trex.decision_dependencies import KEY
-    context={'archive_id':'a','snapshot_id':'s','context_sha256':'h'}
-    body={KEY:{'rows':[],'instruction':'Required evidence was added. Reconsider and return a new decision on this input; prior proposals are not approved.'}}
-    shared={};_shared_facts(shared,context,body,remember=True)
-    received=_shared_facts(shared,context,{})
-    print('shared_bundle',received)
-    assert 'instruction' not in received[KEY]
-
-
 def test_failure_evidence_survives_transient_exists_error(tmp_path,monkeypatch):
     from pathlib import Path
     from trex.execution.failure_evidence import classify_worker_failure

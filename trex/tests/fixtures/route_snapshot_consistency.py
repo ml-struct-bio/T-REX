@@ -45,10 +45,8 @@ def _config():
 def _capture(role, adapter, evidence, kwargs, hypotheses=(), candidates=()):
     context = evidence.task_context
     ref = context["summary_ref"]
-    # Use the exact resolver bound by run_live_tick.bind_roles().
-    expanded, = kwargs["context_resolver"]([ref])
-    direct, = runtime.resolve_context_refs(adapter, context, [ref])
-    assert expanded == direct and expanded["ref"] == ref
+    # The exact frozen summary row of the snapshot bound to this role call.
+    expanded = {"ref": ref, "row": runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(runtime.RecordRef(**ref))}
     assert digest(expanded["row"]) == ref["row_sha256"]
     if role == "planner":
         body = json.loads(planner.build_user_prompt(evidence, [], []))

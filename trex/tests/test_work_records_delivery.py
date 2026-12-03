@@ -81,8 +81,8 @@ def test_current_rows_survive_archive_source_refresh_and_all_packing(ready_curre
     restored,=Archive(adapter.archive.root).iter_records(EvidenceSummary)
     assert restored.execution_realization['work_records']==expected
     reference=fresh.task_context['summary_ref']
-    source,=runtime.resolve_context_refs(adapter,fresh.task_context,[reference])
-    assert source['row']['execution_realization']['work_records']==expected
+    source=runtime.load_snapshot(adapter,fresh.task_context['snapshot_id']).resolve(runtime.RecordRef(**reference))
+    assert source['execution_realization']['work_records']==expected
     body=json.loads(planner.build_user_prompt(fresh,[to_jsonable(hypothesis)],[])
         if role=='planner' else supervisor.build_user_prompt(fresh,[hypothesis],[]))
     assert 'pending_family_load' not in body['evidence']

@@ -167,7 +167,6 @@ def test_canonical_copy_preserves_coordinates_without_copying_ancestor_graph(tmp
     assert 'sentinel' in model.xtra
 
 def test_protenix_evidence_reaches_both_roles_and_builds_a_concrete_parent_job(native, monkeypatch):
-    from functools import partial
     from unittest.mock import MagicMock
     from trex import campaign_contract, planner, supervisor
     from trex.archive import Archive
@@ -252,10 +251,9 @@ def test_protenix_evidence_reaches_both_roles_and_builds_a_concrete_parent_job(n
 
     lookup_context = evidence.task_context
     summary_ref = lookup_context['summary_ref']
-    resolver = partial(runtime.resolve_context_refs, adapter, lookup_context)
+    stored = runtime.load_snapshot(adapter, lookup_context['snapshot_id']).resolve(RecordRef(**summary_ref))
+    assert rounded(stored['independent_evaluations']) == rounded(block)
     for role in (planner, supervisor):
-        request = {'snapshot_id': lookup_context['snapshot_id'], 'needs_context_refs': [summary_ref],
-                   'rationale': 'Inspect the exact independent-evaluation outcomes and measured cost.'}
         final = {'abstain': True, 'confidence': .7, 'rationale': 'No new run selected before reviewing the evaluation.'}
         if role is planner:
             final = planner_reply(**final)
@@ -264,21 +262,18 @@ def test_protenix_evidence_reaches_both_roles_and_builds_a_concrete_parent_job(n
                          candidate_decisions=[], actions=[])
         responses = [LLMResponse(text=json.dumps(obj), usage={'resolved_model_status': 'verified',
             'resolved_models': ['fixture_model'], 'input_tokens': 10, 'output_tokens': 4,
-            'cost_usd': None, 'attempt_count': 1}) for obj in (request, final)]
+            'cost_usd': None, 'attempt_count': 1}) for obj in (final,)]
         client = MagicMock()
         client.chat.side_effect = responses
         monkeypatch.setattr(role, 'create_client', lambda *a, _client=client, **kw: _client)
         if role is planner:
-            out = planner.call_planner(evidence, [], [], tick_id_int=1, context_resolver=resolver)
+            out = planner.call_planner(evidence, [], [], tick_id_int=1)
         else:
-            out = supervisor.call_supervisor(evidence, [], [], context_resolver=resolver)
+            out = supervisor.call_supervisor(evidence, [], [])
         assert out.valid and (len(out.cards) == 1 if role is planner else out.abstain), out.fail_reason
-        assert client.chat.call_count == 2
-        from trex.llm.decision_sharing import expand
-        wire = expand(json.loads(client.chat.call_args_list[1].args[0][0]['content']))
-        expansion, = wire['context_expansions']
-        assert expansion['ref'] == summary_ref
-        assert rounded(expansion['row']['independent_evaluations']) == rounded(block)
+        assert client.chat.call_count == 1
+        sent = json.loads(client.chat.call_args_list[0].args[0][0]['content'])
+        assert sent['task_context']['summary_ref'] == summary_ref
     for allowed in (planner._allowed_evidence_refs(evidence, []), supervisor._allowed_evidence_refs(evidence, [], [])):
         assert {'parent1', evaluation.result_id, 'failed_protenix'} <= allowed
         assert 'fake_protenix' not in allowed

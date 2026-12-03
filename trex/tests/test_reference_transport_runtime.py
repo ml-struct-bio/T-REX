@@ -176,25 +176,6 @@ def test_supervisor_alias_rejection_keeps_its_bound_response(campaign, monkeypat
     assert out.usage["evidence_exposure"]["messages_sha256"] == digest(client.chat.call_args.args[0])
 
 
-def test_explicit_alias_lookup_preserves_assignment_and_requires_final_view(campaign, monkeypatch):
-    adapter, evidence = campaign
-    evidence = aliased(evidence); ctx = evidence.task_context
-    ref = ctx["input_rows"][0]["ref"]
-    lookup = {"snapshot_id": ctx["snapshot_id"], "needs_context_refs": [ref], "rationale": "Inspect source."}
-    client = MagicMock()
-    def provider(messages, **kw):
-        obj = lookup if client.chat.call_count == 1 else final(card(evidence))
-        return wire_reply(obj, messages, ctx, "planner")
-    client.chat.side_effect = provider
-    monkeypatch.setattr(planner, "create_client", lambda *a, **kw: client)
-    out = planner.call_planner(evidence, [], [], tick_id_int=1,
-        context_resolver=lambda refs: runtime.resolve_context_refs(adapter, ctx, refs))
-    assert out.valid and out.cards and client.chat.call_count == 2, out.fail_reason
-    receipts = [c["reference_transport"] for c in out.usage["context_calls"]]
-    assert receipts[0]["manifest"]["aliases"] == receipts[1]["manifest"]["aliases"]
-    assert receipts[0]["reference_view_id"] != receipts[1]["reference_view_id"]
-
-
 def test_wire_citations_cannot_read_controller_only_hash_fields(campaign, monkeypatch):
     _, evidence = campaign
     evidence = aliased(evidence)
@@ -233,56 +214,14 @@ def test_origin_survives_hypothesis_packing_and_unbound_text_is_not_rewritten(ca
         assert json_body["hypotheses"][0]["reference_origin"] == shown["reference_origin"]
 
 
-@pytest.mark.parametrize('role', ['planner', 'supervisor'])
-@pytest.mark.parametrize('bad_lookup', [
-    {'needs_context_refs': ['R999999']},
-    {'needs_context_refs': 7},
-    {'needs_context_pages': [{'ref': 'R999999', 'field': 'metrics', 'offset': 0, 'limit': 1}]},
+@pytest.mark.parametrize('mode,expected_calls,reason', [
+    ('stale', 1, 'reference_view_mismatch'),
+    ('unverified', 1, 'Provider identity is unverified'),
 ])
-def test_bad_alias_lookup_is_typed_refusal_then_valid_choice(campaign, monkeypatch, role, bad_lookup):
-    from trex.llm.context_packing import REFUSAL_KEY
+def test_bad_alias_reply_preserves_integrity(campaign, monkeypatch, mode, expected_calls, reason):
     from trex.tests.fixtures.dependency_local_failure import modern_view
     _, evidence = campaign
     evidence = modern_view(evidence, monkeypatch)
-    evidence = aliased(evidence); ctx = evidence.task_context
-    h = planner._materialize_cards(final(card(evidence)), target_id=evidence.target_id, tick_id=1)[0]
-    candidates = campaign_contract.build_candidates([h], evidence)
-    good = final(card(evidence)) if role == 'planner' else compact_output(candidates[0].candidate_id)
-    client = MagicMock()
-    def provider(messages, **kw):
-        if client.chat.call_count == 1:
-            value = {'snapshot_id': ctx['snapshot_id'], 'rationale': 'Inspect source.', **bad_lookup}
-        else:
-            body = json.loads(messages[0]['content'])
-            assert body[REFUSAL_KEY][0]['reason_code'] == 'invalid_alias_reference'
-            assert not body.get('context_expansions')
-            value = good
-        out = wire_reply(value, messages, ctx, role)
-        out.usage.update(input_tokens=10, output_tokens=3, attempt_count=1)
-        return out
-    client.chat.side_effect = provider
-    module = planner if role == 'planner' else supervisor
-    monkeypatch.setattr(module, 'create_client', lambda *a, **kw: client)
-    out = (planner.call_planner(evidence, [], [], tick_id_int=1) if role == 'planner'
-           else supervisor.call_supervisor(evidence, [h], candidates))
-    assert out.valid and client.chat.call_count == 2, out.fail_reason
-    assert out.usage['input_tokens'] == 20 and out.usage['attempt_count'] == 2
-    assert len(out.usage['context_calls']) == 2
-    assert 'R999999' in out.usage['context_calls'][0]['raw_response'] or bad_lookup == {'needs_context_refs': 7}
-
-
-@pytest.mark.parametrize('mode,expected_calls,reason', [
-    ('repeat', 3, 'context_lookup_budget_exhausted'),
-    ('stale', 1, 'reference_view_mismatch'),
-    ('unverified', 1, 'Provider identity is unverified'),
-    ('legacy_policy', 1, 'unknown_unshown_or_nonalias_reference'),
-])
-def test_bad_alias_lookup_preserves_integrity_and_round_ceiling(campaign, monkeypatch, mode, expected_calls, reason):
-    from trex.llm import lookup_dialogue
-    from trex.tests.fixtures.dependency_local_failure import modern_view
-    _, evidence = campaign
-    if mode != 'legacy_policy':
-        evidence = modern_view(evidence, monkeypatch)
     evidence = aliased(evidence); ctx = evidence.task_context
     client = MagicMock()
     def provider(messages, **kw):
@@ -292,7 +231,6 @@ def test_bad_alias_lookup_preserves_integrity_and_round_ceiling(campaign, monkey
             obj = json.loads(out.text); obj['reference_view_id'] = digest('other view'); out.text = json.dumps(obj)
         if mode == 'unverified': out.usage['resolved_model_status'] = 'mismatch'
         return out
-    if mode == 'legacy_policy': monkeypatch.setattr(lookup_dialogue, '_recovering', lambda: False)
     client.chat.side_effect = provider
     monkeypatch.setattr(planner, 'create_client', lambda *a, **kw: client)
     out = planner.call_planner(evidence, [], [], tick_id_int=1)

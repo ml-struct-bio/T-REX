@@ -1277,8 +1277,7 @@ def context_index_entries(origin, entries, batch_of, memory, paired_groups, ques
     """One immutable, pageable index row per bounded prompt collection.
 
     The prompt shows capped collections; these rows list every member in a fixed
-    order with its exact typed ref so any omitted item stays reachable through
-    ``needs_context_pages`` (field ``items``) and then ``needs_context_refs``.
+    order with its exact typed ref, so an omitted item keeps an exact citation.
     """
     def index(name, items, order):
         row = {"schema": INDEX_SCHEMA, "collection": name, "order": order, "total": len(items), "items": items,
@@ -1334,7 +1333,7 @@ def archived_context(context) -> dict:
     (``evidence_snapshots/<snapshot_id>.json``); archiving them again every tick
     would make storage O(ticks x rows) and make every later projection re-parse them all.
     The record keeps the full context hash and each omitted value's hash/count.
-    evaluation_state is stored once on EvidenceSummary; its exact frozen lookup
+    evaluation_state is stored once on EvidenceSummary; its exact frozen copy
     remains summary_ref field evaluation_state, not the current ledger state.
     """
     if not context or "context_sha256" not in context:
@@ -1554,113 +1553,6 @@ def decision_focus(adapter, evidence, context, *, previous=None, scan=True):
             'Sum native increments + new L/retry reservations must fit remaining unreserved budget. '
             'These are commitments, not measured costs.')
     return result
-
-
-def resolve_context_refs(adapter, context, refs):
-    """Use an operator-bound archive; model-supplied refs are never file paths."""
-    from ..decision_context import LIMITS
-    from ..identity import ContextIntegrityError, SnapshotReadError
-    if context["archive_id"] != adapter.origin or digest({k: v for k, v in context.items() if k != "context_sha256"}) != context["context_sha256"]:
-        raise ContextIntegrityError("Context belongs to another archive or changed")
-    if not isinstance(refs, list) or not 1 <= len(refs) <= LIMITS["max_refs_per_lookup"]:
-        raise ValueError("Invalid context reference count")
-    # The bound snapshot itself: missing, malformed or changed is integrity, never a refusal. Any
-    # other storage read error (an OSError other than a missing file) says nothing about its content:
-    # it ends the role call as SnapshotReadError (never a lookup refusal) and the controller retries
-    # the planning tick.
-    try:
-        snapshot = load_snapshot(adapter, context["snapshot_id"])
-    except ContextIntegrityError:
-        raise
-    except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
-        raise ContextIntegrityError(f"Bound evidence snapshot unreadable: {type(exc).__name__}: {exc}") from exc
-    except OSError as exc:
-        raise SnapshotReadError(f"Bound evidence snapshot read failed: {type(exc).__name__}: {exc}") from exc
-    from ..evidence_pages import project_page, validate_request
-    from .. import context_discovery
-    structural = [isinstance(ref, dict) and "structure_summary_of" in ref for ref in refs]
-    if any(structural):  # the controller's fixed summary of an archived canonical-L output
-        if not all(structural):
-            raise ValueError("Cannot mix structure-summary and other requests")
-        from ..structure_summary import summarize
-        targets = [RecordRef(**ref["structure_summary_of"]) for ref in refs]
-        if any(target.kind != "result" for target in targets):
-            raise ValueError("A structure summary needs a result ref")
-        if len({digest(target.to_dict()) for target in targets}) != len(targets):
-            raise ValueError("Duplicate context references")
-        entries = [{"ref": target.to_dict(), "structure_summary": summarize(snapshot.resolve(target))}
-                   for target in targets]
-        size = len(json.dumps(entries, sort_keys=True).encode())
-        if size > LIMITS["max_expanded_bytes"]:
-            raise ContextTooLarge(size, LIMITS["max_expanded_bytes"], entries)
-        return entries
-    scoped = [isinstance(ref, dict) and "collection" in ref for ref in refs]
-    if any(scoped):
-        if len(refs) != 1:
-            raise ValueError("One scope selector per lookup; no mixed requests")
-        entries = [context_discovery.resolve(refs[0], context, snapshot)]
-        size = len(json.dumps(entries, sort_keys=True).encode())
-        if size > LIMITS["max_expanded_bytes"]:
-            raise ContextTooLarge(size, LIMITS["max_expanded_bytes"], entries)
-        return entries
-    paged = [isinstance(ref, dict) and "ref" in ref for ref in refs]
-    if any(paged) and not all(paged):
-        raise ValueError("Cannot mix page and full-row requests")
-    if all(paged):
-        requests = [validate_request(ref) for ref in refs]
-        from ..evidence_pages import page_field_path
-        entries = []
-        for req in requests:
-            row = snapshot.resolve(RecordRef(**req['ref']))
-            report = None
-            if page_field_path(req['field'])[:3] == ('artifacts', 'target_diagnostics', 'metrics'):
-                from ..target_context import active_context
-                from ..campaign_objective import diagnostic_groups
-                from ..target_diagnostics import read_report, selected_metrics
-                from ..identity import require_digest
-                if req['ref']['kind'] != 'result':
-                    raise ValueError('Target diagnostics unavailable: an exact result reference is required')
-                active = active_context(row['target_id'])
-                groups = diagnostic_groups(active[0]) if active else set()
-                if not groups:
-                    raise ValueError('Target diagnostics unavailable: no diagnostic group selected for active goals')
-                artifacts = row.get('artifacts') or {}
-                if not artifacts.get('target_diagnostics'):
-                    raise ValueError('Target diagnostics unavailable: no attached report')
-                require_digest(artifacts.get('target_diagnostics_sha256'))
-                report = read_report(ResultRecord(**row), include_propka=False)
-                if report is None or report.get('status') != 'computed' or not isinstance(report.get('metrics'), dict):
-                    raise ValueError('Target diagnostics unavailable: no computed base-report metrics')
-                report = {**report, 'metrics': selected_metrics(report['metrics'], groups)}
-            entries.append(project_page(context['snapshot_id'], req, row, diagnostic_report=report))
-    else:
-        entries = [{"ref": ref, "row": snapshot.resolve(RecordRef(**ref))} for ref in refs]
-    if len({digest(ref) for ref in refs}) != len(refs):
-        raise ValueError("Duplicate context references")
-    size = len(json.dumps(entries, sort_keys=True).encode())
-    if size > LIMITS["max_expanded_bytes"]:
-        raise ContextTooLarge(size, LIMITS["max_expanded_bytes"], entries)
-    return entries
-
-
-class ContextTooLarge(ValueError):
-    """An unservable lookup with its sizes and the largest top-level fields of each row
-    (so the model can page the row by field instead of repeating the full-row request)."""
-
-    FIELDS_SHOWN = 6
-
-    def __init__(self, size, limit, entries):
-        super().__init__(f"Context details exceed byte limit ({size} > {limit} bytes)")
-        self.size, self.limit = size, limit
-        self.detail = []
-        for entry in entries:
-            row = entry.get("row") if "row" in entry else entry.get("data")
-            fields = sorted(((len(json.dumps(v, sort_keys=True)), k) for k, v in row.items()), reverse=True)\
-                if isinstance(row, dict) else []
-            ref = entry.get("ref") or (entry.get("request") or {}).get("ref") or {}
-            self.detail.append({"local_id": str(ref.get("local_id"))[:80],
-                                "bytes": len(json.dumps(entry, sort_keys=True)),
-                                "largest_fields": [[k, n] for n, k in fields[:self.FIELDS_SHOWN]]})
 
 
 def load_snapshot(adapter, snapshot_id):

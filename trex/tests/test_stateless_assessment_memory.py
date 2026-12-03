@@ -84,7 +84,7 @@ def test_proposal_phase_commits_once_to_call_and_restart_recovers_interpretation
     assert phase.hypotheses == ()
     assert len(list(adapter.archive.iter_records(HypothesisCard))) == 1
 
-def test_recent_stateless_presentation_is_bounded_while_older_records_remain_lookupable(campaign):
+def test_recent_stateless_presentation_is_bounded_while_older_records_remain_archived(campaign):
     (adapter, evidence) = campaign
     for i in range(12):
         adapter.archive.append(question(f'question-{i}'))
@@ -95,9 +95,9 @@ def test_recent_stateless_presentation_is_bounded_while_older_records_remain_loo
     assert all((q['retention_reason'] == 'recent_question' for q in shown['active_question_memory']))
     oldest = context['active_question_memory'][0]
     assert oldest['retention_reason'] == 'archived_question'
-    resolved = runtime.resolve_context_refs(adapter, context, [oldest['detail_ref']])
-    assert resolved[0]['row']['hypothesis_id'] == 'question-0'
-    assert 'status' not in resolved[0]['row']
+    row = runtime.load_snapshot(adapter, context['snapshot_id']).resolve(runtime.RecordRef(**oldest['detail_ref']))
+    assert row['hypothesis_id'] == 'question-0'
+    assert 'status' not in row
 
 def test_observation_progress_is_derived_without_scientific_support_or_card_mutation(monkeypatch):
     h = replace(question(), requested_observations=[{'request_id': 'measure'}])

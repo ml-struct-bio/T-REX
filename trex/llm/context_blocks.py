@@ -34,8 +34,6 @@ import json
 import re
 from functools import lru_cache
 
-from ..structure_summary import REQUEST_KEY as STRUCTURE_SUMMARY_REQUEST
-
 BLOCKS = ("S", "L", "W", "E", "A")
 DYNAMIC = ("L", "W", "E", "A")
 #: Row caps (N/M/K = 8/8/8; 4/8/16 are ablations): full design rows (protected rows that an
@@ -88,7 +86,7 @@ _S_TASK = frozenset({
     "target", "generation_conditioning", "success_hierarchy", "qualification_task", "decision_instruction",
     "review_scope", "methods", "capabilities", "method_cards", "action_schema", "reviewed_priors", "observation_protocols",
     "shared_native_parameters", "static_context", "presentation",
-    "context_scope_lookup", "goal_table_legend", "goal_detail_selection", "resolved_evaluation_policy",
+    "goal_table_legend", "goal_detail_selection", "resolved_evaluation_policy",
     "context_budget_kb"})
 _S_EVIDENCE = frozenset({"presentation", "statistics_scope",
                          "strategy_axis_outcome_semantics", "allocation_objective", "allocation_cost_scope"})
@@ -101,13 +99,8 @@ _E_TASK = frozenset({"active_question_memory", "active_question_coverage", "prev
 _TOP = {"planner_assessment": "L", "available_families_this_cluster": "S", "question": "S", "cross_campaign_memory": "L",
         "active_hypotheses": "E", "decision_shared": "L", "candidates": "A", "hypotheses": "A", "observation_proposals": "A", "observation_inputs": "A"}
 #: Request members that are protocol, not context: the packing receipt, the derived
-#: navigation index and the lookup dialogue (its own reserve in the hard limits).
-PROTOCOL = frozenset({"context_packing", "diagnostics", "context_expansions", "context_pages",
-                      "context_dependency_evidence", "context_scope_results", "context_structure_summaries",
-                      "context_lookup_rounds_remaining", "context_lookup_refused"})
-#: The lookup request keys of a model reply, in the order the dialogue reads them. The one
-#: definition: the Planner reply parser and ``lookup_dialogue`` import it.
-LOOKUP_REQUEST_KEYS = ("needs_context_scopes", "needs_context_pages", STRUCTURE_SUMMARY_REQUEST, "needs_context_refs")
+#: navigation index and the dependency re-decision evidence.
+PROTOCOL = frozenset({"context_packing", "diagnostics", "context_dependency_evidence"})
 #: Evidence scalars of the recent window belong to W; every other evidence member is L.
 _W_EVIDENCE_MARKERS = ("recent", "last_3_ticks", "since_last")
 
@@ -166,8 +159,8 @@ def members(body) -> dict:
 def measure(system_prompt: str, body: dict, *, bytes_per_token: float | None = None) -> dict:
     """Per-block bytes (transmitted JSON form), estimated tokens, member list and sha256.
 
-    ``S`` includes the system prompt. Members outside the five blocks (lookup dialogue,
-    packing receipt) are reported under ``protocol``.
+    ``S`` includes the system prompt. Members outside the five blocks (dependency re-decision
+    evidence, packing receipt) are reported under ``protocol``.
     """
     body = deepcopy(body)
     per_block = {name: {} for name in BLOCKS}
@@ -213,22 +206,17 @@ def preflight(*, requested_model: str, max_output_tokens: int, window_tokens: in
     """Do the S target and the dynamic target fit the model's input window?
 
     Tokens = bytes / measured bytes per token; the limit is 0.9 x (window - output reservation -
-    margin). ``core_fits`` is required at prepare; a full lookup round on top of the core is
-    allowed to exceed it (``lookup_repack_expected``): the dialogue then re-packs once.
+    margin). ``core_fits`` is required at prepare.
     """
-    from .context_limits import context_limits
     kind = model_kind(requested_model)
     window = window_tokens or DEFAULT_WINDOW_TOKENS[kind]
     limit = int(PREFLIGHT_FRACTION * (window - max_output_tokens - SAFETY_MARGIN_TOKENS))
     core = max(b["S"] for b in BUDGETS.values()) + int((total_kb or DEFAULT_TOTAL_KB) * 1000)
-    hard = context_limits("structural_campaign")
-    lookup = core + hard["lookup_reserve_bytes"] + hard["refusal_reserve_bytes"]
     bpt = BYTES_PER_TOKEN[kind]
     return {"schema": "trex.context-preflight.v1", "model_kind": kind, "window_tokens": window,
             "window_source": "campaign" if window_tokens else "default", "max_output_tokens": max_output_tokens,
             "bytes_per_token": bpt, "limit_tokens": limit, "core_bytes": core, "core_tokens": int(core / bpt),
-            "core_fits": core / bpt <= limit, "with_full_lookup_tokens": int(lookup / bpt),
-            "lookup_repack_expected": lookup / bpt > limit}
+            "core_fits": core / bpt <= limit}
 
 
 def summary(measured: dict) -> dict:
@@ -237,5 +225,5 @@ def summary(measured: dict) -> dict:
 
 
 __all__ = ["BLOCKS", "BLOCK_STEPS", "BUDGETS", "BYTES_PER_TOKEN", "CAPS", "DEFAULT_TOTAL_KB", "DEFAULT_WINDOW_TOKENS",
-           "DYNAMIC", "LOOKUP_REQUEST_KEYS", "PROTOCOL", "SAFETY_MARGIN_TOKENS", "block_of", "budgets", "measure",
+           "DYNAMIC", "PROTOCOL", "SAFETY_MARGIN_TOKENS", "block_of", "budgets", "measure",
            "members", "model_kind", "preflight", "summary"]

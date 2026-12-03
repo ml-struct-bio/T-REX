@@ -25,11 +25,11 @@ def test_count_owned_ratio_reaches_roles_and_original_snapshot_after_reopen(
     else:
         body = json.loads(supervisor.build_user_prompt(evidence, [hypothesis], [candidate]))
     assert body["evidence"]["strict_per_su_total"] == expected
-    original, = runtime.resolve_context_refs(adapter, evidence.task_context,
-        [evidence.task_context["summary_ref"]])
-    assert original["row"]["strict_count"] == strict
-    assert original["row"]["run_su_count"] == su
-    assert "strict_per_su_total" not in original["row"]
+    original = runtime.load_snapshot(adapter, evidence.task_context["snapshot_id"]).resolve(
+        runtime.RecordRef(**evidence.task_context["summary_ref"]))
+    assert original["strict_count"] == strict
+    assert original["run_su_count"] == su
+    assert "strict_per_su_total" not in original
     restored, = Archive(adapter.archive.root).iter_records(EvidenceSummary)
     assert strict_per_su(restored.strict_count, restored.run_su_count) == expected
     assert "strict_per_su_total" not in to_jsonable(restored)

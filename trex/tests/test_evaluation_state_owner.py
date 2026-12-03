@@ -32,11 +32,11 @@ def test_current_record_names_have_no_old_alias(old):
 
 @pytest.mark.parametrize("goals",[[],[{"id":"selectivity","description":"Compare configured target states using the same binder."}]])
 @pytest.mark.parametrize("reopen",[False,True])
-def test_one_archived_owner_is_used_by_lookup_roles_packing_and_feedback(campaign,target_campaign,goals,reopen):
+def test_one_archived_owner_is_used_by_roles_packing_and_feedback(campaign,target_campaign,goals,reopen):
     def configure(name):return target_campaign(name,goals=goals)
     adapter,candidate,old_snapshots,records,spawning,prepared=_prepared_case(campaign,configure)
     context=prepared.task_context
-    source=runtime.resolve_context_refs(adapter,context,[context["summary_ref"]])[0]["row"]
+    source=runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**context["summary_ref"]))
     assert prepared.evaluation_state==context["evaluation_state"]==source["evaluation_state"]
     assert "task_context" not in source
     assert "measurement_coverage" not in context["parent_supply"]
@@ -53,11 +53,6 @@ def test_one_archived_owner_is_used_by_lookup_roles_packing_and_feedback(campaig
     previous=decision_memory.previous_context(adapter,replace(prepared,tick_id="next-review"))
     assert previous==loaded.task_context
     assert runtime.decision_focus(adapter,prepared,context,previous=context,scan=False)==runtime.decision_focus(adapter,prepared,context,previous=previous,scan=False)
-    from trex.evidence_pages import verify_page
-    request={"ref":context["summary_ref"],"field":"evaluation_state","offset":0,"limit":16}
-    page=runtime.resolve_context_refs(adapter,context,[request])[0]
-    verify_page(page,context["snapshot_id"],request)
-    assert page["data"]=={k:source["evaluation_state"][k] for k in sorted(source["evaluation_state"])[:16]}
     for role in ("planner","supervisor"):
         body=json.loads(planner.build_user_prompt(prepared,[],[]) if role=="planner" else supervisor.build_user_prompt(prepared,[],[]))
         assert "evaluation_state" not in body["evidence"]
@@ -73,13 +68,13 @@ def test_one_archived_owner_is_used_by_lookup_roles_packing_and_feedback(campaig
     if reopen:
         frozen=adapter.archive.root/"tranche_controller_config.json"
         adapter=TrancheController(Archive(adapter.archive.root),target=adapter.target,target_pdb=adapter.target_pdb,config=json.loads(frozen.read_text()))
-    assert runtime.resolve_context_refs(adapter,context,[context["summary_ref"]])[0]["row"]==source
+    assert runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**context["summary_ref"]))==source
     second=replace(candidate,candidate_id="owner-regression-second")
     adapter.archive.append(second)
     apply_actions(adapter,context,[action(prepared,second,budget=.5)],[second],decision_id="owner-regression-later",selected_launches=[launch(second)])
     adapter.observe_generation(second,cumulative_gpu_h=.5,final=True)
     assert adapter.ledger.summary()["spent_gpu_h"]>source["evaluation_state"]["spent_gpu_h"]
-    assert runtime.resolve_context_refs(adapter,context,[context["summary_ref"]])[0]["row"]==source
+    assert runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**context["summary_ref"]))==source
     assert loaded.evaluation_state==source["evaluation_state"]
     assert all((adapter.archive.root/"evidence_snapshots"/name).read_bytes()==value for name,value in old_snapshots.items())
 
@@ -104,5 +99,5 @@ def test_actual_tick_archives_one_owner_after_both_roles(campaign,target_campaig
     assert stored.evaluation_state==seen[0].evaluation_state==seen[1].evaluation_state
     assert "evaluation_state" not in stored.task_context
     assert stored.task_context["summary_ref"]==seen[0].task_context["summary_ref"]
-    source=runtime.resolve_context_refs(adapter,seen[0].task_context,[stored.task_context["summary_ref"]])[0]["row"]
+    source=runtime.load_snapshot(adapter,seen[0].task_context["snapshot_id"]).resolve(runtime.RecordRef(**stored.task_context["summary_ref"]))
     assert source["evaluation_state"]==stored.evaluation_state

@@ -1,4 +1,4 @@
-"""LLM context and prompt bounds: lookup refusals and budgets, a bounded core and prompt contents.
+"""LLM context and prompt bounds: dialogue budgets, a bounded core and prompt contents.
 
 Synthetic fixtures only (trex.tests.fixtures.prompt_growth and the existing campaign
 fixtures); no provider, GPU or network call, and no claim about model quality.
@@ -12,14 +12,16 @@ from trex import campaign_contract, planner, supervisor
 from trex.decision_context import LIMITS, core_view, prompt_view
 from trex.execution import campaign_runtime as runtime
 from trex.identity import digest
-from trex.llm import lookup_dialogue as dialogue
+from trex.llm import role_dialogue as dialogue
 from trex.llm.base import LLMResponse
 from trex.llm.call_outcome import classify_call
-from trex.llm.lookup_dialogue import ContextRequestError, chat
-from trex.llm.context_packing import CORE_REQUEST_BYTES, LOOKUP_RESERVE_BYTES, MAX_REQUEST_BYTES, REFUSAL_KEY, REFUSAL_MAX_BYTES, encode, lookup_cost, pack, pack_request, request_bytes
+from trex.llm.role_dialogue import ContextRequestError, chat
+from trex.decision_dependencies import KEY as DEPENDENCY_KEY, MAX_BYTES as DEPENDENCY_MAX_BYTES
+from trex.llm.context_packing import MAX_REQUEST_BYTES, encode, fixed_cost, pack, pack_request, request_bytes
 from trex.llm.context_limits import context_limits as _structural_limits
 STRUCTURAL_MAX_REQUEST_BYTES = _structural_limits("structural_campaign")["max_request_bytes"]
 from trex.tests.fixtures import prompt_growth as growth
+from trex.tests.fixtures.campaign_control import bridge, campaign  # noqa: F401  (re-decision rewrites of (4)-63/64/65)
 SMALL = dict(n_rows=120, n_decisions=10, n_failing=2, n_open=2, n_cards=8, n_groups=2, n_plans=4)
 PRODUCTION = dict(n_rows=3000, n_decisions=50, n_failing=15, n_open=30, n_cards=50, n_groups=12, n_plans=40, n_admitted=4)
 FINAL = {'abstain': True, 'confidence': 0.2, 'cards': [], 'rationale': 'decided from the presented context'}
@@ -33,9 +35,6 @@ def modern(monkeypatch, tmp_path):
 def reply(obj, status='verified'):
     return LLMResponse(text=json.dumps(obj), usage={'resolved_model_status': status, 'resolved_models': ['fixture'], 'input_tokens': 1, 'output_tokens': 1})
 
-def lookup(context, refs, key='needs_context_refs'):
-    return {'snapshot_id': context['snapshot_id'], key: refs, 'rationale': 'need exact evidence'}
-
 def row_ref(name, row):
     return {'archive_id': growth.ARCHIVE, 'kind': 'result', 'local_id': name, 'row_sha256': digest(row)}
 
@@ -44,168 +43,11 @@ def rehash(context):
     context['context_sha256'] = digest(context)
     return context
 
-def planner_chat(context, client, resolver, *, cfg=None):
+def planner_chat(context, client, *, cfg=None):
     evidence = growth.evidence(context)
-    return chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, growth.active_cards(4), []), system_prompt=campaign_contract.system_prompt('planner'), cfg=cfg or planner.PlannerCallConfig(), create_client=lambda *a, **k: client, parse_json=planner._extract_json, resolver=resolver)
+    return chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, growth.active_cards(4), []), system_prompt=campaign_contract.system_prompt('planner'), cfg=cfg or planner.PlannerCallConfig(), create_client=lambda *a, **k: client, parse_json=planner._extract_json)
 
-def sent_body(client, index):
-    return json.loads(client.chat.call_args_list[index].args[0][0]['content'])
-
-def summary_too_large(refs):
-    big = {'axis_stats': 'x' * 40000, "execution_realization": {"by_family": 'y' * 37000}, 'tick_id': 'tick-x'}
-    raise runtime.ContextTooLarge(77169, LIMITS['max_expanded_bytes'], [{'ref': refs[0], 'row': big}])
-
-def test_oversize_summary_ref_is_refused_and_the_planner_still_decides(modern):
-    context = growth.build_context(**SMALL)
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, [context['summary_ref']])), reply(FINAL)]
-    (response, payload) = planner_chat(context, client, summary_too_large)
-    assert client.chat.call_count == 2 and json.loads(response.text) == FINAL
-    [refusal] = sent_body(client, 1)[REFUSAL_KEY]
-    assert refusal['reason_code'] == 'row_over_lookup_limit'
-    assert refusal['bytes'] == 77169 and refusal['limit'] == LIMITS['max_expanded_bytes']
-    assert refusal['oversized_rows'][0]['largest_fields'][0][0] == 'axis_stats'
-    assert refusal['lookup_rounds_remaining'] == 1 and 'needs_context_pages' in refusal['hint']
-    assert 'context_expansions' not in json.loads(payload)
-    assert response.usage['context_lookup_refusals'] == [refusal]
-    assert len(json.dumps(refusal)) <= REFUSAL_MAX_BYTES // 2
-
-def test_four_rows_over_the_transmitted_reserve_are_refused(modern):
-    context = growth.build_context(**SMALL)
-    rows = {f'row{i}': {'log': '"' * 7000, 'i': i} for i in range(4)}
-    refs = [row_ref(name, row) for (name, row) in rows.items()]
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, refs)), reply(FINAL)]
-    resolver = lambda requested: [{'ref': r, 'row': rows[r['local_id']]} for r in requested]
-    planner_chat(context, client, resolver)
-    [refusal] = sent_body(client, 1)[REFUSAL_KEY]
-    assert refusal['reason_code'] == 'lookup_reserve_exceeded'
-    assert refusal['bytes'] > LOOKUP_RESERVE_BYTES == refusal['limit'] and refusal['refs_requested'] == 4
-    assert 'context_expansions' not in sent_body(client, 1)
-
-def test_refused_rounds_count_and_the_round_limit_is_a_typed_error(modern):
-    context = growth.build_context(**SMALL)
-    rows = {f'r{i}': {'value': i} for i in range(3)}
-    resolver = lambda requested: [{'ref': r, 'row': rows[r['local_id']]} for r in requested]
-    stale = {**lookup(context, [row_ref('r0', rows['r0'])]), 'snapshot_id': digest('other')}
-    too_many = lookup(context, [row_ref('r0', rows['r0'])] * 5)
-    client = MagicMock()
-    client.chat.side_effect = [reply(stale), reply(too_many), reply(FINAL)]
-    (response, _) = planner_chat(context, client, resolver)
-    codes = [r['reason_code'] for r in sent_body(client, 2)[REFUSAL_KEY]]
-    assert codes == ['stale_snapshot', 'ref_count'] and sent_body(client, 2)['context_lookup_rounds_remaining'] == 0
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, [row_ref(n, rows[n])])) for n in ('r0', 'r1', 'r2')]
-    with pytest.raises(ContextRequestError, match='context_lookup_budget_exhausted') as caught:
-        planner_chat(context, client, resolver)
-    assert client.chat.call_count == LIMITS['max_lookup_rounds'] + 1
-    assert caught.value.usage['failure_kind'] == 'context_lookup_budget_exhausted'
-    assert classify_call(valid=False, abstain=False, fail_reason=f'call_error:ContextRequestError:{caught.value}', usage=caught.value.usage) == 'schema_invalid'
-
-def test_integrity_failures_still_end_the_call(modern):
-    context = growth.build_context(**SMALL)
-    row = {'value': 1}
-    client = MagicMock()
-    client.chat.return_value = reply(lookup(context, [row_ref('r', row)]), status='unknown')
-    with pytest.raises(ContextRequestError, match='identity is unverified'):
-        planner_chat(context, client, lambda refs: [{'ref': refs[0], 'row': row}])
-    client = MagicMock()
-    client.chat.return_value = reply(lookup(context, [row_ref('r', row)]))
-    with pytest.raises(ContextRequestError, match='frozen hash'):
-        planner_chat(context, client, lambda refs: [{'ref': refs[0], 'row': {'value': 2}}])
-    assert client.chat.call_count == 1
-
-def test_target_frame_profile_keeps_fail_the_call(monkeypatch, tmp_path):
-    monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'target_frame_campaign')
-    monkeypatch.setenv('TREX_LLM_AUDIT_DIR', str(tmp_path))
-    context = growth.build_context(**SMALL)
-    context['profile'] = 'target_frame_campaign'
-    rehash(context)
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, [context['summary_ref']])), reply(FINAL)]
-    with pytest.raises(ContextRequestError, match='byte limit') as caught:
-        planner_chat(context, client, summary_too_large)
-    assert client.chat.call_count == 1 and 'failure_kind' not in caught.value.usage
-
-def test_supervisor_control_review_still_yields_a_decision(modern, monkeypatch):
-    context = growth.build_context(**SMALL)
-    context['review_scope'] = 'existing_work_control_only'
-    batch = next((b for (b, lease) in context['leases'].items() if lease['dispatch_state'] == 'running'))
-    context['leases'][batch]['dispatch_state'] = 'claimed'
-    evidence = growth.evidence(rehash(context))
-    extend = {'request_id': 'x1', 'action': 'extend', 'snapshot_id': context['snapshot_id'], 'subject_ref': {'archive_id': growth.ARCHIVE, 'kind': 'batch', 'local_id': batch}, 'reason_refs': [context['summary_ref']], 'reason': 'native outputs still arriving', 'expected_information': 'finish the running launch', 'resource_increment': {'gpu_h': 2.0, 'lease_expires_at': 2000000000.0, 'next_review_after_s': 2.5}}
-    final = {'abstain': False, 'confidence': 0.6, 'mode_mixture': {'exploit': 0, 'rescue': 0, 'explore': 1}, 'candidate_decisions': [], 'actions': [extend], 'rationale': 'extend the running lease'}
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, [context['summary_ref']])), reply(final)]
-    monkeypatch.setattr(supervisor, 'create_client', lambda *a, **k: client)
-    out = supervisor.call_supervisor(evidence, [], [], context_resolver=summary_too_large)
-    assert out.valid, out.fail_reason
-    assert [a['action'] for a in out.actions] == ['extend'] and client.chat.call_count == 2
-    assert out.usage['context_lookup_refusals'][0]['reason_code'] == 'row_over_lookup_limit'
-
-def test_resolver_reports_sizes_and_largest_fields():
-    row = {'small': 1, 'big': 'z' * 5000, 'medium': list(range(300))}
-    entries = [{'ref': {'local_id': 'r'}, 'row': row}]
-    exc = runtime.ContextTooLarge(9000, 4096, entries)
-    assert 'byte limit' in str(exc) and exc.size == 9000 and (exc.limit == 4096)
-    assert [name for (name, _) in exc.detail[0]['largest_fields']] == ['big', 'medium', 'small']
-
-class Clock:
-
-    def __init__(self):
-        self.now = 0.0
-
-    def __call__(self):
-        return self.now
-
-def test_two_slow_lookups_succeed_with_per_call_budgets(modern, monkeypatch):
-    clock = Clock()
-    monkeypatch.setattr(dialogue.time, 'monotonic', clock)
-    context = growth.build_context(**SMALL)
-    rows = {f'r{i}': {'value': i} for i in range(2)}
-    responses = iter([reply(lookup(context, [row_ref('r0', rows['r0'])])), reply(lookup(context, [row_ref('r1', rows['r1'])])), reply(FINAL)])
-    timeouts = []
-
-    class Client:
-
-        def chat(self, messages, **kwargs):
-            if self.timeout < 120:
-                raise TimeoutError('timed out')
-            clock.now += 120.0
-            return next(responses)
-
-    def factory(*args, timeout, **kwargs):
-        timeouts.append(timeout)
-        client = Client()
-        client.timeout = timeout
-        return client
-    evidence = growth.evidence(context)
-    (response, payload) = chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, [], []), system_prompt=campaign_contract.system_prompt('planner'), cfg=planner.PlannerCallConfig(timeout_s=300), create_client=factory, parse_json=planner._extract_json, resolver=lambda refs: [{'ref': r, 'row': rows[r['local_id']]} for r in refs])
-    assert json.loads(response.text) == FINAL and timeouts == [300, 300, 300]
-    assert len(json.loads(payload)['context_expansions']) == 2
-    assert response.usage['dialogue_budget']['dialogue_s'] == dialogue.DIALOGUE_CALLS * 300
-
-def test_runaway_dialogue_is_bounded_and_typed(modern, monkeypatch):
-    clock = Clock()
-    monkeypatch.setattr(dialogue.time, 'monotonic', clock)
-    context = growth.build_context(**SMALL)
-    rows = {f'r{i}': {'value': i} for i in range(3)}
-    calls = []
-
-    def slow(messages, **kwargs):
-        clock.now += 460.0
-        calls.append(1)
-        name = f'r{len(calls) - 1}'
-        return reply(lookup(context, [row_ref(name, rows[name])]))
-    client = MagicMock()
-    client.chat.side_effect = slow
-    with pytest.raises(ContextRequestError, match='time budget') as caught:
-        planner_chat(context, client, lambda refs: [{'ref': r, 'row': rows[r['local_id']]} for r in refs], cfg=planner.PlannerCallConfig(timeout_s=300))
-    assert client.chat.call_count == 2
-    assert caught.value.usage['failure_kind'] == 'timeout'
-    assert classify_call(valid=False, abstain=False, fail_reason=f'call_error:ContextRequestError:{caught.value}', usage=caught.value.usage) == 'timeout'
-
-def test_control_review_lookups_stop_before_the_earliest_running_lease(modern):
+def test_control_review_dialogue_stops_before_the_earliest_running_lease(modern):
     import time
     context = growth.build_context(**SMALL)
     context['review_scope'] = 'existing_work_control_only'
@@ -214,7 +56,7 @@ def test_control_review_lookups_stop_before_the_earliest_running_lease(modern):
     rehash(context)
     client = MagicMock()
     client.chat.return_value = reply(FINAL)
-    (response, _) = planner_chat(context, client, None, cfg=planner.PlannerCallConfig(timeout_s=300))
+    (response, _) = planner_chat(context, client, cfg=planner.PlannerCallConfig(timeout_s=300))
     budget = response.usage['dialogue_budget']
     assert budget['lease_bound'] and 300 <= budget['dialogue_s'] <= 400 - dialogue.LEASE_MARGIN_S
 
@@ -228,9 +70,9 @@ def _bodies(scale, *, mutate=None):
     (hypotheses, candidates) = growth.supervisor_inputs(context, families_per_card=4)
     return (context, {'planner': json.loads(planner.build_user_prompt(evidence, growth.active_cards(scale['n_cards']), [])), 'supervisor': json.loads(supervisor.build_user_prompt(evidence, hypotheses, candidates))})
 
-def _max_lookup(body, system):
-    trial = {**body, 'context_expansions': [{'ref': row_ref('big', {}), 'row': {'log': 'x' * 60000}}], 'context_lookup_rounds_remaining': 1}
-    trial['context_expansions'][0]['row']['log'] += 'x' * (LOOKUP_RESERVE_BYTES - 8 - lookup_cost(trial, system))
+def _max_dependency_evidence(body, system):
+    trial = {**body, DEPENDENCY_KEY: {'rows': [{'ref': row_ref('big', {}), 'facts': {'log': 'x' * 60000}}]}}
+    trial[DEPENDENCY_KEY]['rows'][0]['facts']['log'] += 'x' * (DEPENDENCY_MAX_BYTES - 8 - fixed_cost(trial, system))
     return trial
 
 def _huge_notes(context):
@@ -241,26 +83,24 @@ def _huge_notes(context):
 @pytest.mark.slow
 @pytest.mark.parametrize('mutate', [None, _huge_notes], ids=['realistic_notes', '4kB_notes_12_limitations'])
 def test_production_core_is_bounded_independent_of_receipt_notes(modern, mutate):
-    STRUCTURAL_CORE_REQUEST_BYTES = _structural_limits("structural_campaign")["core_request_bytes"]
+    STRUCTURAL_REDECISION_ROOM_BYTES = STRUCTURAL_MAX_REQUEST_BYTES - DEPENDENCY_MAX_BYTES
     (context, bodies) = _bodies(PRODUCTION, mutate=mutate)
     for (role, body) in bodies.items():
         system = campaign_contract.system_prompt(role)
-        (_, core) = pack(body, system, max_bytes=STRUCTURAL_CORE_REQUEST_BYTES)
-        assert core['request_bytes'] <= STRUCTURAL_CORE_REQUEST_BYTES
+        (_, core) = pack(body, system, max_bytes=STRUCTURAL_REDECISION_ROOM_BYTES)
+        assert core['request_bytes'] <= STRUCTURAL_REDECISION_ROOM_BYTES
         assert core['transmitted_receipt']['last_step'] != 'core_emergency'
-        (payload, receipt) = pack(_max_lookup(body, system), system)
+        (payload, receipt) = pack(_max_dependency_evidence(body, system), system)
         assert receipt['request_bytes'] <= STRUCTURAL_MAX_REQUEST_BYTES
         sent = json.loads(payload)['task_context']
         for cap in sent['methods'].values():
             assert len(encode(cap.get('receipt_notes') or {})) <= 400
-        refused = {**_max_lookup(body, system), REFUSAL_KEY: [{'reason': 'r' * (REFUSAL_MAX_BYTES // 2 - 40)}]}
-        assert pack(refused, system)[1]['request_bytes'] <= STRUCTURAL_MAX_REQUEST_BYTES
 
 @pytest.mark.slow
 def test_core_caps_growing_lists_and_keeps_full_values_reachable(modern):
     (context, bodies) = _bodies(PRODUCTION)
     system = campaign_contract.system_prompt('planner')
-    request = pack_request(_max_lookup(bodies['planner'], system), system, max_bytes=MAX_REQUEST_BYTES)
+    request = pack_request(_max_dependency_evidence(bodies['planner'], system), system, max_bytes=MAX_REQUEST_BYTES)
     core = json.loads(request['payload'])['task_context']
     effective = json.loads(request['validation_payload'])['task_context']
     barrier = core['evaluation_state']['barrier']
@@ -279,7 +119,7 @@ def test_core_caps_growing_lists_and_keeps_full_values_reachable(modern):
     shared = core['shared_native_parameters']['complexa']
     from trex.method_view import method_entries
     full = method_entries(context)['complexa_beam']['native_parameters']
-    # The structural core view drops parameter descriptions (reachable by lookup); the domains are lossless.
+    # The structural core view drops parameter descriptions (kept in the snapshot); the domains are lossless.
     plain = {name: {k: v for k, v in domain.items() if k != 'description'} if isinstance(domain, dict) else domain
              for name, domain in full.items()}
     assert {**shared, **beam['native_parameters']} == plain
@@ -315,21 +155,6 @@ def test_mandatory_overflow_is_the_typed_context_ceiling(modern):
     assert caught.value.usage['failure_kind'] == 'context_ceiling'
     assert classify_call(valid=False, abstain=False, fail_reason=f'call_error:ContextRequestError:{caught.value}', usage=caught.value.usage) == 'context_ceiling'
 
-def test_lookup_that_cannot_fit_next_to_the_core_is_refused(modern):
-
-    def heavy(context):
-        executable = next((f for (f, c) in context['capabilities'].items() if c['executable']))
-        context['capabilities'][executable]['native_parameters']['opaque'] = {'enum': ['e' * (STRUCTURAL_MAX_REQUEST_BYTES - 95000)]}
-    context = growth.build_context(**SMALL)
-    heavy(context)
-    rehash(context)
-    row = {'log': 'x' * 50000}
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, [row_ref('big', row)])), reply(FINAL)]
-    planner_chat(context, client, lambda refs: [{'ref': refs[0], 'row': row}])
-    [refusal] = sent_body(client, 1)[REFUSAL_KEY]
-    assert refusal['reason_code'] == 'context_ceiling'
-    assert 'context_expansions' not in sent_body(client, 1)
 RECEIPT = {'schema': 'trex.ph-scope-qualification.v1', 'status': 'provisionally_qualified_for_bounded_pilot', 'receipt_id': '4d1e8cac', 'summary': {'positive_controls': 4, 'positive_controls_PH_P1_numeric_pass': 1}, 'limitations': list(growth.PH_P1_QUALIFICATION['limitations']), 'not_evidence_of': ['calibration', 'pH behaviour'], 'controls': [{'name': 'x'}]}
 
 
@@ -365,7 +190,8 @@ def test_packed_core_plan_keeps_parent_and_a_proton_card_builds(modern):
     evidence = growth.evidence(context)
     system = campaign_contract.system_prompt('planner')
     body = json.loads(planner.build_user_prompt(evidence, [], []))
-    (payload, _) = pack(_max_lookup(body, system), system, max_bytes=MAX_REQUEST_BYTES)
+    # Forcing budget: the rest keeps the same 101,696 B room it had next to the former 98,304 B block.
+    (payload, _) = pack(_max_dependency_evidence(body, system), system, max_bytes=MAX_REQUEST_BYTES - 32768)
     core = json.loads(payload)['task_context']
     assert core['presentation']['form'] == 'packed_core'
     plan = core['proton_plans']['items'][0]
@@ -434,3 +260,46 @@ def test_utilization_view_and_barrier_sentence(modern, tmp_path, monkeypatch):
     assert core_view(prompt_view(context), supervisor=False)['utilization'] == context['utilization']
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'target_frame_campaign')
     assert 'Planning starts when a worker is free' not in campaign_contract.system_prompt('planner')
+
+
+# REWRITE alternatives of (4)-63/64/65: a dependency re-decision as the dialogue's second call.
+@pytest.mark.parametrize('status, message', [('unknown', 'Provider identity is unverified'),
+                                             ('unreported', 'Dependency request provider identity is unverified')])
+def test_an_unverified_identity_ends_the_call_before_a_redecision(campaign, monkeypatch, status, message):
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+    def second(clock, evidence, blocked):
+        raise AssertionError('no re-decision after an unverified answer')
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, second, first_status=status)
+    assert not out.valid and message in out.fail_reason, out.fail_reason
+    assert client.chat.call_count == 1
+
+
+def test_a_slow_redecision_is_clipped_to_the_role_time(campaign, monkeypatch):
+    """The re-decision gets only the role time the first answer left, never a fresh call budget."""
+    from trex.tests.fixtures.redecision_dialogue import final, plan_with_redecision
+    from trex.tests.fixtures.role_dialogue import reply as role_reply
+    def second(clock, evidence, blocked):
+        clock['now'] += 40.0  # uses the rest of the role time
+        return role_reply(final(blocked))
+    out, client, created = plan_with_redecision(campaign, monkeypatch, second, first_s=160.0, timeout_s=100.0)
+    assert client.chat.call_count == 2 == dialogue.DIALOGUE_CALLS
+    assert [kw['timeout'] for kw in created] == [100.0, 40.0]
+    assert out.usage['dialogue_budget']['dialogue_s'] == dialogue.DIALOGUE_CALLS * 100.0
+    assert out.valid and len(out.cards) == 1, out.fail_reason
+
+
+def test_a_slow_answer_and_its_redecision_each_get_their_own_call_budget(campaign, monkeypatch):
+    from trex import planner as planner_module
+    from trex.tests.fixtures.redecision_dialogue import final, plan_with_redecision
+    from trex.tests.fixtures.role_dialogue import reply as role_reply
+    def second(clock, evidence, blocked):
+        clock['now'] += 120.0
+        return role_reply(final(blocked))
+    out, client, created = plan_with_redecision(campaign, monkeypatch, second, first_s=120.0, timeout_s=300.0)
+    assert out.valid and len(out.cards) == 1, out.fail_reason
+    assert client.chat.call_count == 2
+    assert [kw['timeout'] for kw in created] == [300.0, 300.0]
+    assert out.usage['dialogue_budget']['dialogue_s'] == dialogue.DIALOGUE_CALLS * 300.0
+    # The first call keeps the configured provider retries; the re-decision has none.
+    assert [kw['max_retries'] for kw in created] == [planner_module.PlannerCallConfig().max_retries, 0]
+    assert out.usage['context_calls'][0]['dependency_redecision_required']

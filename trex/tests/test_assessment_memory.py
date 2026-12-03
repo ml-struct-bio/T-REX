@@ -178,21 +178,3 @@ def test_signature_excludes_blinded_observation_values_and_updates_are_opt_in(ca
     monkeypatch.setenv('TREX_ASSESSMENT_PROFILE', 'legacy')
     (out, _) = invoke(evidence, [update_for(evidence, hypothesis)], monkeypatch)
     assert not out.assessment_updates and out.usage['assessment_rejections'][0]['reason'] == 'assessment_profile_disabled'
-
-def test_exact_lookup_allows_an_omitted_old_question_without_expanding_default_view(campaign, monkeypatch):
-    (adapter, evidence, hypothesis) = setup_question(campaign, monkeypatch)
-    update = update_for(evidence, hypothesis)
-    (out, client) = invoke(evidence, [update], monkeypatch)
-    context = evidence.task_context
-    body = json.loads(planner.build_user_prompt(evidence, [], []))
-    body['task_context']['active_question_memory'] = []
-    (good, bad) = memory.prepare([update], context=context, user_payload=json.dumps(body), usage=out.usage)
-    assert not good and bad[0]['reason'] == 'question_not_supplied'
-    ref = context['active_question_memory'][0]['detail_ref']
-    expansion = runtime.resolve_context_refs(adapter, context, [ref])[0]
-    body['context_expansions'] = [expansion]
-    (good, bad) = memory.prepare([update], context=context, user_payload=json.dumps(body), usage=out.usage)
-    assert len(good) == 1 and (not bad)
-    body['context_expansions'][0]['row']['description'] = 'forged replacement'
-    (good, bad) = memory.prepare([update], context=context, user_payload=json.dumps(body), usage=out.usage)
-    assert not good and bad[0]['reason'] == 'question_not_supplied'

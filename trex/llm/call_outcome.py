@@ -17,7 +17,7 @@ _REFUSAL_STOPS = {"refusal", "content_filter"}
 ROLE_CYCLE = "role_cycle"
 #: Failures of the role's response or request, not of the provider connection.
 RESPONSE_FAILURES = frozenset({"refusal", "truncation", "empty_response", "cli_turn_contract",
-                               "context_lookup_budget_exhausted", "context_ceiling"})
+                               "context_ceiling"})
 
 
 def call_failure_reason(exc: BaseException, *, role: str | None = None) -> str:
@@ -92,8 +92,6 @@ def classify_call(
         return "empty_response"
     if kind == "context_ceiling":
         return "context_ceiling"
-    if kind == "context_lookup_budget_exhausted":
-        return "schema_invalid"  # the model asked for a lookup after its last lookup round
     if kind == "cli_turn_contract":
         return "provider_error"  # a CLI continuation fragment, whatever its fail_reason label
     if reason.startswith("call_error") or (not valid and not raw_text and not reason):

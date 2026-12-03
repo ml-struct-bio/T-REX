@@ -35,21 +35,6 @@ def test_projection_fields_are_view_relative_and_explicit_null_is_preserved():
     assert projected[0]["projection_sha256"] == digest({"metrics": {"x": None}})
 
 
-def test_exact_lookup_hash_and_field_page_have_distinct_coverage():
-    row = {"metrics": {"x": 3}}
-    exact = ref(row)
-    full = receipt({"context_expansions": [{"ref": exact, "row": row}]})
-    assert full["inventory_valid"]
-    assert any(o.get("exact_source_hash") for o in full["records"][0]["occurrences"])
-    wrong = receipt({"context_expansions": [{"ref": exact, "row": {"metrics": {"x": 9}}}]})
-    assert not wrong["inventory_valid"] and "/context_expansions/0" in wrong["invalid_locations"]
-    page = receipt({"context_pages": [{"request": {"ref": exact, "field": "metrics", "offset": 0},
-                                       "data": None, "complete_field": True}]})
-    shown = [o for o in page["records"][0]["occurrences"] if o["representation"] == "field_page"][0]
-    assert shown["projection_sha256"] == digest(None) and shown["projection_field_paths"] == ["/"]
-    assert shown["complete_field"] and not shown["complete_record"]
-
-
 def test_inventory_is_bound_to_final_packing_and_not_sent(monkeypatch):
     monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", "structural_campaign")
     context = protected_context()

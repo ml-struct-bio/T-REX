@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from trex import context_discovery as discovery, planner, supervisor, live_tick
+from trex import planner, supervisor, live_tick
 from trex.archive import Archive
 from trex.evidence import route_ledger as routes
 from trex.evidence.route_views import FAMILY_COUNTS, family_accounting, query_routes
@@ -17,7 +17,7 @@ from trex.llm import context_packing as packing
 from trex.schemas import EvidenceSummary, to_jsonable
 from trex.tests.fixtures.decision_context_self_describing_view import _cand, _canonical_L, _rec, STRICT
 from trex.tests.fixtures.campaign_control import campaign, bridge
-from trex.tests.fixtures.lookup_dialogue import reply, final_card
+from trex.tests.fixtures.role_dialogue import reply, final_card
 
 
 def mixed_cost_case(unknown=False):
@@ -106,63 +106,6 @@ def prepare(campaign, context_profile=None):
     rid = list(data["route_ledger"]["routes"])[-1]
     candidate = next(c for c in actions if routes.candidate_route_id(c) == rid)
     return adapter, evidence, data, rid, candidate
-
-
-@pytest.mark.parametrize("role", ["planner", "supervisor"])
-@pytest.mark.parametrize("context_profile", ["legacy", "shared_evidence", "goal_context"])
-def test_optional_lookup_reaches_actual_role_and_survives_packing_and_reopen(campaign, monkeypatch, role, context_profile):
-    adapter, evidence, data, rid, candidate = prepare(campaign, context_profile)
-    selector = {"collection": "routes", "where": {"family": candidate.method_family, "config": candidate.config_delta},
-                "offset": 0, "limit": 1}
-    ask = {"snapshot_id": evidence.task_context["snapshot_id"], "needs_context_scopes": [selector],
-           "rationale": "Inspect this requested setup before proposing or ranking work."}
-    resolver = MagicMock(wraps=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
-    client = MagicMock()
-    final = final_card(evidence) if role == "planner" else {"abstain": True, "candidate_decisions": [], "actions": [], "rationale": "Fixture review"}
-    citation = "context_scope_results[0].rows[0].row.owned_su"
-    if role == "planner":
-        final["cards"][0]["evidence_refs"] = [citation]
-    client.chat.side_effect = [reply(ask), reply(final)]
-    module = planner if role == "planner" else supervisor
-    monkeypatch.setattr(module, "create_client", lambda *a, **kw: client)
-    shared = {}
-    if role == "planner":
-        out = planner.call_planner(evidence, [], [], tick_id_int=1, context_resolver=resolver, shared_context=shared)
-    else:
-        out = supervisor.call_supervisor(evidence, [], [], context_resolver=resolver, shared_context=shared)
-    assert out.valid, out.fail_reason
-    assert client.chat.call_count == 2 and resolver.call_count == 1
-    messages = client.chat.call_args_list[-1].args[0]
-    body = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
-    bundle, = body[discovery.KEY]
-    assert bundle["rows"][0]["route_id"] == rid
-    assert bundle["source_ref"] == evidence.task_context["summary_ref"]
-    assert bundle["source_field"] == "route_ledger" and bundle["total_matching"] == 1
-    discovery.verify(bundle, evidence.task_context, selector)
-    assert bundle["rows"][0]["row"]["owned_su"] == 1
-    if role == "planner":
-        assert out.cards[0].evidence_refs == [citation]
-        reviewing = MagicMock()
-        reviewing.chat.return_value = reply({"abstain": True, "candidate_decisions": [], "actions": [], "rationale": "Use received history."})
-        monkeypatch.setattr(supervisor, "create_client", lambda *a, **kw: reviewing)
-        reviewed = supervisor.call_supervisor(evidence, [], [], context_resolver=resolver, shared_context=shared)
-        assert reviewed.valid, reviewed.fail_reason
-        assert resolver.call_count == 1 and reviewing.chat.call_count == 1
-        received = json.loads(next(m["content"] for m in reviewing.chat.call_args.args[0] if m["role"] == "user"))
-        assert received[discovery.KEY][0] == bundle
-    for name, step in packing.STEPS:
-        step(body)
-        assert body[discovery.KEY][0] == bundle, name
-    assert routes.candidate_history(candidate, evidence.route_ledger)["status"] == "recorded"
-    # Newer source cannot replace this exact old snapshot after a restart.
-    runtime.project(adapter, replace(evidence, tick_id="new", route_ledger={"status": "unavailable"}))
-    archive = Archive(adapter.archive.root)
-    adapter.archive = archive
-    again, = runtime.resolve_context_refs(adapter, evidence.task_context, [selector])
-    assert again == bundle
-    corrupted = deepcopy(bundle);corrupted["rows"][0]["row"]["owned_su"] = 99
-    with pytest.raises(ValueError):
-        discovery.verify(corrupted, evidence.task_context, selector)
 
 
 def test_family_counts_use_all_routes_before_display_cap(campaign):

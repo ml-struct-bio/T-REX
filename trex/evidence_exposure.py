@@ -11,7 +11,6 @@ import hashlib
 import json
 
 from .identity import RecordRef, digest
-from .method_lookup_view import verified_lookup_row
 
 REF_FIELDS = ("archive_id", "kind", "local_id", "row_sha256")
 _MISSING = object()
@@ -32,14 +31,12 @@ def _leaves(value, prefix=""):
     return [prefix or "/"]
 
 
-def inventory(request, *, source_expansions=()):
+def inventory(request):
     """Use pack_request's effective wire view, never its uncompressed input body.
 
     Static members were already merged back at their transmitted paths by the
-    packer. Index/page summaries and exact lookup rows keep distinct semantics.
+    packer. Index summaries and full rows keep distinct semantics.
     The receipt is audit data only and must not be inserted into a model prompt.
-    Projected lookups additionally need the controller's raw source rows; a
-    display marker alone cannot establish their source binding.
     """
     body = json.loads(request["validation_payload"])
     context = body.get("task_context") or {}
@@ -100,32 +97,11 @@ def inventory(request, *, source_expansions=()):
                "local_id": projection.get("local_id"), "row_sha256": projection.get("row_sha256")}
         add(ref, f"/task_context/input_row_index/rows/{i}", "index_projection", projection,
             null_semantics=legend.get("metrics"))
-    for i, expanded in enumerate(body.get("context_expansions") or []):
-        if isinstance(expanded, dict) and isinstance(expanded.get("ref"), dict) and "row" in expanded:
-            row, ref = expanded["row"], expanded["ref"]
-            exact = digest(row) == ref.get("row_sha256")
-            verified = exact or verified_lookup_row(expanded, source_expansions) is not None
-            representation = "full_row" if exact else "row_projection" if verified else "unverified_row"
-            add(ref, f"/context_expansions/{i}/row", representation, row, exact_source_hash=exact)
-            if not verified:
-                invalid.append(f"/context_expansions/{i}")
-    for i, bundle in enumerate(body.get("context_scope_results") or []):
-        if isinstance(bundle.get("source_ref"), dict) and bundle.get("source_field") == "route_ledger":
-            add(bundle["source_ref"], f"/context_scope_results/{i}/rows", "route_history",
-                bundle.get("rows"), source_field="route_ledger",
-                source_context_sha256=bundle.get("source_context_sha256"))
-        for j, row in enumerate(bundle.get("rows") or []):
-            if isinstance(row.get("ref"), dict) and "facts" in row:
-                add(row["ref"], f"/context_scope_results/{i}/rows/{j}/facts", "contract_projection",
-                    row["facts"], source_context_sha256=bundle.get("source_context_sha256"))
-    for i, page in enumerate(body.get("context_pages") or []):
-        if not isinstance(page, dict):
-            continue
-        source = page.get("request") or {}
-        if isinstance(source.get("ref"), dict) and "data" in page:
-            add(source["ref"], f"/context_pages/{i}/data", "field_page", page.get("data"),
-                source_field=source.get("field"), offset=source.get("offset"),
-                complete_field=page.get("complete_field"), complete_record=False)
+    # Selected-design lines with split ref parts (a whole ref object is found by the walk above).
+    from .design_examples import index_lines
+    for group, i, ref, values in index_lines((body.get("evidence") or {}).get("design_example_index")):
+        if ref is not None and not isinstance(values[0], dict):
+            add(ref, f"/evidence/design_example_index/groups/{_pointer(group)}/{i}")
     messages = request.get("messages", [{"role": "user", "content": request["payload"]}])
     receipt = {"schema": "trex.evidence-exposure.v1", "snapshot_id": context.get("snapshot_id"),
                "source": request.get("exposure_source", "final_packed_effective_view"),

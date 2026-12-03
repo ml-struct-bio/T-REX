@@ -129,15 +129,7 @@ def archive_uuid(root: Path, *, create: bool = False) -> str:
 class ContextIntegrityError(ValueError):
     """A bound context or evidence snapshot failed its archive/hash binding.
 
-    Never a model-recoverable lookup refusal: the role call ends on every profile.
-    """
-
-
-class SnapshotReadError(OSError):
-    """A storage error (not a missing file) while reading a bound evidence snapshot.
-
-    Says nothing about the snapshot's content: the role call ends, never as a model-visible
-    lookup refusal, and the controller retries the planning tick like any other tick error.
+    Never model-recoverable: the role call ends on every profile.
     """
 
 
@@ -162,7 +154,7 @@ class RecordRef:
 
     @classmethod
     def from_json(cls, value: Any, field: str = "Typed record ref") -> "RecordRef":
-        """Untrusted JSON (model output, lookup requests): an exact typed ref or ValueError.
+        """Untrusted JSON (model output): an exact typed ref or ValueError.
 
         The error names ``field`` and what is wrong (type, missing or unexpected
         members), never Python's call text, so a model can correct its next output."""
@@ -205,7 +197,7 @@ def validated_snapshot_id(entries: list[tuple[RecordRef, dict]], *, _owned_rows=
 
 
 class EvidenceSnapshot:
-    """Own verified row copies for subsequent exact-reference lookups."""
+    """Own verified row copies for subsequent exact-reference resolution."""
     def __init__(self, entries: list[tuple[RecordRef, dict]]):
         self._rows = {}
         self.snapshot_id = validated_snapshot_id(entries, _owned_rows=self._rows)

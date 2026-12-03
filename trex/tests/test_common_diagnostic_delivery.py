@@ -1,4 +1,4 @@
-"""Common initial delivery, exact optional diagnostic lookup, and config-owned goals."""
+"""Common initial delivery, exact archived diagnostics, and config-owned goals."""
 from copy import deepcopy
 from dataclasses import replace
 from importlib.resources import files
@@ -27,35 +27,60 @@ def test_full_diagnostics_are_not_an_initial_profile_specific_suffix(profile,mon
 
 
 @pytest.mark.parametrize('bridge',['canonical_af2_target_aligned','canonical_af2_binder_aligned'],indirect=True)
-def test_more_than_sixteen_stats_can_be_paged_without_missing_fields(campaign):
+def test_more_than_sixteen_stats_survive_in_the_frozen_summary(campaign):
     from trex.tests.fixtures.planner_parsing import _empty_evidence
     from trex.tests.fixtures.diagnostic_flow_e2e import _prepared_diagnostics
     stats={f'custom_metric_{i:02}':DiagnosticMetricStat(float(i),None,None,{'custom':1}) for i in range(25)}
     base=replace(_empty_evidence(),diagnostic_metric_stats=stats)
     adapter,evidence,_=_prepared_diagnostics(campaign,[], 'twenty-five-diagnostic-metrics', evidence=base)
     context=evidence.task_context;ref=context['summary_ref']
-    full,=runtime.resolve_context_refs(adapter,context,[ref])
-    assert full['row']['diagnostic_metric_stats']==to_jsonable(stats)
-    first,=runtime.resolve_context_refs(adapter,context,[{'ref':ref,'field':'diagnostic_metric_stats','offset':0,'limit':16}])
-    second,=runtime.resolve_context_refs(adapter,context,[{'ref':ref,'field':'diagnostic_metric_stats','offset':16,'limit':16}])
-    # Assertions use the existing page wire format, not a second statistics owner.
-    assert first['request']['ref']==ref and second['request']['ref']==ref
-    assert first['total_items']==25 and second['total_items']==25
-    assert first['next_offset']==16 and second['next_offset'] is None
-    assert len(first['data'])==16 and len(second['data'])==9
+    row=runtime.load_snapshot(adapter,context['snapshot_id']).resolve(runtime.RecordRef(**ref))
+    assert row['diagnostic_metric_stats']==to_jsonable(stats)
+    # What each role is actually sent: in the modern (structural_campaign) view every frozen metric
+    # appears in the compact table with the frozen row's exact values (no cap); the target-frame
+    # view carries no diagnostic distribution in either form.
+    from unittest.mock import Mock
+    from trex import planner, supervisor
+    from trex.campaign_profiles import modern_reasoning
+    from trex.evidence.diagnostic_summary import table_metrics
+    from trex.tests.fixtures.planner_reply import planner_reply
+    from trex.tests.fixtures.role_dialogue import reply
+    frozen=row['diagnostic_metric_stats']
+    for role,module in (('planner',planner),('supervisor',supervisor)):
+        sent=[]
+        def respond(messages,**kwargs):
+            sent.append(json.loads(messages[0]['content'])['evidence'])
+            decision={'abstain':True,'confidence':.7,'rationale':'Read the presented diagnostic facts.'}
+            if role=='planner':
+                return reply(planner_reply(**decision))
+            return reply({**decision,'mode_mixture':{'exploit':0,'rescue':0,'explore':1},
+                          'candidate_decisions':[],'actions':[]})
+        client=Mock();client.chat.side_effect=respond
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(module,'create_client',lambda *a,**kw:client)
+            out=(planner.call_planner(evidence,[],[],tick_id_int=1) if role=='planner'
+                 else supervisor.call_supervisor(evidence,[],[]))
+        assert out.valid,out.fail_reason
+        shown,=sent
+        assert 'diagnostic_metric_stats' not in shown
+        if not modern_reasoning():
+            assert 'diagnostic_metric_table' not in shown
+            continue
+        table=shown['diagnostic_metric_table']
+        assert table_metrics(table)=={name:[stat['p25_raw'],stat['median_raw'],stat['p75_raw']]
+                                      for name,stat in frozen.items()}
+        group,=table['groups']
+        assert group['source_families']=={'custom':1} and group['n']==1
 
 
 @pytest.mark.parametrize('role',['planner','supervisor'])
 @pytest.mark.parametrize('profile',['target_frame_campaign', 'structural_campaign'])
-def test_shared_diagnostic_lookup_hint_is_present_once(role,profile,monkeypatch):
+def test_shared_diagnostic_hint_is_present_once(role,profile,monkeypatch):
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE',profile)
     prompt=campaign_contract.system_prompt(role)
-    hint=text('evidence.diagnostic_lookup').strip()
+    hint=text('evidence.diagnostic_guidance').strip()
     assert prompt.count(hint)==1
-    assert 'prefer its field page through summary_ref' in hint
-    assert '"diagnostic_metric_stats" or ["independent_evaluations", "protocols"]' in hint
-    assert 'Read the full summary when broader context is needed.' in hint
-    assert text('evidence.target_diagnostic_lookup').strip() not in prompt
+    assert text('evidence.target_diagnostic_guidance').strip() not in prompt
     assert text('evidence.ph_diagnostics').strip() not in prompt
     assert text('evidence.mouse_diagnostics').strip() not in prompt
     assert 'Independent evaluations are sequence- and protocol-specific diagnostics' in hint

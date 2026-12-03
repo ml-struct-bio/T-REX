@@ -39,10 +39,10 @@ After this selection, opt-in shared_evidence may share identical surviving
 description text through a direct description_text_ref. This is a
 lossless text representation, not an additional dropping tier: the literal source
 and each record's identity/status/reference_origin stay in the same input. Raw
-lookup rows are excluded; sharing never increases the request size.
+dependency evidence rows are excluded; sharing never increases the request size.
 The same final-view pass may move exact bins present on every surviving row into
 the existing input_row_coverage.common_bins. Its explicit scope excludes index
-and lookup rows; differing/missing values remain inline. No packing tier or
+and dependency evidence rows; differing/missing values remain inline. No packing tier or
 evidence selection changes, and the final request must become smaller.
 
 ``LAST_RESORT`` holds two steps outside the table for the case where the
@@ -174,16 +174,8 @@ POLICY = (
          "fit. This per-tier budget check is recorded in layout.diagnostic_navigation.",
          recover="existing evidence and task_context source fields; diagnostic_view.SOURCES",
          recomputed=True),
-    _keep("context_expansions", "Lookup rows, frozen and hash-checked: packing never alters them."),
-    _keep("context_pages", "Lookup pages, frozen and hash-checked: packing never alters them."),
     _keep("context_dependency_evidence", "Bounded contract components from the frozen context; a new role decision is required."),
-    _keep("context_scope_results", "Verified bounded discovery bundles; same lookup budget as refs/pages."),
-    _keep("context_structure_summaries", "Structure summaries of requested result refs (archived AF2 "
-          "output, hash-checked); same lookup budget as refs/pages."),
-    _keep("task_context.context_scope_lookup", "Optional shared route lookup and typed parent discovery contract; no execution authority."),
     _keep("task_context.reference_profile", "Optional independently versioned reference transport."),
-    _keep("context_lookup_rounds_remaining", "The model's remaining lookup budget."),
-    _keep("context_lookup_refused", "Typed refusal receipts (A1); the model corrects its next request from them."),
     _keep("available_families_this_cluster", "Executable families on this cluster; an action naming any other "
                                              "family is rejected.", roles=("planner",)),
     _keep("question", "The role instruction of a fixed qualification probe."),
@@ -195,10 +187,10 @@ POLICY = (
     _keep("task_context.output_profile", "Versioned wire output and deterministic display-field adaptation contract."),
     _keep("task_context.lineage_return_summaries", "Shared returns of displayed roots; original receipts remain queryable."),
     _keep("task_context.goal_table_legend", "Exact goal table decoding; no source facts inferred."),
-    _keep("task_context.goal_detail_selection", "Representative-detail counts and lookup/missingness scope; not an execution policy."),
+    _keep("task_context.goal_detail_selection", "Representative-detail counts and missingness scope; not an execution policy."),
     _keep("task_context.parent_history_coverage", "Scope and completeness of execution history; absence is not never tried."),
     _keep("task_context.archive_id", "Archive identity; every subject_ref and citation carries it."),
-    _keep("task_context.snapshot_id", "Binds every lookup and decision to this frozen snapshot."),
+    _keep("task_context.snapshot_id", "Binds every decision to this frozen snapshot."),
     _keep("task_context.ledger_revision", "Ledger revision the decision is taken against."),
     _keep("task_context.ledger_sha256", "Frozen ledger hash."),
     _keep("task_context.context_sha256", "Frozen context hash."),
@@ -281,7 +273,7 @@ POLICY = (
               (34, "8 row stubs", "row_stubs_8"),
               (42, "6 core row stubs plus every protected row", "core_task_context"),
               (44, "1 core row stub plus every protected row", "core_minimum")],
-             grows=True, recover="input_row_coverage.index_ref pages every row",
+             grows=True, recover="input_row_coverage.index_ref names every row",
              notes="The row counts above are the cap on NON-protected rows. An "
                    "active_question_dependency row survives every declared tier, core_minimum and "
                    "core_emergency included; if the protected set alone does not fit, the call fails as "
@@ -291,13 +283,13 @@ POLICY = (
                    "in full, and are reduced after the static block (tier 19), never before it"),
     _compact("task_context.input_row_index", "Structural: the rows not transmitted in full, in priority order, as exact "
                                              "entries (ref parts, generating family, class, canonical strict "
-                                             "metrics) the model can request by ref.",
+                                             "metrics) the model can cite by ref.",
              [(20, "rows demoted by priority_rows_8 enter at the front; entries beyond the cap leave from the "
                    "tail and are counted in not_listed", "priority_rows_8"),
               (21, "rows demoted by priority_rows_0 enter at the front; same cap", "priority_rows_0"),
               (41, "16 entries (tail removed, counted)", "row_index_16"),
               (44, "4 entries (tail removed, counted)", "core_minimum")],
-             grows=False, recover="task_context.presentation.context_indexes.input_rows pages every row",
+             grows=False, recover="task_context.presentation.context_indexes.input_rows names every row",
              notes="bounded by row_priority.INDEX_CAP (24), never by the archive; the legend travels in the "
                    "system prompt STATIC CONTEXT block"),
     _compact("task_context.batch_conditions", "The original decision conditions of the shown rows' batches, once "
@@ -310,7 +302,7 @@ POLICY = (
               (34, "the batches of the 8 row stubs", "row_stubs_8"),
               (42, "the batches of the core row stubs", "core_task_context"),
               (44, "the batches of the core_minimum rows", "core_minimum")],
-             grows=False, recover="task_context.presentation.context_indexes.input_rows / the full row lookup",
+             grows=False, recover="task_context.presentation.context_indexes.input_rows",
              notes="bounded by the shown input_rows, never by the archive; the emergency step keeps it with "
                    "input_rows (EMERGENCY_CONTRACT)"),
     _keep("task_context.input_row_coverage", "shown/total/index_ref: tells the model what it is not seeing.",
@@ -375,18 +367,18 @@ POLICY = (
               (42, "2 core receipts (code, clipped reason, detail_ref)", "core_task_context"),
               (44, "1 core receipt", "core_minimum")],
              grows=True, recover="each receipt's detail_ref"),
-    _compact("task_context.detail_refs", "Requestable refs. Not the archive-linear enumeration -- the "
+    _compact("task_context.detail_refs", "Citable refs. Not the archive-linear enumeration -- the "
                                          "transmitted list is the load-bearing refs only (summary_ref, the context "
                                          "indexes, the static refs, the shown input rows, and the dependencies of "
                                          "open questions, unfinished paired comparisons, retained episodes and "
-                                         "rejection receipts). The census and the paging route for everything else "
-                                         "are presentation.detail_ref_catalog.",
+                                         "rejection receipts). The census of everything else "
+                                         "is presentation.detail_ref_catalog.",
              [(6, "summary_ref only", "detail_catalog"),
               (42, "summary_ref only", "core_task_context")],
-             grows=False, recover="context_indexes.* page every member; any shown ref is still valid",
+             grows=False, recover="context_indexes.* name every member; any shown ref is still valid",
              notes="bounded by the declared CAPS/LIMITS of the collections it serves, not by archive size; "
-                   "presentation.detail_ref_catalog states total/by_kind/by_family and how to obtain an "
-                   "unshown ref (row_sha256 cannot be constructed, only copied or paged)"),
+                   "presentation.detail_ref_catalog states total/by_kind/by_family (row_sha256 cannot be "
+                   "constructed, only copied)"),
     _compact("task_context.decision_focus", "What changed since the previous decision, and what is affordable.",
              [(5, "added/changed refs dropped, counts kept", "focus_refs"),
               (42, "core: bottlenecks capped, resources, change counts, affordable options, and the "
@@ -394,8 +386,7 @@ POLICY = (
                    "their obligation, one rule line)", "core_task_context")],
              grows=True, recover="context_indexes.input_rows",
              notes="evidence_readiness survives into the core: it states the per-launch "
-                   "evaluation obligation the system prompt summarises, and the core is entered on "
-                   "every granted lookup"),
+                   "evaluation obligation the system prompt summarises"),
     _compact("task_context.supply_signals", "Measured root/near-miss supply (PH supply where the campaign runs a "
              "pH lane); the main allocation signal.",
              [(42, "core: measured values flattened, per-axis n_failing and min_gap only", "core_task_context")],
@@ -427,6 +418,15 @@ POLICY = (
     _compact("evidence.diagnostic_metric_stats", "Observed method diagnostic distributions; raw units, no SU credit.",
              [(1, "newest 4", "evidence_summaries_4"), (3, "counts only", "evidence_summaries_0"),
               (38, "dropped from the core", "core_evidence")], grows=True, recover="summary_ref"),
+    # Compact forms of the two collections above (modern-reasoning view), small and bounded.
+    _keep("evidence.diagnostic_metric_table",
+          "Every observed method diagnostic distribution as [p25, median, p75], grouped by source families with n; "
+          "exact archived values, raw units, no SU credit. Bounded by the enabled families' metric names.",
+          notes="kept in the core"),
+    _keep("evidence.design_example_index",
+          "One line per selected design (lifetime best, lifetime near-miss, recent pattern): exact result ref, "
+          "generating family, selection ranks, the three strict metrics and the dominant deficit axis. Bounded "
+          "by the selection limits.", notes="kept in the core"),
     # Preserve whole-archive totals and the bounded union of execution examples.
     _keep("evidence.execution_realization",
           "Existing dispatch history and per-family recorded starts, whole-history failure categories, "
@@ -504,7 +504,7 @@ POLICY = (
           notes="kept in the core"),
     # `core_evidence` replaces this block with the two lines the core needs
     # (full_summary_ref and statistics_scope), so it is not KEEP either.
-    _keep("evidence.full_summary_ref", "Core EvidenceSummary lookup identity, carried from presentation."),
+    _keep("evidence.full_summary_ref", "Core EvidenceSummary identity, carried from presentation."),
     _compact("evidence.presentation", "Evidence presentation receipt, including full_summary_ref.",
              [(38, "core: full_summary_ref and statistics_scope carried beside the statistics", "core_evidence")],
              recover="evidence.full_summary_ref is the same ref; the rest is in the EvidenceSummary row"),

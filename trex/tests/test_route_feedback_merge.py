@@ -1,12 +1,11 @@
-"""Joined feedback survives exact storage, paging, display and independent packing."""
+"""Joined feedback survives exact storage, display and independent packing."""
 from copy import deepcopy
 from dataclasses import replace
 
 import pytest
 from trex import planner
 from trex.archive import Archive
-from trex.identity import RecordRef, digest
-from trex.evidence_pages import project_page, verify_page
+from trex.identity import digest
 from trex.route_feedback import attach_feedback, bounded_routes, feedback_rows, project_rows, value_rows
 from trex.schemas import EvidenceSummary, RouteValueSummary, to_jsonable
 from trex.tests.fixtures.planner_parsing import _empty_evidence
@@ -43,12 +42,8 @@ def test_exact_join_scopes_and_archive_hash_survive(tmp_path):
     archive.append(evidence)
     loaded, = Archive(archive.root).iter_records(EvidenceSummary)
     assert loaded == evidence and to_jsonable(loaded) == raw
-    reference = RecordRef("00000000-0000-4000-8000-000000000001", "evidence", evidence.tick_id, digest(raw)).to_dict()
-    request = {"ref": reference, "field": "route_values", "offset": 0, "limit": 1}
-    page = project_page(digest("snapshot"), request, raw)
-    verify_page(page, digest("snapshot"), request)
-    assert page["data"][0]["config_delta"] == {"beam_width": 16}
-    assert page["data"][0]["feedback"]["representative_failure_ids"] == ["R-fail"]
+    assert raw["route_values"][0]["config_delta"] == {"beam_width": 16}
+    assert raw["route_values"][0]["feedback"]["representative_failure_ids"] == ["R-fail"]
     assert (values, selected) == before
 
 
@@ -115,7 +110,8 @@ def test_actual_role_source_binding_and_goal_table_keep_nested_feedback(campaign
     evidence = replace(evidence, route_values=joined, task_context={})
     context = runtime.project(adapter, evidence, slots=2)
     evidence = replace(evidence, task_context=context)
-    resolved, = runtime.resolve_context_refs(adapter, context, [context["summary_ref"]])
+    resolved = {"row": runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(
+        runtime.RecordRef(**context["summary_ref"]))}
     assert digest(resolved["row"]) == context["summary_ref"]["row_sha256"]
     assert resolved["row"]["route_values"] == to_jsonable(joined)
     assert "strategy_feedback" not in resolved["row"]

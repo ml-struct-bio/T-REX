@@ -256,8 +256,6 @@ def _validate_schema(obj: dict, known_candidate_ids: set[str], *,
 def _validate_schema_impl(obj: dict, known_candidate_ids: set[str], *, allowed_evidence_refs: set[str] | None=None, candidate_by_id: dict[str, ActionCandidate] | None=None, hypothesis_by_id: dict[str, HypothesisCard] | None=None, defer_action_shapes: bool=False, allow_rank_gaps: bool=False, require_explicit_trace: bool=False, standby_candidate_ids=()) -> tuple[bool, str]:
     from . import campaign_contract
     from .execution.control_actions import validate_shape, validate_resource_increment
-    if 'needs_context_refs' in obj or 'needs_context_pages' in obj:
-        return (False, 'context_request_requires_bounded_lookup_not_action_repair')
     if not isinstance(obj.get('actions'), list) or len(obj['actions']) > 32:
         return (False, 'actions_must_be_bounded_list')
     for (action_index, action) in enumerate(obj['actions']):
@@ -315,7 +313,7 @@ def _validate_schema_impl(obj: dict, known_candidate_ids: set[str], *, allowed_e
     return (True, '')
 
 
-def _independent_decisions(obj, known_ids, *, payload, allowed_refs, candidate_by_id, hypothesis_by_id, source_expansions=(), current_time_unix=None):
+def _independent_decisions(obj, known_ids, *, payload, allowed_refs, candidate_by_id, hypothesis_by_id, current_time_unix=None):
     """Reject only invalid choices; never complete fields or renumber accepted ranks.
 
     Actions retain their raw form for the existing transactional per-action validator.
@@ -340,8 +338,7 @@ def _independent_decisions(obj, known_ids, *, payload, allowed_refs, candidate_b
     kept, invalid, drops, rejected = [], [], [], []
     for index, original in enumerate(decisions):
         cited, local_drops, local_rejected = _drop_invalid_decision_citations(
-            {**outside, "actions": [], "candidate_decisions": [original]}, payload, allowed_refs,
-            source_expansions=source_expansions)
+            {**outside, "actions": [], "candidate_decisions": [original]}, payload, allowed_refs)
         drops.extend({**row, "decision_index": index} for row in local_drops)
         rejected.extend({**row, "decision_index": index} for row in local_rejected)
         if local_rejected:
@@ -363,7 +360,7 @@ def _independent_decisions(obj, known_ids, *, payload, allowed_refs, candidate_b
         if ok and decision["global_rank"] > len(decisions):
             ok, reason = False, "noncontiguous_global_rank"
         if ok and normalize_input_references(
-                decision, payload, allowed_refs, source_expansions=source_expansions)[2]:
+                decision, payload, allowed_refs)[2]:
             ok, reason = False, "unresolved_input_evidence_refs"
         if ok:
             kept.append(decision)
@@ -391,7 +388,7 @@ def _materialize_decisions(obj: dict) -> list[CandidateDecision]:
 # ---------------------------------------------------------------------------
 
 
-def _drop_invalid_decision_citations(obj: dict, payload: str, allowed_refs: set[str], *, source_expansions=()):
+def _drop_invalid_decision_citations(obj: dict, payload: str, allowed_refs: set[str]):
     """Drop only invalid citation strings from Supervisor decisions.
 
     A decision left with no valid citation, or citing an unresolved typed ref (typed refs
@@ -404,7 +401,7 @@ def _drop_invalid_decision_citations(obj: dict, payload: str, allowed_refs: set[
     if not isinstance(decisions, list):
         return obj, [], []
     outside = {k: v for k, v in obj.items() if k != "candidate_decisions"}
-    if normalize_input_references(outside, payload, allowed_refs, source_expansions=source_expansions)[2]:
+    if normalize_input_references(outside, payload, allowed_refs)[2]:
         return obj, [], []
     kept, drops, rejected = [], [], []
     for index, decision in enumerate(decisions):
@@ -416,7 +413,7 @@ def _drop_invalid_decision_citations(obj: dict, payload: str, allowed_refs: set[
         for ref in refs:
             probe = {"candidate_id": decision.get("candidate_id"), "evidence_refs": [ref]}
             fixed, _, invalid = normalize_input_references(
-                probe, payload, allowed_refs, source_expansions=source_expansions)
+                probe, payload, allowed_refs)
             value = fixed["evidence_refs"][0] if fixed["evidence_refs"] else ref
             typed = isinstance(ref, dict) or (isinstance(ref, str) and ref.lstrip().startswith("{"))
             if invalid or not _evidence_ref_allowed(value, allowed_refs):
@@ -459,7 +456,6 @@ def call_supervisor(
     *,
     cfg: SupervisorCallConfig | None = None,
     selector_context: dict[str, Any] | None = None,
-    context_resolver=None,
     shared_context=None,
     source_hypotheses: list[HypothesisCard] | None = None,
     observation_inputs=None,
@@ -479,12 +475,7 @@ def call_supervisor(
         **({"planner_assessment": planner_assessment} if planner_assessment else {}),
         **({"observation_inputs": observation_inputs} if observation_inputs else {}),
     )
-    from .evidence_refs import lookup_sources
-    lookup_context = shared_context if shared_context is not None else {}
-    citation_input = user_payload
-
-    def citation_sources():
-        return lookup_sources(citation_input, lookup_context)
+    role_context = shared_context if shared_context is not None else {}
 
     # Bound call latency so a timeout returns to deterministic fallback.
 
@@ -500,7 +491,7 @@ def call_supervisor(
     try:
         from .campaign_profiles import goal_profile
         goal_profile()  # profile validation (inside the call's error handling)
-        from .llm.lookup_dialogue import chat
+        from .llm.role_dialogue import chat
         def complete_response(obj, payload):
             from .evidence_refs import prompt_reference_roots
             from .llm.response_objects import validate_in_input
@@ -509,12 +500,11 @@ def call_supervisor(
             return validate_in_input(obj, payload, refs,
                 lambda candidate: _validate_schema(candidate, known_ids, allowed_evidence_refs=refs,
                     candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
-                    standby_candidate_ids=standby_view(evidence.task_context)["candidate_ids"]),
-                source_expansions=citation_sources())
+                    standby_candidate_ids=standby_view(evidence.task_context)["candidate_ids"]))
         resp, user_payload = chat(evidence=evidence, user_payload=user_payload,
             system_prompt=system_prompt, cfg=cfg, create_client=create_client,
-            parse_json=_extract_json, resolver=context_resolver, role="supervisor", candidates=candidates,
-            shared_context=lookup_context, validate_response=complete_response,
+            parse_json=_extract_json, role="supervisor", candidates=candidates,
+            shared_context=role_context, validate_response=complete_response,
             source_hypotheses=source_index)
         input_audit = resp.usage["input_artifact"]
     except Exception as exc:  # noqa: BLE001
@@ -560,7 +550,7 @@ def call_supervisor(
     allowed_refs.update(prompt_reference_roots(user_payload))
     obj, audit, (ok, why) = _independent_decisions(obj, known_ids, payload=user_payload,
         allowed_refs=allowed_refs, candidate_by_id=candidate_by_id, hypothesis_by_id=hypothesis_by_id,
-        source_expansions=citation_sources(), current_time_unix=evidence.task_context.get("current_time_unix"))
+        current_time_unix=evidence.task_context.get("current_time_unix"))
     resp.usage.update({k: v for k, v in audit.items() if v})
 
     if not ok:

@@ -63,7 +63,7 @@ OMITTED_SUM_COLUMNS = ("finals", "unique_sequences", "canonical_evaluation_admit
 #: for the report and left out of the LLM view.
 REPORT_ONLY_SIGNALS = ("circuit_breaker_would_trip", "no_yield_window_exceeded")
 OMITTED_MEANING = ("sums over the routes below the cap (lowest by the order); every route, these included, is in the "
-                   "archived evidence row (task_context.summary_ref, field route_ledger), reachable by exact lookup")
+                   "archived evidence row (task_context.summary_ref, field route_ledger)")
 
 
 #: Columnar rows (one list per route, values in this order) keep the ledger within ~8 KB.

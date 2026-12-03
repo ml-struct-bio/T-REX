@@ -22,7 +22,7 @@ from trex.execution_diagnostics import with_failure_counts
 from trex.schemas import EvidenceSummary, ResultRecord
 from trex.tests.fixtures.campaign_control import campaign, bridge
 from trex.tests.fixtures.target_neutral_campaign import target_campaign
-from trex.tests.fixtures.lookup_dialogue import reply
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.controller_integration_failure_reproductions import record, slot_at
 from trex.tests.fixtures.event_driven_controller import _record_frozen_runtime
 from trex.tests.fixtures.failure_evidence_native_launch_errors import event

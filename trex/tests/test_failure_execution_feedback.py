@@ -1,7 +1,7 @@
 """Exact worker failures and settings survive storage and ordinary role inputs.
 
-Workers and providers are synthetic. Archive writing, summary reduction, snapshot
-lookup and role-input construction are real. These tests do not qualify a native
+Workers and providers are synthetic. Archive writing, summary reduction, frozen
+snapshot rows and role-input construction are real. These tests do not qualify a native
 method, target, model reasoning or the compact retention policy (tested separately).
 """
 import time
@@ -29,7 +29,7 @@ from trex.output_parsers.native_ledger import LEDGER_FILENAME, LEDGER_SCHEMA
 from trex.schemas import DispatchRecord, EvidenceSummary, ResultRecord, to_jsonable
 from trex.tests.fixtures.controller_integration_failure_reproductions import record, slot_at
 from trex.tests.fixtures.event_driven_controller import _record_frozen_runtime
-from trex.tests.fixtures.lookup_dialogue import reply
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.campaign_control import campaign, bridge
 from trex.tests.fixtures.target_neutral_campaign import target_campaign
 from trex.tests.fixtures.planner_reply import planner_reply
@@ -186,7 +186,8 @@ def test_stored_execution_scoped_failures_reach_both_roles(
         ref = item["detail_ref"]
         assert ref["archive_id"] == adapter.origin and ref["kind"] == "result"
         assert ref["local_id"] == source["result_id"] and ref["row_sha256"] == source["result_sha256"]
-        [resolved] = runtime.resolve_context_refs(adapter, evidence.task_context, [ref])
+        resolved = {"ref": ref, "row": runtime.load_snapshot(adapter, evidence.task_context["snapshot_id"]).resolve(
+            runtime.RecordRef(**ref))}
         assert resolved["ref"] == ref
         assert digest(resolved["row"]) == ref["row_sha256"]
         recorded_config = resolved["row"]["bins"].get("effective_launch_config")

@@ -5,7 +5,6 @@ import json
 import pytest
 
 from trex.identity import digest
-from trex.method_lookup_view import project_expansions
 from trex.llm import context_packing as packing
 
 ORIGIN = "10000000-0000-0000-0000-000000000001"
@@ -76,27 +75,6 @@ def test_summary_kind_counts_and_design_collection_keep_exact_numbers():
     assert deepcopy(shown) == source
 
 
-def test_unknown_blobs_and_raw_lookup_rows_are_not_rewritten_by_encoder():
-    unknown = {"protocol_id": PROTOCOL, "pose_support": "support", "profile": "structural_campaign"}
-    assert json.loads(packing.encode(unknown)) == unknown
-    source = {"task_context": {"profile": "structural_campaign"}, "context_expansions": [unknown]}
-    shown = json.loads(packing.encode(source))
-    assert shown["task_context"]["profile"] == "structural_campaign"
-    assert shown["context_expansions"] == [unknown]
-
-
-def test_hash_verified_late_observation_display_preserves_raw_reference_and_hash():
-    row = observation(); ref = {**exact_ref("receipt"), "row_sha256": digest(row)}
-    source = {"context_expansions": [{"ref": ref, "row": row}]}; original = deepcopy(source)
-    shown = project_expansions(source)
-    entry = shown["context_expansions"][0]
-    assert entry["ref"] == ref
-    assert entry["row"]["protocol_id"] == PUBLIC_PROTOCOL
-    assert entry["row"]["canonical_evaluation_ref"] == row["canonical_evaluation_ref"]
-    assert entry["row_projection"]["source_row_sha256"] == digest(row)
-    assert source == original and project_expansions(shown) == shown
-
-
 @pytest.mark.parametrize("role", ["planner", "supervisor"])
 def test_public_profile_does_not_change_private_packing_or_numeric_refs(role):
     source = {"task_context": {"profile": "structural_campaign", "summary_ref": exact_ref("evidence"),
@@ -136,30 +114,6 @@ def test_static_hash_and_transmitted_hash_bind_exact_public_json():
     assert request["receipt"]["transmitted_sha256"] == digest(shown)
     assert packing.request_bytes(request["system"], request["payload"]) == request["receipt"]["request_bytes"]
     assert "unavailable_observation_protocols" not in json.loads(request["validation_payload"])["task_context"]
-
-
-@pytest.mark.parametrize("valid", [True, False])
-def test_observation_protocol_page_binds_source_page_and_preserves_state(valid):
-    from trex.evidence_pages import project_page, verify_page
-    row = {"observation_protocols": {PROTOCOL: {"kind": "complex_prediction", "executable": False,
-                                               "reason": "missing_backend"}}}
-    request = {"ref": {**exact_ref("receipt"), "row_sha256": digest(row)},
-               "field": "observation_protocols", "offset": 0, "limit": 1}
-    snapshot = digest("current snapshot")
-    page = project_page(snapshot, request, row)
-    original = deepcopy((row, request))
-    if not valid:
-        page["data"][PROTOCOL]["executable"] = True
-        with pytest.raises(ValueError, match="payload hash"):
-            verify_page(page, snapshot, request)
-    else:
-        verify_page(page, snapshot, request)
-        assert page["data"] == row["observation_protocols"]
-        assert page["request"] == request and page["complete_record"] is False
-        assert page["page_sha256"] == digest({k: v for k, v in page.items() if k != "page_sha256"})
-    assert (row, request) == original
-
-
 
 
 def test_af2_scoring_preset_namespace_is_distinct_from_observation_kind():

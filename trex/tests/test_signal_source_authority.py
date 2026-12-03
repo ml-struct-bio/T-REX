@@ -119,9 +119,9 @@ def test_presented_exact_source_evidence_remains_a_valid_citation(monkeypatch, r
     (wires, allowed_sets) = ([], [])
     original_normalize = evidence_refs.normalize_input_references
 
-    def observed_normalize(response, prompt, allowed, *, source_expansions=()):
+    def observed_normalize(response, prompt, allowed):
         allowed_sets.append(set(allowed))
-        return original_normalize(response, prompt, allowed, source_expansions=source_expansions)
+        return original_normalize(response, prompt, allowed)
     monkeypatch.setattr(evidence_refs, 'normalize_input_references', observed_normalize)
 
     def chat(messages, **kwargs):

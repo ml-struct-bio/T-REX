@@ -77,7 +77,7 @@ def test_actual_committed_episode_lookup_and_rebuild(campaign):
     episode = prompt_view(context)["decision_episode_memory"]["items"][0]
     assert episode["status"] == "unresolved"
     assert episode["detail_ref"] in prompt_view(context)["detail_refs"]
-    resolved = runtime.resolve_context_refs(adapter, context, [episode["detail_ref"]])[0]["row"]
+    resolved = runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(runtime.RecordRef(**episode["detail_ref"]))
     assert resolved["source_decision"]["approved_candidate_ids"] == [candidate.candidate_id]
     assert runtime.project(adapter, evidence)["decision_episode_memory"] == context["decision_episode_memory"]
 

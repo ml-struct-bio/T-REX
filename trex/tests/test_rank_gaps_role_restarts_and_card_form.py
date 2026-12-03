@@ -2,7 +2,7 @@
 
 A deferral closes its own rank gap; a Supervisor whose response could not be accepted does
 not restart a valid Planner; the core card form keeps this tick's question and conditions;
-an admission refusal is an unsent input and lookup refs use the one typed-ref rule; a record
+an admission refusal is an unsent input; a record
 from another node has one verdict; assessment evidence refs use the typed-ref rule too.
 """
 import copy
@@ -14,12 +14,12 @@ from unittest.mock import MagicMock
 from trex import controller, decision_dependencies, planner
 from trex.execution import cutoff
 from trex.execution.provider_budget import ProviderAdmissionDenied
-from trex.llm import lookup_dialogue as dialogue
+from trex.llm import role_dialogue as dialogue
 from trex.llm import context_packing as cp
 from trex.llm import call_outcome
 from trex.llm.call_outcome import call_failure_reason, classify_call
 from trex.proton import preparation
-from trex.tests.fixtures.lookup_dialogue import reply, request
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.campaign_control import bridge, campaign
 from trex.tests.test_simple_controller_preparation_liveness import _charge, _entry, _launched_then_restarted, _stop
 from trex.tests.fixtures.simple_controller_role_time import _supervise
@@ -47,7 +47,7 @@ def test_a_model_written_rank_gap_is_not_repaired():
     obj = {'candidate_decisions': _decisions(1, 3)}
     out = decision_dependencies.defer(obj, {'proposals': [{'proposal': 'candidate_decisions:0', 'eligible': False}]})
     assert [d['global_rank'] for d in out['candidate_decisions']] == [3], "the validator still sees the model's gap"
-RESPONSE_KINDS = ['cli_turn_contract', 'context_ceiling', 'context_lookup_budget_exhausted', 'empty_response', 'refusal', 'truncation']
+RESPONSE_KINDS = ['cli_turn_contract', 'context_ceiling', 'empty_response', 'refusal', 'truncation']
 
 def test_the_response_failure_set_is_the_decided_one():
     assert getattr(call_outcome, 'RESPONSE_FAILURES', None) == set(RESPONSE_KINDS)
@@ -91,31 +91,43 @@ def _denied(attempts):
     error.__cause__ = ProviderAdmissionDenied('Frozen provider call ceiling reached', reason='attempt_limit')
     return error
 
-@pytest.mark.parametrize('case', ['first_input', 'after_sent_input', 'retry_denied', 'attempts_unknown'])
+@pytest.mark.parametrize('case', ['first_input', 'retry_denied', 'attempts_unknown'])
 def test_only_a_refusal_with_zero_attempts_is_an_unsent_input(campaign, monkeypatch, tmp_path, case):
     """A retry refused after an attempt keeps
     that request as the attempted input; so does a refusal that reports no attempt count."""
-    from functools import partial
-    from trex.execution import campaign_runtime as runtime
     (adapter, evidence) = campaign
     monkeypatch.setattr(dialogue, '_recovering', lambda : True)
     monkeypatch.setenv('TREX_LLM_AUDIT_DIR', str(tmp_path / 'inputs'))
-    refused = _denied({'first_input': 0, 'after_sent_input': 0, 'retry_denied': 1, 'attempts_unknown': None}[case])
+    refused = _denied({'first_input': 0, 'retry_denied': 1, 'attempts_unknown': None}[case])
     client = MagicMock()
-    client.chat.side_effect = [reply(request(evidence)), refused] if case == 'after_sent_input' else [refused]
+    client.chat.side_effect = [refused]
     with pytest.raises(dialogue.ContextRequestError, match='ClaudeCLIError') as caught:
-        dialogue.chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, [], []), system_prompt=planner.planner_system_prompt(), cfg=planner.PlannerCallConfig(), create_client=lambda *a, **k: client, parse_json=planner._extract_json, resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
+        dialogue.chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, [], []), system_prompt=planner.planner_system_prompt(), cfg=planner.PlannerCallConfig(), create_client=lambda *a, **k: client, parse_json=planner._extract_json)
     usage = caught.value.usage
-    if case == 'after_sent_input':
-        sent = usage['context_calls'][-1]
-        for key in ('input_artifact', 'unpacked_input_artifact', 'context_packing'):
-            assert usage.get(key) == sent.get(key)
-        assert usage['input_artifact'] != usage['unsent_input_artifact']
-    elif case == 'first_input':
+    if case == 'first_input':
         assert usage['unsent_input_artifact']['sha256']
         assert 'input_artifact' not in usage and 'context_packing' not in usage
     else:
         assert usage['input_artifact']['sha256'] and 'unsent_input_artifact' not in usage
+
+# REWRITE alternative of (4)-46[after_sent_input]: a refusal after a sent input, the second input
+# being the dependency re-decision.
+def test_a_refusal_after_a_sent_input_keeps_the_sent_wire(campaign, monkeypatch, tmp_path):
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+    monkeypatch.setenv('TREX_LLM_AUDIT_DIR', str(tmp_path / 'inputs'))
+
+    def second(clock, evidence, blocked):
+        raise _denied(0)
+
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, second)
+    assert client.chat.call_count == 2
+    assert out.usage['dependency_deferrals']['reason'] == 'redecision_provider_budget_exhausted'
+    assert out.usage['dependency_redecision_admission']['status'] == 'not_admitted'
+    sent, = out.usage['context_calls']
+    for key in ('input_artifact', 'unpacked_input_artifact', 'context_packing'):
+        assert out.usage.get(key) == sent.get(key)
+    # A refused re-decision with zero attempts records no attempted input and no unsent artifact.
+    assert 'unsent_input_artifact' not in out.usage
 
 @pytest.mark.parametrize('attempts', [0, 1, None], ids=['refused_before_attempt', 'retry_refused_after_attempt', 'attempts_not_reported'])
 def test_a_refused_redecision_keeps_its_attempt_on_record(campaign, monkeypatch, attempts):
@@ -148,13 +160,6 @@ def test_a_refused_redecision_keeps_its_attempt_on_record(campaign, monkeypatch,
     if attempts:
         assert calls[1]['raw_response'] is None and calls[1]['input_artifact'] != calls[0]['input_artifact']
     assert out.usage['input_artifact'] == calls[0]['input_artifact'], 'the decision stays bound to its own input'
-
-def test_lookup_refs_use_the_one_typed_ref_rule():
-    with pytest.raises(ValueError) as caught:
-        dialogue._lookup_identity('needs_context_refs', {'local_id': 'x'}, 'refs[0]')
-    assert 'refs[0] must have exactly' in str(caught.value) and '__init__' not in str(caught.value)
-    with pytest.raises(ValueError, match='refs\\[1\\] must be a typed ref object'):
-        dialogue._lookup_identity(dialogue.STRUCTURE_REQUEST, ['x'], 'refs[1]')
 
 def test_a_record_from_another_node_has_one_verdict(tmp_path, monkeypatch):
     (adapter, job_id, proc) = _launched_then_restarted(tmp_path, monkeypatch)

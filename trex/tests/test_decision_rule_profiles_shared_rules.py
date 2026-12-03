@@ -212,7 +212,7 @@ def test_partial_result_records_receipts_without_reinvocation(campaign, structur
 def _plan(monkeypatch, evidence, cards):
     from unittest.mock import MagicMock
     from trex import planner
-    from trex.tests.fixtures.lookup_dialogue import reply
+    from trex.tests.fixtures.role_dialogue import reply
     client = MagicMock()
     client.chat.return_value = reply({'abstain': False, 'confidence': 0.7, 'cards': cards, 'rationale': 'fixture'})
     monkeypatch.setattr(planner, 'create_client', lambda *a, **kw: client)

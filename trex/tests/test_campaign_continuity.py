@@ -1,6 +1,5 @@
-"""A campaign keeps its GPUs working through LLM health stops, transient snapshot read errors and
-crashes hours apart (controller._check_llm_health, resolve_context_refs, the launch restart loop)."""
-import errno
+"""A campaign keeps its GPUs working through LLM health stops and
+crashes hours apart (controller._check_llm_health, the launch restart loop)."""
 import os
 import subprocess
 import time
@@ -8,9 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from trex.execution import campaign_runtime as runtime
 from trex.controller import _check_llm_health
-from trex.identity import ContextIntegrityError, SnapshotReadError, digest
 
 
 def _loop(guards, tmp_path):
@@ -52,27 +49,6 @@ def test_outside_adaptive_mode_the_health_stop_still_propagates(tmp_path):
 
     with pytest.raises(ContextHealthStop):
         _check_llm_health(_loop([Failing()], tmp_path), SimpleNamespace(adaptive=False))
-
-
-def _context():
-    context = {"archive_id": "archive-a", "snapshot_id": "0" * 64, "x": 1}
-    context["context_sha256"] = digest({k: v for k, v in context.items() if k != "context_sha256"})
-    return context
-
-
-def test_a_storage_read_error_on_the_bound_snapshot_is_retried_not_an_integrity_stop(monkeypatch):
-    def unreadable(adapter, snapshot_id):
-        raise OSError(errno.EIO, "Input/output error")
-
-    monkeypatch.setattr(runtime, "load_snapshot", unreadable)
-    adapter = SimpleNamespace(origin="archive-a")
-    ref = {"archive_id": "archive-a", "kind": "result", "local_id": "r", "row_sha256": "1" * 64}
-    with pytest.raises(OSError) as raised:
-        runtime.resolve_context_refs(adapter, _context(), [ref])
-    assert not isinstance(raised.value, ContextIntegrityError) and isinstance(raised.value, SnapshotReadError)
-    monkeypatch.setattr(runtime, "load_snapshot", lambda adapter, snapshot_id: (_ for _ in ()).throw(ValueError("bad JSON")))
-    with pytest.raises(ContextIntegrityError, match="snapshot unreadable"):
-        runtime.resolve_context_refs(adapter, _context(), [ref])
 
 
 def _restart(tmp_path, exits, **env_extra):

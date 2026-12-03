@@ -114,27 +114,6 @@ def test_numeric_prose_citations_do_not_turn_a_whole_object_into_an_array(prefix
     obj = {'cards': []}
     assert select(prefix + json.dumps(obj) + suffix, role='planner', validate=lambda x: True)[0] == obj
 
-def test_shared_full_row_is_not_queried_or_inserted_twice(campaign, monkeypatch):
-    from functools import partial
-    from trex import planner, supervisor
-    from trex.execution import campaign_runtime as runtime
-    from trex.llm import lookup_dialogue
-    from trex.tests.fixtures.lookup_dialogue import request, reply, final_card
-    (adapter, ev) = campaign
-    monkeypatch.setattr(lookup_dialogue, '_recovering', lambda : True)
-    resolver = partial(runtime.resolve_context_refs, adapter, ev.task_context)
-    (shared, planned, reviewed) = ({}, MagicMock(), MagicMock())
-    planned.chat.side_effect = [reply(request(ev)), reply(final_card(ev))]
-    monkeypatch.setattr(planner, 'create_client', lambda *a, **k: planned)
-    assert planner.call_planner(ev, [], [], tick_id_int=1, context_resolver=resolver, shared_context=shared).valid
-    reviewed.chat.side_effect = [reply(request(ev)), reply({'abstain': True, 'candidate_decisions': [], 'actions': [], 'rationale': 'Use the row already supplied.'})]
-    monkeypatch.setattr(supervisor, 'create_client', lambda *a, **k: reviewed)
-    out = supervisor.call_supervisor(ev, [], [], context_resolver=resolver, shared_context=shared)
-    assert out.valid, out.fail_reason
-    actual = json.loads(reviewed.chat.call_args_list[1].args[0][0]['content'])
-    assert len(actual['context_expansions']) == 1
-    assert out.usage['context_lookup_refusals'][0]['reason_code'] == 'repeated_request'
-
 def test_preparation_charges_actual_cpu_work_when_core_gpu_is_committed(tmp_path):
     from trex.tests.fixtures.simple_controller_goal_budget import shared_ledger
     from trex.tests.fixtures.sequence_tranches import reserve

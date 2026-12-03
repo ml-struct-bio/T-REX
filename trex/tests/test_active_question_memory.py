@@ -35,7 +35,7 @@ def test_comparator_and_question_survive_catalog_pressure(campaign):
     shown = next(r for r in view['input_rows'] if r['ref']['local_id'] == original.result_id)
     assert shown['display_reason'] == 'active_question_dependency' and shown['metrics'] == original.metrics
     assert question['detail_ref'] in view['detail_refs'] and shown['ref'] in view['detail_refs']
-    details = runtime.resolve_context_refs(adapter, context, [question['detail_ref']])
+    details = [{'row': runtime.load_snapshot(adapter, context['snapshot_id']).resolve(runtime.RecordRef(**question['detail_ref']))}]
     assert details[0]['row']['description'] == hypothesis.description
     assert not {'claim','rationale','decision_question','status','ttl_ticks'} & details[0]['row'].keys()
     assert runtime.project(adapter, evidence)['active_question_memory'] == context['active_question_memory']

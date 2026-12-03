@@ -4,13 +4,12 @@ from __future__ import annotations
 from trex.tests.fixtures.archive_views import append_all
 import json
 from dataclasses import replace
-from functools import partial
 from unittest.mock import Mock
 from trex import planner, supervisor
 from trex.execution import campaign_runtime as runtime
 from trex.identity import digest
 from trex.tests.fixtures.campaign_control import campaign
-from trex.tests.fixtures.lookup_dialogue import reply
+from trex.tests.fixtures.role_dialogue import reply
 from trex.evidence_reducer import reduce_evidence
 from trex.schemas import ResultRecord
 from trex.tests.fixtures.planner_reply import planner_reply
@@ -44,21 +43,17 @@ def _verify_role_diagnostic_lookup(adapter, evidence, role, monkeypatch, verify,
     refs = [summary_ref, *extra_refs]
     original = {path: path.read_bytes() for path in (adapter.archive.root / 'result_records.jsonl',
                                                    adapter.archive.root / 'evidence_summaries.jsonl')}
+    snapshot = runtime.load_snapshot(adapter, context['snapshot_id'])
+    rows = {ref['local_id']: snapshot.resolve(runtime.RecordRef(**ref)) for ref in refs}
+    assert all(digest(rows[ref['local_id']]) == ref['row_sha256'] for ref in refs)
+    verify(rows)
     client = Mock()
     def respond(messages, **kwargs):
         sent = json.loads(messages[0]['content'])
-        expansions = sent.get('context_expansions')
-        if not expansions:
-            assert 'diagnostic_metric_stats' not in sent['evidence']
-            assert sent['evidence']['presentation']['full_summary_ref'] == summary_ref
-            return reply({'snapshot_id': context['snapshot_id'], 'needs_context_refs': refs,
-                          'rationale': 'Inspect exact diagnostic facts and their result provenance'})
-        assert [item['ref'] for item in expansions] == refs
-        assert all(digest(item['row']) == item['ref']['row_sha256'] for item in expansions)
-        rows = {item['ref']['local_id']: item['row'] for item in expansions}
-        verify(rows)
+        assert 'diagnostic_metric_stats' not in sent['evidence']
+        assert sent['evidence']['presentation']['full_summary_ref'] == summary_ref
         decision = {'abstain': True, 'confidence': .7,
-                    'rationale': 'Read the requested diagnostic facts; further model evidence is needed.'}
+                    'rationale': 'Read the presented diagnostic facts; further model evidence is needed.'}
         if role == 'planner':
             decision = planner_reply(**decision)
         else:
@@ -68,11 +63,10 @@ def _verify_role_diagnostic_lookup(adapter, evidence, role, monkeypatch, verify,
     client.chat.side_effect = respond
     module = planner if role == 'planner' else supervisor
     monkeypatch.setattr(module, 'create_client', lambda *args, **kwargs: client)
-    resolver = partial(runtime.resolve_context_refs, adapter, context)
     if role == 'planner':
-        output = planner.call_planner(evidence, [], [], tick_id_int=1, context_resolver=resolver)
+        output = planner.call_planner(evidence, [], [], tick_id_int=1)
     else:
-        output = supervisor.call_supervisor(evidence, [], [], context_resolver=resolver)
+        output = supervisor.call_supervisor(evidence, [], [])
     assert output.valid, output.fail_reason
-    assert client.chat.call_count == 2
+    assert client.chat.call_count == 1
     assert {path: path.read_bytes() for path in original} == original

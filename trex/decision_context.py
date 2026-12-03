@@ -5,8 +5,8 @@ an omitted record is neither a failed design nor permission to execute a method.
 
 Every collection has a hard presentation cap. Protected (active)
 items may exceed the 16-row history cap but never these caps; every
-omitted member stays reachable through ``task_context.context_indexes`` (immutable,
-hash-bound snapshot rows paged with ``needs_context_pages``). Numbers are never
+omitted member is listed in ``task_context.context_indexes`` (immutable,
+hash-bound snapshot rows). Numbers are never
 rounded or truncated; only free-text narrative is bounded, with an explicit marker.
 """
 from __future__ import annotations
@@ -26,9 +26,7 @@ PROFILE = "compact_decision_context"
 # target-frame value of the ``legacy`` / ``tm06_only_v1`` profiles, kept for importers; the threshold shown per run is the
 # active profile's (trex.diversity_profile.su_tm_threshold).
 TM06_THRESHOLD = 0.6
-LIMITS = {"input_rows": 16, "detail_refs": 128, "collection_rows": 16,
-          "max_lookup_rounds": 2, "max_refs_per_lookup": 4,
-          "max_expanded_bytes": 65536}
+LIMITS = {"input_rows": 16, "detail_refs": 128, "collection_rows": 16}
 # Hard presentation caps; omitted members are counted and pageable.
 CAPS = {"protected_input_rows": 32, "episodes": 24, "episode_refs": 2, "questions": 16,
         "question_dependencies": 2, "paired_groups_protected": 4, "paired_groups_recent": 4, "arm_mutations": 8,
@@ -109,10 +107,20 @@ RECENT_WINDOW_COUNTS = (("near_miss_rows_recent", "near_miss_rows_{w}"), ("recen
 RECENT_WINDOW_NAMES = tuple(new for _, new in RECENT_WINDOW_RENAMES + RECENT_WINDOW_COUNTS)
 #: Collections the modern-reasoning view leaves to the archive and the report. route_ledger is the
 #: route table and decision_episode_memory the recent history; family aggregates stay in
-#: advisory_observation_summary and novelty_credit, and single designs are reachable by lookup.
-REPORT_ONLY_COLLECTIONS = ("route_values", "recent_ticks_history", "independent_evaluations",
+#: advisory_observation_summary and novelty_credit, and full single-design rows stay in the archive
+#: (diagnostic_metric_table and design_example_index are the view's compact forms).
+REPORT_ONLY_COLLECTIONS = ("route_values", "recent_ticks_history",
                            "diagnostic_metric_stats", "advisory_prediction_designs",
                            "advisory_mouse_designs", "novelty_designs")
+#: The modern-reasoning view's compact forms of ``diagnostic_metric_stats`` and ``design_examples``.
+DIAGNOSTIC_TABLE_MEANING = ("diagnostic_metric_stats as [p25_raw, median_raw, p75_raw], raw units, grouped by the "
+                            "source_families (records each) they pool; n = records pooled; metric name = prefix + "
+                            "key. A pooled distribution, not one setting's outcome; no SU credit.")
+DESIGN_INDEX_MEANING = ("Selected design_examples, one line each under its first role; selected_as = every role -> "
+                        "rank (0 = first). Exact result ref = legend archive_id + kind + the line's local_id + "
+                        "row_sha256 (row_sha256 null: no archived ref; a ref column holds the whole ref). "
+                        "pLDDT/iPAE/binder_scRMSD as recorded (null = not recorded); dominant_deficit_axis = largest "
+                        "strict-axis gap vs the near-pass margin (null = none).")
 
 
 def _modern_view() -> bool:
@@ -152,7 +160,7 @@ def _recent_window_view(out, raw):
 
 
 def _focus_work_arguments(history, context):
-    """Keep scientific arguments inline and page launch metadata from its exact receipt."""
+    """Keep scientific arguments inline; launch metadata stays in its exact receipt."""
     receipts = {digest(ref) for ref in context.get("detail_refs", [])
                 if isinstance(ref, dict) and ref.get("kind") == "receipt"
                 and str(ref.get("local_id", "")).startswith("execution:")
@@ -283,6 +291,16 @@ def evidence_view(evidence):
     for key in ("independent_evaluations",):
         if key not in report_only:
             out[key] = bounded(raw.get(key, {}))
+    if modern:
+        # Compact forms of two archived collections, with their exact values.
+        from .evidence.diagnostic_summary import metric_table
+        from .design_examples import index_view as design_index
+        table = metric_table(raw.get("diagnostic_metric_stats"))
+        if table:
+            out["diagnostic_metric_table"] = {**table, "meaning": DIAGNOSTIC_TABLE_MEANING}
+        index = design_index(raw.get("design_examples"))
+        if index:
+            out["design_example_index"] = {**index, "meaning": DESIGN_INDEX_MEANING}
     # Cumulative advisory R/mouse evidence (trex.observations.memory). The summary is
     # bounded per kind x generating family; the design lists are already windowed per kind.
     for key in ("advisory_observation_summary", "advisory_prediction_designs", "advisory_mouse_designs"):
@@ -299,6 +317,8 @@ def evidence_view(evidence):
     out["presentation"] = {"profile": PROFILE, "numeric_rounding": False,
         "full_summary_ref": evidence.task_context.get("summary_ref"),
         "omitted_collections": ["design_examples"],
+        **({"compact_forms": {"design_example_index": "design_examples", "diagnostic_metric_table":
+                              "diagnostic_metric_stats"}} if modern else {}),
         "working_examples": "task_context.input_rows (working_examples_v2)",
         # The two statistics layers have different denominators; say which is which
         # instead of letting a recency window read as the archive.
@@ -347,7 +367,7 @@ def evidence_view(evidence):
             "SU/GPU-h, marginal_status labels). Not the campaign allocation objective; "
             "SU=0 is sparse structural feedback, not a failed route.")}),
         **({"report_only_collections": list(report_only)} if report_only else {}),
-        "omission_meaning": "Not shown; not negative evidence. Request the full summary if needed."}
+        "omission_meaning": "Not shown; not negative evidence."}
     if su_primary and not modern:
         out["presentation"]["route_values_meaning"] = (
             "Completed exact-route structural SU/cost evidence for future allocation; "
@@ -356,8 +376,7 @@ def evidence_view(evidence):
         out.pop(key, None)
     if focused_arguments:
         out["presentation"]["statistics_scope"]["execution_realization"] += (
-            " native_overrides_excerpt omits checkpoint paths and job names/IDs. "
-            "Page the entry's detail_ref at field ['configuration', 'value', 'native_overrides'] for every argument.")
+            " native_overrides_excerpt omits checkpoint paths and job names/IDs.")
     return deepcopy(out)
 
 
@@ -812,14 +831,12 @@ def hypothesis_stub(card, detail_refs=None):
 
 
 def active_hypothesis_view(cards, context):
-    """Bounded stubs of active cards; detail_ref pages the immutable full card."""
+    """Bounded stubs of active cards; detail_ref names the immutable full card."""
     detail = {q.get("hypothesis_id"): q.get("detail_ref") for q in context.get("active_question_memory", [])}
     cards = list(cards or [])
     shown = cards[-_cap(context, "active_hypotheses", "open_questions"):]
     return {"items": [hypothesis_stub(c, detail) for c in shown], "shown": len(shown), "total": len(cards),
             "omitted": len(cards) - len(shown),
-            "lookup": "Full active cards are snapshot rows: request detail_ref with needs_context_refs, or page "
-                      "task_context.context_indexes.active_questions.",
             "policy": "stub_of_each_active_card_newest_last"}
 
 
@@ -948,14 +965,12 @@ def _protected_rows(questions, episodes):
 def detail_ref_catalog(all_refs, shown_refs, rows, indexes):
     """Constant-size stand-in for the full `detail_refs` enumeration.
 
-    The catalogue's only purpose is to tell the model what it may request. Enumerating
-    it would grow the request by one entry per archived record, so the transmitted form is
-    the load-bearing refs (shown separately in ``task_context.detail_refs``) plus this
-    digest: how many refs exist, their breakdown by kind and -- for result rows -- by
-    generator family, and the exact route to the ones that were not shown. The route is a
-    page of the immutable ``context_indexes.input_rows`` row, which lists every result
+    Enumerating every ref would grow the request by one entry per archived record, so the
+    transmitted form is the load-bearing refs (shown separately in ``task_context.detail_refs``)
+    plus this digest: how many refs exist and their breakdown by kind and -- for result rows --
+    by generator family. The immutable ``context_indexes.input_rows`` row lists every result
     with its complete typed ref; a ref carries ``row_sha256`` and therefore can never be
-    constructed by the model, only copied from something it was shown or paged.
+    constructed by the model, only copied from something it was shown.
     """
     shown_keys = {digest(r) for r in shown_refs}
     by_kind, by_family = {}, {}
@@ -975,12 +990,8 @@ def detail_ref_catalog(all_refs, shown_refs, rows, indexes):
         "shown_selection": ("summary_ref, every context index, the static refs, the shown input rows, and every ref "
                             "an open question, an unfinished paired comparison, a retained decision episode or a "
                             "rejection receipt depends on"),
-        "request_omitted": ("row_sha256 cannot be invented, so an unshown ref is obtained, not constructed: page "
-                            "task_context.presentation.context_indexes.input_rows (field items) with "
-                            "needs_context_pages, then copy that member's exact ref into needs_context_refs. "
-                            "Other collections page through their own context_indexes row."),
         "index_ref": (indexes or {}).get("input_rows"),
-        "meaning": "A requestable-ref census of this snapshot, not a ranking, a shortlist or a failure list."}
+        "meaning": "A census of this snapshot's refs, not a ranking, a shortlist or a failure list."}
 
 
 def prompt_view(context):
@@ -1000,8 +1011,6 @@ def prompt_view(context):
         if isinstance(capability, dict):
             capability.pop("operator_id", None)
             capability.pop("lane_id", None)
-    from .context_discovery import legend
-    view["context_scope_lookup"] = legend(context)
     rows = view.get("input_rows", [])
     parents = view.get("parent_supply", {}).get("parents", [])
     admitted = {digest(p["ref"]) for p in parents if p.get("admission", {}).get("status") == "admissible"}
@@ -1111,15 +1120,12 @@ def prompt_view(context):
     view["active_question_coverage"] = {"shown": len(keep_q), "total": len(questions),
         "omitted": len(questions) - len(keep_q), "index_ref": indexes.get("active_questions"),
         "meaning": "Recorded questions/interpretations, not approval, execution or experimental evidence."}
-    # The catalogue's only job is to tell the model what it may request, so it does not
-    # enumerate every ref (that would add a ~206 B entry per archived record to every
-    # request). The load-bearing refs are kept -- the summary, every index, the static
-    # refs, the shown rows, and anything an open question, an unfinished paired
-    # comparison, a retained episode or a rejection receipt depends on -- and the rest is
-    # summarised by `presentation.detail_ref_catalog`, a constant-size digest plus the
-    # exact paging route (context_indexes.input_rows, field items) that returns every
-    # omitted ref with its row_sha256. A ref cannot be invented (row_sha256 is part of
-    # it), so the catalogue is paged, never constructed.
+    # The catalogue does not enumerate every ref (that would add a ~206 B entry per
+    # archived record to every request). The load-bearing refs are kept -- the summary,
+    # every index, the static refs, the shown rows, and anything an open question, an
+    # unfinished paired comparison, a retained episode or a rejection receipt depends on --
+    # and the rest is summarised by `presentation.detail_ref_catalog`, a constant-size
+    # digest. A ref cannot be invented (row_sha256 is part of it); it is only copied.
     catalog = {digest(r): r for r in [context["summary_ref"],
         *[q["detail_ref"] for q in view["active_question_memory"] if q.get("detail_ref")],
         *[e["detail_ref"] for e in episodes["items"]],
@@ -1284,22 +1290,7 @@ def prompt_view(context):
         "detail_catalog_shown": len(view["detail_refs"]), "detail_catalog_total": len(refs),
         "detail_ref_catalog": detail_ref_catalog(refs, view["detail_refs"], rows, indexes),
         "full_context_sha256": context["context_sha256"],
-        "context_indexes": indexes, "static_context_refs": context.get("static_context_refs") or {},
-        "request_shape": {"snapshot_id": context["snapshot_id"], "needs_context_refs": "1-4 exact typed refs", "rationale": "missing evidence needed"},
-        "page_request_shape": {"snapshot_id": context["snapshot_id"],
-            "needs_context_pages": [{"ref": "exact typed source ref", "field": "top-level key",
-                                     "offset": 0, "limit": 16}],
-            "rationale": "field/page needed; shared lookup budget; partial evidence"},
-        "lookup_refs": ("Any complete typed ref object shown in this view (summary_ref, detail_refs, a row ref, a "
-                        "detail_ref, geometry_ref or a context_indexes ref) can be requested. Page an index row "
-                        "(field items) to list omitted members, then request their refs."),
-        "lookup_scope": "Read existing snapshot rows only; no calculation, arbitrary file or network access."}
-    if any("proton_native_diagnostics_json" in (row.get("artifacts") or {})
-           or "proton_native_diagnostics_ref" in (row.get("bins") or {}) for row in rows):
-        view["presentation"]["proton_diagnostics_lookup"] = (
-            "Use the Proton result ref to read artifacts.proton_native_diagnostics_json. "
-            "From an AF2 result, use the exact ref in bins.proton_native_diagnostics_ref. "
-            "If the bin is omitted, look up the AF2 row first.")
+        "context_indexes": indexes, "static_context_refs": context.get("static_context_refs") or {}}
     view.pop("context_indexes", None)
     view.pop("static_context_refs", None)
     declared_policy = context.get('resolved_evaluation_policy')
@@ -1321,14 +1312,14 @@ def prompt_view(context):
 
 # ---------------------------------------------------------------------------
 # Packed core: the smallest decision view, used only when a request
-# with its lookup rows would otherwise exceed the ceiling. Every reduced member
-# keeps an exact ref (detail_ref / index_ref / static ref) for lookup.
+# would otherwise exceed the ceiling. Every reduced member
+# keeps an exact ref (detail_ref / index_ref / static ref).
 # ---------------------------------------------------------------------------
 
 CORE_CAPS = {"rows": 6, "episodes": 3, "questions": 4, "groups": 2, "plans": 4, "batches": 8, "rejections": 2,
              "reasons": 3}
 CORE_SCALARS = ("profile", "card_profile", "archive_id", "snapshot_id", "ledger_revision", "ledger_sha256",
-                "context_efficiency_profile", "output_profile", "reference_profile", "parent_history_coverage", "context_scope_lookup", "lineage_return_summaries",
+                "context_efficiency_profile", "output_profile", "reference_profile", "parent_history_coverage", "lineage_return_summaries",
                 "summary_ref", "subject_watermark", "capability_snapshot_sha256", "method_cards_sha256",
                 "dispatch_slots", "idle_worker_gpus", "standby_requested", "capacity_until_next_decision", "current_time_unix", "allocation_remaining_wall_s", "review_scope", "active_work",
                 "decision_instruction", "goal", "success_hierarchy",
@@ -1409,7 +1400,7 @@ def _core_native_parameters(params):
         enum = domain.get("enum") if isinstance(domain, dict) else None
         if name == "center_plan_id" and isinstance(enum, list) and len(enum) > MODERN_CORE_CAPS["ids"]:
             domain = {**domain, "enum": enum[-MODERN_CORE_CAPS["ids"]:], "enum_total": len(enum),
-                      "enum_complete": "page task_context.presentation.context_indexes.proton_plans (field items)"}
+                      "enum_complete": "task_context.presentation.context_indexes.proton_plans names the full archived list"}
         out[name] = domain
     return out
 
@@ -1559,7 +1550,7 @@ CORE_BELOW_OBLIGATION_IDS = 8
 def core_evidence_readiness(value, config=None):
     """Compact `decision_focus.evidence_readiness` for the packed core.
 
-    The packed core is entered on every granted ``needs_context_refs`` lookup, which is
+    The packed core is entered when the full view does not fit, which is
     exactly when the system prompt's summary of the evaluation obligation matters most.
     A bounded form is kept: the three counts, the ids of the launches still below
     their obligation (capped, with the total beside them), and one rule sentence that
@@ -1665,8 +1656,7 @@ def core_view(view, *, supervisor):
         out["decision_focus"]["affordable_options"].update(
             {k: v for k, v in (focus.get("affordable_options") or {}).items()
              if k in ("complexa_inline_evaluation_reservation_gpu_h", "complexa_inline_evaluation")})
-        # The core is entered on EVERY granted lookup, so the per-launch evidence rule
-        # must survive it. Constant size: three counts, the capped ids of the launches
+        # The per-launch evidence rule must survive the core. Constant size: three counts, the capped ids of the launches
         # still short, and one rule line.
         readiness = focus.get("evidence_readiness")
         if isinstance(readiness, dict):
@@ -1816,10 +1806,8 @@ def core_view(view, *, supervisor):
                            "full_context_sha256": presentation.get("full_context_sha256"),
                            "context_indexes": indexes, "static_context_refs": statics,
                            "meaning": ("Packed core of the same snapshot: stubs, counts and exact refs only. "
-                                       "Request detail_ref/index_ref rows for anything omitted; omitted is not "
+                                       "Omitted members keep their exact refs; omitted is not "
                                        "negative evidence.")}
-    if "proton_diagnostics_lookup" in presentation:
-        out["presentation"]["proton_diagnostics_lookup"] = presentation["proton_diagnostics_lookup"]
     if modern:
         out["presentation"]["meaning"] = (
             "Packed core of the same snapshot; omitted is not negative evidence. receipt_notes: fixed-size; "

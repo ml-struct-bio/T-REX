@@ -214,17 +214,4 @@ def test_deferred_cards_reason_lists_cards_refs_and_components():
     text = planner.deferred_cards_reason(assessment)
     assert text.startswith("cards_deferred:") and "(redecision_timeout)" in text
     assert "card[0] needs result r1: scope, execution_history" in text and "card[1]" not in text
-    # Scoped components come from the parents scope, not from the original row, and the
-    # stated request is one the scope validator accepts as written.
-    from trex import context_discovery
-    shown = json.loads(text.split("needs_context_scopes ", 1)[1].split(" | ")[0].rsplit(". Look", 1)[0])
-    assert shown == [{"collection": "parents", "where": {"local_id": "r1"}, "offset": 0, "limit": 1}]
-    assert context_discovery.validate(shown[0])["where"] == {"local_id": "r1"}
-    assert "needs_context_refs" not in text
-
-
-def test_deferred_cards_reason_sends_metrics_only_gaps_to_the_row_lookup():
-    assessment = {"proposals": [{"proposal": "cards:0", "eligible": False,
-                                 "missing": [{"ref": {"kind": "result", "local_id": "r2"}, "components": ["metrics"]}]}]}
-    text = planner.deferred_cards_reason(assessment)
-    assert "result r2: metrics -> look up with needs_context_refs" in text and "parents" not in text
+    assert "needs_context" not in text

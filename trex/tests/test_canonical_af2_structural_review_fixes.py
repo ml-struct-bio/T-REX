@@ -2,7 +2,7 @@
 
 * the Supervisor approval path (``apply_actions``) marks a Complexa launch inline: no canonical L
   is reserved or queued, its obligations close, and an SU repeat resolves its founder;
-* the packed Planner/Supervisor request and a lookup response never name the drawn model;
+* the packed Planner/Supervisor request never names the drawn model;
 * a Complexa final is its molecule's canonical primary only once, and a final without a
   complete own AF2 check is recorded as not evaluated;
 * a Proton paired arm's L, its calibration repeats and their verification use the parent's L model;
@@ -146,13 +146,12 @@ def test_a_non_inline_launch_refuses_a_final_judged_by_complexa(tmp_path, monkey
 
 # --------------------------------------------------------------------------- no model for the LLMs
 
-def test_the_packed_request_and_a_lookup_never_name_the_drawn_model(approved, monkeypatch):
-    from functools import partial
+def test_the_packed_request_never_names_the_drawn_model(approved, monkeypatch):
     from unittest.mock import MagicMock
     from trex import supervisor
     from trex.backends.complexa import canonical_af2_overrides
     from trex.execution import campaign_runtime as runtime
-    from trex.tests.fixtures.lookup_dialogue import reply, request
+    from trex.tests.fixtures.role_dialogue import reply
     built, cx, pdb, evidence = approved
     launch = {"native_overrides": [*canonical_af2_overrides(MULTIMER_MODELS.index(DRAWN)), "++run_name=x", "++seed=3"],
               "progress_protocol_id": "f" * 64, "effective_config": {"num_sequences": 2}}
@@ -166,20 +165,16 @@ def test_the_packed_request_and_a_lookup_never_name_the_drawn_model(approved, mo
     client = MagicMock()
     final = {"abstain": True, "confidence": .7, "mode_mixture": {"exploit": 0, "rescue": 0, "explore": 1},
              "candidate_decisions": [], "actions": [], "rationale": "fixture"}
-    client.chat.side_effect = [reply(request(evidence, refs=[ref])), reply(final)]
+    client.chat.side_effect = [reply(final)]
     monkeypatch.setattr(supervisor, "create_client", lambda *a, **kw: client)
-    out = supervisor.call_supervisor(evidence, [], [],
-                                     context_resolver=partial(runtime.resolve_context_refs, built, evidence.task_context))
-    assert out.valid and client.chat.call_count == 2
+    out = supervisor.call_supervisor(evidence, [], [])
+    assert out.valid and client.chat.call_count == 1
     sent = [call.args[0][-1]["content"] for call in client.chat.call_args_list]
-    looked_up = json.loads(sent[1])["context_expansions"]
-    assert looked_up and looked_up[0]["ref"] == ref and looked_up[0]["row"]["result_id"] == "r_cx"
+    sent_row = next(row for row in json.loads(sent[0])["task_context"]["input_rows"] if row["ref"] == ref)
     for text in sent:
         assert DRAWN not in text and "model_2_multimer_v3" not in text
         assert "model_nums" not in text and "af2_model" not in text
-    # The lookup keeps everything else of the row (its other bins and the rest of its launch).
-    shown = json.loads(looked_up[0]["row"]["bins"]["effective_launch_config"])
-    assert shown["native_overrides"][-2:] == ["++run_name=x", "++seed=3"] and "progress_protocol_id" not in shown
+    assert "effective_launch_config" not in (sent_row.get("bins") or {})
 
 
 def test_route_rows_of_one_setup_do_not_split_by_drawn_model(monkeypatch):

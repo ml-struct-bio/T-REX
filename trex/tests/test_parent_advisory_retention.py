@@ -142,29 +142,3 @@ def test_observation_order_duplicates_and_split_views_do_not_add_dependencies():
     shown["advisory"] = [deepcopy(other), deepcopy(row["advisory"][0]), deepcopy(other)]
     body["task_context"]["advisory_observations"]["items"] = []
     assert assessment(context, row, body)["eligible"]
-
-
-@pytest.mark.parametrize("change", ["none", "identity_only", "other_archive", "other_hash", "missing_values"])
-def test_exact_full_receipt_lookup_covers_only_values_actually_shown(change):
-    from trex.observations.memory import snapshot_row
-    context, row = source_context()
-    required = row["advisory"][0]
-    record = {"observation_id": "parent-panel", "kind": "complex_prediction", "protocol_id": required["protocol_id"],
-              "status": required["status"], "input_ref": row["ref"]}
-    receipt = {key: deepcopy(required[key]) for key in ("target_panel", "comparison", "state_failures")}
-    if change == "missing_values":
-        receipt.pop("comparison")
-    raw = snapshot_row(record, receipt)
-    ref = exact("receipt", "observation:parent-panel", raw)
-    required["detail_ref"] = deepcopy(ref)
-    shown = deepcopy(row)
-    shown.pop("advisory")
-    expansion = {"ref": deepcopy(ref), "row": raw}
-    if change == "identity_only":
-        expansion.pop("row")
-    elif change == "other_archive":
-        expansion["ref"]["archive_id"] = "22222222-2222-4222-8222-222222222222"
-    elif change == "other_hash":
-        expansion["ref"]["row_sha256"] = "f" * 64
-    body = {"task_context": {"input_rows": [shown]}, "context_expansions": [expansion]}
-    assert assessment(context, row, body)["eligible"] is (change == "none")

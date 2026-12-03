@@ -5,7 +5,7 @@ from .context_profiles import uses_evidence_links
 
 PROFILE = "exact_common_bins"
 SCOPE = ("common_bins applies to every task_context.input_rows row in this view only; "
-         "not to input_row_index, lookup rows or the whole archive. Per-row bins override it.")
+         "not to input_row_index, dependency evidence rows or the whole archive. Per-row bins override it.")
 
 
 def _encoded(value):
@@ -21,7 +21,7 @@ def compact(body):
     """Share only keys explicitly present, identical on EVERY surviving row.
 
     Called after packing. This does not alter row selection, raw rows, numeric
-    metrics, archive hashes or lookup payloads. Consumers already reconstruct
+    metrics, archive hashes or dependency evidence. Consumers already reconstruct
     scoped row bins from input_row_coverage.common_bins plus the row's bins.
     """
     context = body.get("task_context") or {}

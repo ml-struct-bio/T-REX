@@ -119,7 +119,7 @@ def test_global_and_routes_share_exact_membership_without_changing_lifetime():
 
 
 @pytest.mark.parametrize('role',['planner','supervisor'])
-def test_counts_survive_source_refresh_query_reopen_and_all_packing(ready_current_campaign,role):
+def test_counts_survive_source_refresh_reopen_and_all_packing(ready_current_campaign,role):
     adapter,evidence,hypothesis,seed=ready_current_campaign
     cases=[pair('A-old',NOW-4000,cluster='old',policy=adapter.evaluation_policy,target=adapter.target.target_id),
            pair('A-fail',NOW-30,strict=False,policy=adapter.evaluation_policy,target=adapter.target.target_id),
@@ -134,11 +134,11 @@ def test_counts_survive_source_refresh_query_reopen_and_all_packing(ready_curren
     expected=deepcopy(observed.route_ledger)
     fresh=refreshed_context(adapter,observed,classified_results=results,spawning_actions=spawning)
     assert fresh.route_ledger==expected
-    source,=runtime.resolve_context_refs(adapter,fresh.task_context,[fresh.task_context['summary_ref']])
-    assert source['row']['route_ledger']==expected
-    query={'collection':'routes','where':{'family':'complexa_beam','config':actions[0].config_delta},'offset':0,'limit':1}
-    found,=runtime.resolve_context_refs(adapter,fresh.task_context,[query])
-    assert counts(found['rows'][0]['row']['recent'])=={'evaluated':1,'strict':0,'new_su':0}
+    source=runtime.load_snapshot(adapter,fresh.task_context['snapshot_id']).resolve(runtime.RecordRef(**fresh.task_context['summary_ref']))
+    assert source['route_ledger']==expected
+    # The exact route's recent counts, read from the frozen summary row.
+    exact=routes.ledger_row(source['route_ledger'],routes.candidate_route_id(actions[0]))
+    assert counts(exact['recent'])=={'evaluated':1,'strict':0,'new_su':0}
     adapter.archive.append(fresh)
     restored,=Archive(adapter.archive.root).iter_records(EvidenceSummary)
     assert restored.route_ledger==expected

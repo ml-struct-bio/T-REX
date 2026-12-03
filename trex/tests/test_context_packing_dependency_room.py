@@ -1,4 +1,4 @@
-"""Bounded structural prompts with guaranteed room for one bounded lookup.
+"""Bounded structural prompts with room for a maximal dependency re-decision evidence block.
 
 Synthetic large-scale fixtures (trex.tests.fixtures.prompt_growth); they are
 not measurements of a production campaign, a provider token window or model quality.
@@ -15,9 +15,11 @@ from trex.identity import digest
 from trex.llm.context_packing import MAX_REQUEST_BYTES as DEFAULT_MAX_REQUEST_BYTES
 # Every fixture here is structural, so the structural ceiling and core are the bounds.
 from trex.llm.context_limits import context_limits as _structural_limits
-from trex.llm.context_packing import LOOKUP_RESERVE_BYTES, encode, lookup_cost, pack, request_bytes
-CORE_REQUEST_BYTES = _structural_limits("structural_campaign")["core_request_bytes"]
+from trex.decision_dependencies import KEY as DEPENDENCY_KEY, MAX_BYTES as DEPENDENCY_MAX_BYTES
+from trex.llm.context_packing import encode, fixed_cost, pack, request_bytes
 MAX_REQUEST_BYTES = _structural_limits("structural_campaign")["max_request_bytes"]
+#: The room the rest of a re-decision request keeps next to a maximal dependency evidence block.
+REDECISION_ROOM_BYTES = MAX_REQUEST_BYTES - DEPENDENCY_MAX_BYTES
 from trex.tests.fixtures import prompt_growth as growth
 
 SCALES = {
@@ -48,37 +50,36 @@ def role_body(role, scale, *, families_per_card=2):
     return context, body, campaign_contract.system_prompt(role)
 
 
-def max_lookup(body, system, *, paged=False):
-    """Expansion rows whose transmitted cost is just inside the lookup reserve."""
-    key = "context_pages" if paged else "context_expansions"
-    trial = {**body, key: [{"ref": {"archive_id": growth.ARCHIVE, "kind": "result", "local_id": "big",
-                                    "row_sha256": "0" * 64}, "row": {"log": "x" * 60000}}],
-             "context_lookup_rounds_remaining": 1}
-    shortfall = LOOKUP_RESERVE_BYTES - 8 - lookup_cost(trial, system)
-    trial[key][0]["row"]["log"] = "x" * (60000 + shortfall)
-    assert LOOKUP_RESERVE_BYTES - 16 <= lookup_cost(trial, system) <= LOOKUP_RESERVE_BYTES
+def max_dependency_evidence(body, system):
+    """A dependency evidence block whose transmitted cost is just inside its byte bound."""
+    trial = {**body, DEPENDENCY_KEY: {"rows": [{"ref": {"archive_id": growth.ARCHIVE, "kind": "result",
+                                                        "local_id": "big", "row_sha256": "0" * 64},
+                                                "facts": {"log": "x" * 60000}}]}}
+    shortfall = DEPENDENCY_MAX_BYTES - 8 - fixed_cost(trial, system)
+    trial[DEPENDENCY_KEY]["rows"][0]["facts"]["log"] = "x" * (60000 + shortfall)
+    assert DEPENDENCY_MAX_BYTES - 16 <= fixed_cost(trial, system) <= DEPENDENCY_MAX_BYTES
     return trial
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("scale", sorted(SCALES))
 @pytest.mark.parametrize("role", ["planner", "supervisor"])
-def test_modern_growth_fits_ceiling_with_room_for_a_full_lookup(modern, scale, role):
+def test_modern_growth_fits_ceiling_with_room_for_maximal_dependency_evidence(modern, scale, role):
     context, body, system = role_body(role, scale)
     raw = request_bytes(system, encode(body))
     payload, receipt = pack(body, system)
     # the fixture really exercises packing (the early scale fits after the block pass alone)
     assert raw > MAX_REQUEST_BYTES or (scale == "early" and receipt["blocks"]["reductions"])
     assert receipt["request_bytes"] <= MAX_REQUEST_BYTES
-    # The fully packed core leaves the whole transmitted lookup reserve free.
-    _, core = pack(body, system, max_bytes=CORE_REQUEST_BYTES)
-    assert core["request_bytes"] <= CORE_REQUEST_BYTES
-    # A maximal lookup is carried unchanged; the presentation shrinks around it.
-    expanded = max_lookup(body, system)
+    # The fully packed core leaves room for a maximal dependency evidence block.
+    _, core = pack(body, system, max_bytes=REDECISION_ROOM_BYTES)
+    assert core["request_bytes"] <= REDECISION_ROOM_BYTES
+    # Maximal dependency evidence is carried unchanged; the presentation shrinks around it.
+    expanded = max_dependency_evidence(body, system)
     payload, receipt = pack(expanded, system)
     sent = json.loads(payload)
     assert receipt["request_bytes"] <= MAX_REQUEST_BYTES
-    assert sent["context_expansions"] == expanded["context_expansions"]
+    assert sent[DEPENDENCY_KEY] == expanded[DEPENDENCY_KEY]
     assert sent["task_context"]["snapshot_id"] == context["snapshot_id"]
     assert sent["task_context"]["summary_ref"] == context["summary_ref"]
 
@@ -90,7 +91,7 @@ def test_packed_core_keeps_exact_numbers_refs_and_counts(modern, role):
     # Force the ordinary core with room for the current required Supervisor inputs.
     # This synthetic forcing budget does not alter production transport limits.
     forcing_bytes = DEFAULT_MAX_REQUEST_BYTES + (16384 if role == "supervisor" else 0)
-    payload, receipt = pack(max_lookup(body, system), system, max_bytes=forcing_bytes)
+    payload, receipt = pack(max_dependency_evidence(body, system), system, max_bytes=forcing_bytes)
     core = json.loads(payload)["task_context"]
     assert core["presentation"]["form"] == "packed_core"
     assert not core["presentation"].get("emergency")
@@ -113,11 +114,11 @@ def test_packed_core_keeps_exact_numbers_refs_and_counts(modern, role):
         {o["step"] for o in receipt["omissions"]})
 
 
-def test_supervisor_with_many_candidates_still_fits_with_reserve(modern):
+def test_supervisor_with_many_candidates_still_fits_with_dependency_room(modern):
     _, body, system = role_body("supervisor", "late", families_per_card=4)
     assert len(body["candidates"]) == 16
-    _, core = pack(body, system, max_bytes=CORE_REQUEST_BYTES)
-    assert core["request_bytes"] <= CORE_REQUEST_BYTES
+    _, core = pack(body, system, max_bytes=REDECISION_ROOM_BYTES)
+    assert core["request_bytes"] <= REDECISION_ROOM_BYTES
 
 
 def test_failure_episode_protects_only_its_failing_obligation(modern):
@@ -137,7 +138,7 @@ def test_failure_episode_protects_only_its_failing_obligation(modern):
     assert view["decision_episode_memory"]["shown"] <= CAPS["episodes"]
 
 
-def test_planner_active_cards_are_bounded_stubs_with_lookup_refs(modern):
+def test_planner_active_cards_are_bounded_stubs_with_detail_refs(modern):
     context = growth.build_context(**SCALES["mid"])
     body = json.loads(planner.build_user_prompt(growth.evidence(context), growth.active_cards(30), []))
     active = body["active_hypotheses"]
@@ -157,39 +158,59 @@ def test_unknown_mandatory_context_still_fails_closed(modern):
         pack(body, system)
 
 
-def test_lookup_reserve_is_counted_in_transmitted_bytes(modern, monkeypatch, tmp_path):
+@pytest.mark.parametrize("scale", ["mid", "late"])
+def test_a_maximal_redecision_block_is_counted_in_transmitted_bytes(modern, monkeypatch, tmp_path, scale):
+    """A real dependency re-decision through the role dialogue: the second request carries a
+    dependency evidence block at its maximal size, unchanged, and stays within the request ceiling.
+
+    Modelled on the removed lookup-reserve test: the bundle's one row carries a padded ``log``
+    fact so the block reaches its bound (as the removed test used a 50 kB row)."""
     from unittest.mock import MagicMock
+    from trex import decision_dependencies
+    from trex.context_profiles import SHARED_EVIDENCE
     from trex.llm.base import LLMResponse
-    from trex.llm.lookup_dialogue import ContextRequestError, chat
+    from trex.llm.role_dialogue import chat
+    from trex.tests.fixtures.campaign_control import card
     monkeypatch.setenv("TREX_LLM_AUDIT_DIR", str(tmp_path / "inputs"))
-    context = growth.build_context(**SCALES["mid"])
+    assert MAX_REQUEST_BYTES == 270000 and DEPENDENCY_MAX_BYTES == 65536
+    context = growth.build_context(**SCALES[scale])
+    context["context_efficiency_profile"] = SHARED_EVIDENCE
+    context["input_rows"][0]["execution_history"] = {"dispatched_batches": 3,
+                                                     "observation_status_counts": {"incomplete": 2, "pending": 1}}
+    context["parent_history_coverage"] = {"status": "partial", "missing_obligations": 1}
+    context.pop("context_sha256", None)
+    context["context_sha256"] = digest(context)
     evidence = growth.evidence(context)
     system = campaign_contract.system_prompt("planner")
-    user = planner.build_user_prompt(evidence, growth.active_cards(12), [])
-    ref = context["input_rows"][0]["ref"]
-    request = {"snapshot_id": context["snapshot_id"], "needs_context_refs": [ref], "rationale": "inspect provenance"}
-    final = {"abstain": True, "confidence": 0.1, "cards": [], "rationale": "insufficient"}
+    body = json.loads(planner.build_user_prompt(evidence, growth.active_cards(SCALES[scale]["n_cards"]), []))
+    body["task_context"]["input_rows"] = []  # the cited parent's history is not in the first view
+    body["task_context"].pop("input_row_index", None)
+    bundles = []
+    real_enrich = decision_dependencies.enrich
+
+    def enrich(*args, **kwargs):
+        enriched = real_enrich(*args, **kwargs)
+        bundle = enriched[DEPENDENCY_KEY]
+        bundle["rows"][0]["facts"]["log"] = ""
+        size = len(json.dumps(bundle, sort_keys=True).encode())  # the bound role_dialogue checks
+        bundle["rows"][0]["facts"]["log"] = "x" * (DEPENDENCY_MAX_BYTES - 8 - size)
+        bundles.append(copy.deepcopy(bundle))
+        return enriched
+
+    monkeypatch.setattr(decision_dependencies, "enrich", enrich)
     usage = {"resolved_model_status": "verified", "resolved_models": ["fixture"], "input_tokens": 1, "output_tokens": 1}
-
-    def run(row):
-        client = MagicMock()
-        client.chat.side_effect = [LLMResponse(text=json.dumps(request), usage=dict(usage)),
-                                   LLMResponse(text=json.dumps(final), usage=dict(usage))]
-        resolver = lambda refs: [{"ref": refs[0], "row": row}]
-        return client, chat(evidence=evidence, user_payload=user, system_prompt=system, cfg=planner.PlannerCallConfig(),
-                            create_client=lambda *a, **k: client, parse_json=planner._extract_json, resolver=resolver)
-
-    import trex.llm.lookup_dialogue as dialogue
-    monkeypatch.setattr(dialogue, "digest", lambda value: ref["row_sha256"] if isinstance(value, dict)
-                        and "log" in value else digest(value))
-    client, (response, sent) = run({"log": "y" * 50000})
-    assert client.chat.call_count == 2
+    first = {"abstain": False, "confidence": 0.8, "cards": [card(evidence)], "rationale": ""}
+    final = {"abstain": True, "confidence": 0.1, "cards": [], "rationale": "insufficient"}
+    client = MagicMock()
+    client.chat.side_effect = [LLMResponse(text=json.dumps(first), usage=dict(usage)),
+                               LLMResponse(text=json.dumps(final), usage=dict(usage))]
+    response, _ = chat(evidence=evidence, user_payload=json.dumps(body), system_prompt=system,
+                       cfg=planner.PlannerCallConfig(), create_client=lambda *a, **k: client,
+                       parse_json=planner._extract_json, role="planner")
+    assert client.chat.call_count == 2 and len(bundles) == 1
+    assert response.usage["context_calls"][0]["dependency_redecision_required"]
     second = client.chat.call_args_list[1]
     assert request_bytes(second.kwargs["system"], second.args[0][0]["content"]) <= MAX_REQUEST_BYTES
-    assert json.loads(sent)["context_expansions"][0]["row"]["log"] == "y" * 50000
-    # Structural: beyond the transmitted reserve the lookup is refused, typed, and the model
-    # is asked again (it decides from the presented context); the call does not fail.
-    client, (response, sent) = run({"log": "\"" * 30000})  # within 65536 raw JSON bytes, beyond the reserve
-    refusal = json.loads(sent)["context_lookup_refused"][0]
-    assert refusal["reason_code"] == "lookup_reserve_exceeded" and "transmitted lookup reserve" in refusal["reason"]
-    assert "context_expansions" not in json.loads(sent) and client.chat.call_count == 2
+    shown = json.loads(second.args[0][0]["content"])[DEPENDENCY_KEY]
+    assert shown == bundles[0], "the dependency block arrives unchanged"
+    assert DEPENDENCY_MAX_BYTES - 16 <= len(json.dumps(shown, sort_keys=True).encode()) <= DEPENDENCY_MAX_BYTES

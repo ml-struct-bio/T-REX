@@ -115,40 +115,31 @@ def test_controller_reference_origin_cannot_be_forged():
     assert audit['rejections'][0]['reason'] == 'reference_origin_is_controller_derived'
 
 
-@pytest.mark.parametrize('expanded', [False, True])
 @pytest.mark.parametrize('indent', [None, 2])
-def test_serialized_proton_ref_roundtrips_without_changing_source_hash(expanded, indent):
+def test_serialized_proton_ref_roundtrips_without_changing_source_hash(indent):
     native = RecordRef(ORIGIN, 'result', 'proton-source', digest('native row')).to_dict()
     literal = json.dumps(native, indent=indent)
     row = {'result_id': 'af2-result', 'bins': {'proton_native_diagnostics_ref': literal}}
     evaluation = RecordRef(ORIGIN, 'result', 'af2-result', digest(row)).to_dict()
-    expansion = {'ref': evaluation, 'row': row}
-    body = ({'context_expansions': [expansion]} if expanded else
-            {'task_context': {'input_rows': [{'ref': evaluation, **row}]}})
+    body = {'task_context': {'input_rows': [{'ref': evaluation, **row}]}}
     original = deepcopy(body)
     context = {'snapshot_id': digest('pointer snapshot'), 'detail_refs': [native, evaluation]}
     dialogue = AliasDialogue(context, 'planner', call_id='pointer-call')
     request = {'system': '', 'payload': json.dumps(body), 'validation_payload': json.dumps(body)}
-    sent = dialogue.encode(request, source_expansions=[expansion] if expanded else [])
+    sent = dialogue.encode(request)
     shown = json.loads(sent['payload'])
-    pointer = (shown['context_expansions'][0]['row'] if expanded else
-               shown['task_context']['input_rows'][0])['bins']['proton_native_diagnostics_ref']
+    pointer = shown['task_context']['input_rows'][0]['bins']['proton_native_diagnostics_ref']
     assert pointer == dialogue.by_ref[digest(native)]
     receipt = sent['reference_transport']
     resolved, audit = restore({'reference_view_id': receipt['reference_view_id'],
-                              'needs_context_refs': [pointer]}, receipt, role='planner')
-    assert resolved['needs_context_refs'] == [native] and audit['rejections'] == []
+                              'actions': [{'reason_refs': [pointer]}]}, receipt, role='planner')
+    assert resolved['actions'][0]['reason_refs'] == [native] and audit['rejections'] == []
     restored = json.loads(restore_input(sent['payload'], receipt))
     assert restored == original and body == original
     assert json.loads(sent['validation_payload']) == original
-    if expanded:
-        assert digest(restored['context_expansions'][0]['row']) == evaluation['row_sha256']
-        occurrences = sent['reference_transport']['manifest']['exposed'][dialogue.by_ref[digest(evaluation)]]['occurrences']
-        full_row, = [item for item in occurrences if item['representation'] == 'full_row']
-        assert full_row['exact_source_hash'] is True
-    with pytest.raises(ValueError, match='unknown_unshown_or_nonalias_reference'):
-        restore({'reference_view_id': receipt['reference_view_id'], 'needs_context_refs': [native]},
-                receipt, role='planner')
+    _, audit = restore({'reference_view_id': receipt['reference_view_id'], 'actions': [{'reason_refs': [native]}]},
+                       receipt, role='planner')
+    assert audit['rejections'] == [{'proposal': 'actions:0', 'reason': 'unknown_unshown_or_nonalias_reference'}]
     tampered = deepcopy(receipt)
     path = next(iter(tampered['manifest']['serialized_refs']))
     tampered['manifest']['serialized_refs'][path] = '{}'
@@ -179,7 +170,7 @@ def test_serialized_proton_ref_never_guesses_an_unbound_source(case):
     assert (shown if case == 'outside_bins' else shown['bins']) == container
     assert not sent['reference_transport']['manifest'].get('serialized_refs')
     assert json.loads(restore_input(sent['payload'], sent['reference_transport'])) == body
-    with pytest.raises(ValueError, match='unknown_unshown_or_nonalias_reference'):
-        restore({'reference_view_id': sent['reference_transport']['reference_view_id'],
-                 'needs_context_refs': [dialogue.by_ref[digest(native)]]},
-                sent['reference_transport'], role='planner')
+    _, audit = restore({'reference_view_id': sent['reference_transport']['reference_view_id'],
+                        'actions': [{'reason_refs': [dialogue.by_ref[digest(native)]]}]},
+                       sent['reference_transport'], role='planner')
+    assert audit['rejections'] == [{'proposal': 'actions:0', 'reason': 'unknown_unshown_or_nonalias_reference'}]

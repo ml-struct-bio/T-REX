@@ -39,6 +39,11 @@ from trex.tick.evidence_clustering import ResultClusteringResult
 from trex.tick.selection import SelectionPhaseRequest, SelectionPhaseResult
 
 
+def _frozen(adapter, context, ref):
+    """The exact archived row of ``ref`` in the context's frozen evidence snapshot."""
+    return {"ref": ref, "row": runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(runtime.RecordRef(**ref))}
+
+
 # --- retired Foldseek SU aliases and auxiliary keys -----------------------------------------
 
 TM05_ALIASES = ("strict_su_tm05_recent_count", "strict_su_tm08_delta_vs_tm05", "strict_su_tm08_split_ratio")
@@ -74,7 +79,7 @@ def test_underlying_duplicate_and_cost_facts_survive_without_boolean(
     assert body["evidence"]["strict_count"]==120 and body["evidence"]["run_su_count"]==10
     assert body["evidence"]["strict_per_su_total"]==12.
     assert body["evidence"]["foldseek_su_coverage"]==coverage
-    source,=runtime.resolve_context_refs(adapter,evidence.task_context,[evidence.task_context["summary_ref"]])
+    source=_frozen(adapter,evidence.task_context,evidence.task_context["summary_ref"])
     restored,=Archive(adapter.archive.root).iter_records(EvidenceSummary)
     raw=to_jsonable(restored)
     assert "strict_duplicate_collapse_signal" not in raw
@@ -159,7 +164,7 @@ def test_exact_binder_measurements_and_missingness_reach_both_roles_after_reopen
         view = shown[row.result_id]
         assert view["metrics"] == row.metrics
         assert view["bins"]["evaluation_status"] == row.bins["evaluation_status"]
-        source, = runtime.resolve_context_refs(adapter, evidence.task_context, [view["ref"]])
+        source = _frozen(adapter, evidence.task_context, view["ref"])
         assert source["row"] == to_jsonable(row)
         assert digest(source["row"]) == view["ref"]["row_sha256"]
     assert shown["R-measured-strict"]["structural_progress"]["status"] == "strict"
@@ -196,7 +201,7 @@ def test_current_tick_never_selects_panel_and_preserves_result_role_sources(camp
    # Each exact original result source remains independently reachable.
    for ref in capture['context']['detail_refs']:
     if ref['kind']=='result':
-     row,=runtime.resolve_context_refs(adapter,capture['context'],[ref])
+     row=_frozen(adapter,capture['context'],ref)
      assert row['row'] in before
  assert not RETIRED.intersection(f.name for f in fields(EvidenceSummary))
  assert not list(adapter.archive.iter_records(PanelSelection))
@@ -235,14 +240,11 @@ def test_current_role_views_and_exact_route_history_survive_recipe_retirement(ca
   assert exact is not None and exact['config']==candidate.config_delta
   assert exact['execution_scope']['parent_ref']==candidate.intent_contract['execution_parent_ref']
   assert routes.ledger_row(body['evidence']['route_ledger'],route_id)['config']==candidate.config_delta
-  request={'ref':context['summary_ref'],'field':'route_ledger','offset':0,'limit':1}
-  page,=runtime.resolve_context_refs(adapter,context,[request]);assert page['returned_items']==1
-  with pytest.raises(ValueError,match='absent'):
-   runtime.resolve_context_refs(adapter,context,[{**request,'field':'recipes'}])
  adapter.archive=Archive(adapter.archive.root)
  for capture in captures:
-  ref=capture['context']['summary_ref'];again,=runtime.resolve_context_refs(adapter,capture['context'],[ref])
+  ref=capture['context']['summary_ref'];again=_frozen(adapter,capture['context'],ref)
   assert again['row']==capture['source']
+  assert 'recipes' not in again['row']  # the retired field is absent from the frozen summary row
  assert [to_jsonable(r) for r in adapter.archive.iter_records(ResultRecord)]==before
 
 # --- route health --------------------------------------------------------------
@@ -307,14 +309,14 @@ def test_parent_attempt_config_and_exact_history_survive_both_role_inputs(campai
   assert 'stuck_lineage_roots' not in shown['body']['evidence']
   parent=next(r for r in context['input_rows'] if r['ref']['local_id']==candidate.parent_result_id)
   history=parent['execution_history'];assert history['approved_batches']>=1
-  ref=history['detail_ref'];stored,=runtime.resolve_context_refs(adapter,context,[ref])
+  ref=history['detail_ref'];stored=_frozen(adapter,context,ref)
   matching=[a for a in stored['row']['attempts'] if a['batch_id']==candidate.candidate_id]
   assert matching and matching[0]['config_delta']==candidate.config_delta
   assert matching[0]['parent_ref']['local_id']==candidate.parent_result_id
   assert shown['body']['evidence']['route_ledger']['routes']
   found.append((context,ref,stored))
  adapter.archive=Archive(adapter.archive.root)
- for context,ref,stored in found:assert runtime.resolve_context_refs(adapter,context,[ref])==[stored]
+ for context,ref,stored in found:assert _frozen(adapter,context,ref)==stored
  assert [to_jsonable(r) for r in adapter.archive.iter_records(ResultRecord)]==before
 
 def test_report_omits_retired_section_and_preserves_source_files(archive):

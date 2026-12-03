@@ -3,7 +3,6 @@ from trex.tests.fixtures.archive_views import append_all
 from copy import deepcopy
 from dataclasses import replace,fields
 from pathlib import Path
-from functools import partial
 import hashlib,json,os
 from unittest.mock import MagicMock
 import pytest
@@ -13,7 +12,7 @@ from trex.identity import RecordRef,digest
 from trex.schemas import EvidenceSummary,ResultRecord,to_jsonable
 from trex.tests.fixtures.campaign_control import campaign,bridge
 from trex.tests.fixtures.route_snapshot_consistency import _record_settled_parent_route
-from trex.tests.fixtures.lookup_dialogue import reply
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.reference_transport_runtime import wire_reply
 from trex.tests.fixtures.unified_target_delivery import _force_stage
 from trex.reference_transport import PROFILE
@@ -45,6 +44,11 @@ def prepare(observed,**options):
  return runtime.project_evidence(adapter,evidence,classified_results=records,slots=1,**options)
 
 
+def frozen(adapter,context,ref):
+ """The exact archived row of ref in the context's frozen evidence snapshot."""
+ return {'ref':ref,'row':runtime.load_snapshot(adapter,context['snapshot_id']).resolve(RecordRef(**ref))}
+
+
 def goals_from(context,evidence):
  parent_views=[v for p in evidence.execution_realization['work_records']['parents'].values() for v in p.get('advisory',[]) if v.get('kind')=='goal_diagnostics']
  result_views=[v for row in context['input_rows'] for v in row.get('advisory',[]) if v.get('kind')=='goal_diagnostics']
@@ -65,7 +69,7 @@ def test_retired_fields_are_gone_and_parent_values_are_single_owned(observed,mon
  assert parent_refs
  assert all(not any(v.get('kind')=='goal_diagnostics' for v in row.get('advisory',[])) for row in context['input_rows'] if digest(row['ref']) in parent_refs)
  for view in views:
-  ref=view['detail_ref'];expanded,=runtime.resolve_context_refs(adapter,context,[ref]);body=expanded['row']
+  ref=view['detail_ref'];expanded=frozen(adapter,context,ref);body=expanded['row']
   assert digest(body)==ref['row_sha256'] and body['result_ref']['local_id'] in paths
   assert body['metrics']==view['metrics'] and body['propka']['groups']==[{'position':1,'pka':6.2}]
   assert 'groups' not in view['propka'] and body['propka_artifact_sha256']
@@ -112,30 +116,27 @@ def test_failed_observations_are_not_zero_and_do_not_block_projection(observed,d
 @pytest.mark.parametrize('role',['planner','supervisor'])
 @pytest.mark.parametrize('transport',['full_refs',PROFILE])
 @pytest.mark.parametrize('packing',['full','emergency'])
-def test_role_page_lookup_and_packing_reuse_frozen_observation(observed,monkeypatch,role,transport,packing):
+def test_role_packing_reuses_frozen_observation(observed,monkeypatch,role,transport,packing):
  adapter,*_=observed;evidence=prepare(observed);context=evidence.task_context
  context['reference_profile']=transport;context['context_sha256']=digest({k:v for k,v in context.items() if k!='context_sha256'})
  evidence=replace(evidence,task_context=context);views=goals_from(context,evidence);assert views
- ref=views[0]['detail_ref'];request={'ref':ref,'field':['propka','groups'],'offset':0,'limit':16}
- original=runtime.resolve_context_refs(adapter,context,[ref])[0]
+ ref=views[0]['detail_ref']
+ original=frozen(adapter,context,ref)
  # Later sidecar changes do not rewrite this captured observation.
  for path in observed[3].values():path.with_suffix('.propka.json').write_text('{later replacement')
- assert runtime.resolve_context_refs(adapter,context,[ref])[0]==original
+ assert frozen(adapter,context,ref)==original
+ assert original['row']['propka']['groups']==[{'position':1,'pka':6.2}]  # the captured pKa groups, from the frozen row
  module=planner if role=='planner' else supervisor;_force_stage(monkeypatch,module,role,packing)
  client=MagicMock();seen=[]
  def provider(messages,**kwargs):
   body=json.loads(messages[0]['content']);seen.append(body)
   assert 'objective_diagnostics' not in json.dumps(body) and 'target_diagnostics' not in body['evidence']
   assert 'axis_stats' not in body['evidence']
-  if len(seen)==1:obj={'snapshot_id':context['snapshot_id'],'needs_context_pages':[request],'rationale':'Read the captured per-result pKa groups.'}
-  else:
-   assert body['context_pages'][0]['data']==[{'position':1,'pka':6.2}]
-   obj=planner_reply(rationale='Use the recorded observation.') if role=='planner' else {'abstain':True,'mode_mixture':{},'candidate_decisions':[],'actions':[],'rationale':'Use the recorded observation.'}
+  obj=planner_reply(rationale='Use the recorded observation.') if role=='planner' else {'abstain':True,'mode_mixture':{},'candidate_decisions':[],'actions':[],'rationale':'Use the recorded observation.'}
   return wire_reply(obj,messages,context,role) if transport==PROFILE else reply(obj)
  client.chat.side_effect=provider;monkeypatch.setattr(module,'create_client',lambda *a,**kw:client)
- resolver=partial(runtime.resolve_context_refs,adapter,context)
- out=module.call_planner(evidence,[],[],tick_id_int=1,context_resolver=resolver) if role=='planner' else module.call_supervisor(evidence,[],[],context_resolver=resolver)
- assert out.valid and (len(out.cards)==1 if role=='planner' else out.abstain) and client.chat.call_count==2,out.fail_reason
+ out=module.call_planner(evidence,[],[],tick_id_int=1) if role=='planner' else module.call_supervisor(evidence,[],[])
+ assert out.valid and (len(out.cards)==1 if role=='planner' else out.abstain) and client.chat.call_count==1,out.fail_reason
  assert out.usage['evidence_exposure']['inventory_valid']
 
 
@@ -171,23 +172,15 @@ def test_reopen_refresh_and_unselected_receipts_preserve_original_snapshot(obser
  from trex.execution.tranche_controller import TrancheController
  from trex.archive import Archive
  adapter,*_=observed;evidence=prepare(observed);context=deepcopy(evidence.task_context)
- view=goals_from(context,evidence)[0];ref=view['detail_ref'];old=runtime.resolve_context_refs(adapter,context,[ref])
+ view=goals_from(context,evidence)[0];ref=view['detail_ref'];old=frozen(adapter,context,ref)
  archive=Archive(adapter.archive.root);frozen_config=(adapter.archive.root/'tranche_controller_config.json').read_bytes()
  reopened=TrancheController(archive,target=adapter.target,target_pdb=adapter.target_pdb,config=json.loads(frozen_config))
  assert (adapter.archive.root/'tranche_controller_config.json').read_bytes()==frozen_config
- assert runtime.resolve_context_refs(reopened,context,[ref])==old
+ assert frozen(reopened,context,ref)==old
  refreshed=refreshed_context(reopened,evidence,classified_results=observed[2])
  assert goals_from(refreshed.task_context,refreshed)
- assert runtime.resolve_context_refs(reopened,context,[ref])==old
+ assert frozen(reopened,context,ref)==old
  assert refreshed.task_context['context_sha256']==digest({k:v for k,v in refreshed.task_context.items() if k!='context_sha256'})
-
-
-def test_receipt_lookup_restores_same_goal_values_for_dependency_reader(observed):
- from trex.decision_dependencies import _receipt_advisory
- adapter,*_=observed;evidence=prepare(observed)
- for view in goals_from(evidence.task_context,evidence):
-  expanded,=runtime.resolve_context_refs(adapter,evidence.task_context,[view['detail_ref']])
-  assert _receipt_advisory(expanded['ref'],expanded['row'])==view
 
 
 @pytest.mark.parametrize('damage',['metrics_not_object','non_finite','wrong_protocol'])

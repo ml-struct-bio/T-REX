@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 from trex import planner, supervisor
-from trex.tests.fixtures.lookup_dialogue import reply
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.planner_reply import planner_reply
 
 

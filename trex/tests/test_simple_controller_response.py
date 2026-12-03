@@ -41,7 +41,7 @@ def test_one_complete_whole_planner_response_is_selected(campaign, monkeypatch, 
     assert client.chat.call_count == 1 and [bad, good] == before
 
 
-@pytest.mark.parametrize("kind", ["two_valid", "two_incomplete", "lookup_and_decision", "array", "truncated_outer"])
+@pytest.mark.parametrize("kind", ["two_valid", "two_incomplete", "array", "truncated_outer"])
 def test_no_position_or_field_stitching_authority(campaign, kind):
     _, evidence = campaign
     good = final(card(evidence))
@@ -51,9 +51,7 @@ def test_no_position_or_field_stitching_authority(campaign, kind):
     if kind == "two_incomplete":
         first["cards"][0].pop("description"); second.pop("abstain")
     raw = json.dumps(first) + "\n" + json.dumps(second)
-    if kind == "lookup_and_decision":
-        raw = json.dumps({"needs_context_refs": [], "snapshot_id": "s", "rationale": "read"}) + "\n" + json.dumps(good)
-    elif kind == "array":
+    if kind == "array":
         raw = json.dumps([good])
     elif kind == "truncated_outer":
         raw = '{"cards": [' + json.dumps(good)

@@ -100,7 +100,7 @@ def test_dependencies_and_runtime_lookup_use_bare_exact_refs_not_role_wrappers(c
     assert question['comparison_refs'] == h.comparison_refs and question['description'] == DESCRIPTION
     assert not OLD & question.keys()
     assert any((row['ref'] == parent for row in prompt_view(context)['input_rows']))
-    row = runtime.resolve_context_refs(adapter, context, [question['detail_ref']])[0]['row']
+    row = runtime.load_snapshot(adapter, context['snapshot_id']).resolve(RecordRef(**question['detail_ref']))
     assert row == to_jsonable(h) and digest(row) == question['detail_ref']['row_sha256']
 
 def test_primary_role_is_not_new_observation_but_exact_question_revision_needs_review():

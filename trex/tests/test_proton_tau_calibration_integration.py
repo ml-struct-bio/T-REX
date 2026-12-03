@@ -176,30 +176,10 @@ def _project(c, monkeypatch, tick="merge_tick"):
     return runtime, replace(evidence, task_context=context), context
 
 
-def _every_lookup(runtime, adapter, context) -> list:
-    """Resolve every snapshot row (full form when it fits) and page every field of every row."""
+def _every_snapshot_row(adapter, context) -> list:
+    """Every frozen snapshot entry (exact ref and row) of the bound snapshot."""
     path = adapter.archive.root / "evidence_snapshots" / f"{context['snapshot_id']}.json"
-    out = []
-    for entry in json.loads(path.read_text())["entries"]:
-        ref, row = entry["ref"], entry["row"]
-        try:
-            out.append(runtime.resolve_context_refs(adapter, context, [ref]))
-        except ValueError as exc:
-            assert "byte limit" in str(exc)
-        for field, value in (row.items() if isinstance(row, dict) else []):
-            if not isinstance(value, (list, dict)):
-                out.append(runtime.resolve_context_refs(adapter, context, [
-                    {"ref": ref, "field": field, "offset": 0, "limit": 1}]))
-                continue
-            offset = 0
-            while True:
-                [page] = runtime.resolve_context_refs(adapter, context, [
-                    {"ref": ref, "field": field, "offset": offset, "limit": 16}])
-                out.append(page)
-                if page["next_offset"] is None:
-                    break
-                offset = page["next_offset"]
-    return out
+    return json.loads(path.read_text())["entries"]
 
 
 def _forbidden(c, state):
@@ -215,7 +195,7 @@ def _assert_absent(text, forbidden, where):
 
 
 @pytest.mark.slow
-def test_blinded_values_never_reach_prompt_lookup_episodes_archive_or_export(tmp_path, monkeypatch):
+def test_blinded_values_never_reach_prompt_snapshot_episodes_archive_or_export(tmp_path, monkeypatch):
     # A timestamp must not accidentally match a secret metric's numeric prefix.
     monkeypatch.setattr(e2e.time, "time", lambda: 1_700_000_000.0)
     c, parent, group, arms = _campaign(tmp_path, monkeypatch)
@@ -252,7 +232,7 @@ def test_blinded_values_never_reach_prompt_lookup_episodes_archive_or_export(tmp
 
     runtime, evidence, context = _project(c, monkeypatch)
     assert context["geometry_reviews"]["status"] == "measured"
-    assert "visible_lambda0_geometry_marker" in json.dumps(_every_lookup(runtime, c.controller, context))
+    assert "visible_lambda0_geometry_marker" in json.dumps(_every_snapshot_row(c.controller, context))
     _assert_absent(json.dumps(context, default=str), forbidden, "the projected decision context")
     episodes = context["decision_episode_memory"]
     assert episodes and any(e["decision_id"] == "fixture_decision" for e in episodes)
@@ -262,9 +242,9 @@ def test_blinded_values_never_reach_prompt_lookup_episodes_archive_or_export(tmp
                          ("supervisor", supervisor.build_user_prompt(evidence, [], []))):
         _assert_absent(prompt, forbidden, f"the {role} prompt")
     _assert_absent(json.dumps(core_view(view, supervisor=False), default=str), forbidden, "the packed core")
-    pages = _every_lookup(runtime, c.controller, context)
-    assert len(pages) > len(context["detail_refs"])  # every row resolved and every field paged
-    _assert_absent(json.dumps(pages, default=str), forbidden, "a snapshot lookup/page")
+    rows = _every_snapshot_row(c.controller, context)
+    assert len(rows) >= len(context["detail_refs"])  # every frozen row
+    _assert_absent(json.dumps(rows, default=str), forbidden, "a frozen snapshot row")
     indexes = context["context_indexes"]
     assert {"input_rows", "decision_episodes", "paired_proton_groups"} <= set(indexes)
     # Withheld results are counted, never valued.

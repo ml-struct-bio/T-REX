@@ -109,7 +109,7 @@ TARGET_FRAME_DETAILS = _prompt_text('campaign_contract.TARGET_FRAME_DETAILS')
 # section (the structural refs block) does not repeat it; target-frame keeps all three parts.
 EVIDENCE_RULES_HEAD = _prompt_text('campaign_contract.EVIDENCE_RULES')
 EVIDENCE_CITATIONS = _prompt_text('campaign_contract.EVIDENCE_CITATIONS')
-DIAGNOSTIC_LOOKUP_GUIDANCE = _prompt_text('evidence.diagnostic_lookup')
+DIAGNOSTIC_GUIDANCE = _prompt_text('evidence.diagnostic_guidance')
 EVIDENCE_RULES_TAIL = _prompt_text('campaign_contract.EVIDENCE_RULES_TAIL')
 EVIDENCE_RULES = EVIDENCE_RULES_HEAD + EVIDENCE_CITATIONS + EVIDENCE_RULES_TAIL
 
@@ -121,9 +121,9 @@ def diagnostic_guidance(campaign_context=None):
     """One shared generic guide plus only explicitly selected goal context."""
     from .campaign_objective import selected_goal_features
     selected = selected_goal_features(campaign_context)
-    parts = [DIAGNOSTIC_LOOKUP_GUIDANCE]
+    parts = [DIAGNOSTIC_GUIDANCE]
     if 'target_diagnostics' in selected:
-        parts.append(_prompt_text('evidence.target_diagnostic_lookup'))
+        parts.append(_prompt_text('evidence.target_diagnostic_guidance'))
     if 'ph' in selected:
         parts.append(_prompt_text('evidence.ph_diagnostics'))
     if 'mouse' in selected:
@@ -175,9 +175,9 @@ PROTOCOL_BY_GOAL = {"target_frame_campaign": "canonical_af2_target_aligned"}
 
 
 # --------------------------------------------------------------------------- structural role prompt parts
-# The citations/lookup block and both output sections of the structural role prompts
+# The citations block and both output sections of the structural role prompts
 # (``trex.structural_campaign.role_prompt``).
-REFS_AND_LOOKUP_TEMPLATE = Template(_prompt_text('campaign_contract.REFS_AND_LOOKUP_TEMPLATE'))
+REFS = _prompt_text('campaign_contract.REFS')
 
 PLANNER_OUTPUT_TEMPLATE = Template(_prompt_text('campaign_contract.PLANNER_OUTPUT_TEMPLATE'))
 

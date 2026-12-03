@@ -79,7 +79,7 @@ def test_raw_records_and_exact_summary_lookup_survive_both_roles_and_every_tier(
     evidence=replace(evidence,execution_realization=with_failure_counts({"by_family":{"complexa_beam":{"started":3}}},data))
     prepared=runtime.project_evidence(adapter,evidence,classified_results=list(adapter.archive.iter_records(ResultRecord)),spawning_actions={})
     ref=prepared.task_context["summary_ref"]
-    source,=runtime.resolve_context_refs(adapter,prepared.task_context,[ref])
+    source={"row":runtime.load_snapshot(adapter,prepared.task_context["snapshot_id"]).resolve(runtime.RecordRef(**ref))}
     expected=prepared.execution_realization["by_family"]["complexa_beam"]
     assert source["row"]["execution_realization"]["by_family"]["complexa_beam"]==expected
     assert expected["failure_categories"]=={"oom":1,"parser":1}

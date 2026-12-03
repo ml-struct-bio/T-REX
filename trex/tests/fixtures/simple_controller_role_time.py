@@ -1,12 +1,10 @@
 """Fixtures and helpers that ``test_simple_controller_role_time.py`` shares with other test modules."""
 
 import time
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from trex import supervisor
-from trex.execution import campaign_runtime as runtime
-from trex.llm import lookup_dialogue as dialogue
+from trex.llm import role_dialogue as dialogue
 from trex.tests.fixtures.campaign_control import campaign
 
 
@@ -25,7 +23,5 @@ def _supervise(campaign, monkeypatch, provider, *, pack=None, recover=True):
     client, timeouts = MagicMock(), []
     client.chat.side_effect = lambda messages, **kw: provider(clock, evidence)
     monkeypatch.setattr(supervisor, "create_client", lambda *a, **kw: timeouts.append(kw["timeout"]) or client)
-    out = supervisor.call_supervisor(evidence, [], [], cfg=supervisor.SupervisorCallConfig(timeout_s=TIMEOUT_S),
-                                     context_resolver=partial(runtime.resolve_context_refs, adapter,
-                                                              evidence.task_context))
+    out = supervisor.call_supervisor(evidence, [], [], cfg=supervisor.SupervisorCallConfig(timeout_s=TIMEOUT_S))
     return out, client, timeouts

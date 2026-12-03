@@ -1,6 +1,6 @@
 """Lossless sharing of repeated values in the current decision input only.
 
-No archive, lookup row, execution authority, scientific value or selection changes.
+No archive, dependency evidence row, execution authority, scientific value or selection changes.
 Render from the canonical input again whenever the packer changes that input.
 """
 from __future__ import annotations
@@ -117,9 +117,6 @@ def _summary_owners(body):
     evidence = body.get("evidence")
     if isinstance(evidence, dict):
         yield ("evidence",), evidence
-    for index, entry in enumerate(body.get("context_expansions") or []):
-        if isinstance(entry, dict) and isinstance(entry.get("row"), dict):
-            yield ("context_expansions", index, "row"), entry["row"]
 
 
 def _independent_failure_examples(body):
@@ -128,20 +125,6 @@ def _independent_failure_examples(body):
         for i, group in enumerate(block.get("protocols", [])):
             for j, example in enumerate((group.get("failures") or {}).get("examples", [])):
                 yield (*path, "independent_evaluations", "protocols", i, "failures", "examples", j), example
-    for index, page in enumerate(body.get("context_pages") or []):
-        request = page.get("request") or {}
-        field = request.get("field")
-        field = [field] if isinstance(field, str) else field
-        data = page.get("data")
-        if field == ["independent_evaluations"] and isinstance(data, dict):
-            groups, path = data.get("protocols", []), ("context_pages", index, "data", "protocols")
-        elif field == ["independent_evaluations", "protocols"] and isinstance(data, list):
-            groups, path = data, ("context_pages", index, "data")
-        else:
-            continue
-        for i, group in enumerate(groups):
-            for j, example in enumerate((group.get("failures") or {}).get("examples", [])):
-                yield (*path, i, "failures", "examples", j), example
 
 
 def _work_failure_examples(body):
@@ -359,7 +342,7 @@ def present(body, *, share_parents=True):
 def expand(body):
     """Return a private exact reconstruction of our known wire representation.
 
-    Never resolve lookup payloads or historical similarly named fields. Invalid
+    Never resolve dependency evidence or historical similarly named fields. Invalid
     generated aliases fail explicitly rather than inventing a value or taking a
     different candidate/route/configuration as the source.
     """

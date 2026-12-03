@@ -239,7 +239,7 @@ def _llm_call_record(
 ) -> LLMCallRecord:
     # Compatibility identity of the caller's reconstructed pre-pack text. The
     # exact wire identity is provider_usage.input_artifact.sha256 (and one per
-    # context_calls entry); these are different scopes, particularly after lookup.
+    # context_calls entry); these are different scopes, particularly after a re-decision.
     prompt_hash = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()[:16]
     usage = {**usage, "prompt_hash_scope": "reconstructed_prepack_text"}
     if attempt is not None:
@@ -414,7 +414,7 @@ def _role_rejections(adapter, evidence, sup, *, decision_id, attempt, apply, con
 
 
 def campaign_active_view(hypotheses, limit: int = 8) -> list:
-    """Show recent proposals; omitted cards remain available in exact archive lookup."""
+    """Show recent proposals; omitted cards remain exact archive rows."""
     key = lambda card: (card.tick_created, card.hypothesis_id)
     shown = sorted(hypotheses, key=key, reverse=True)[:limit]
     return sorted(shown, key=key)
@@ -891,7 +891,7 @@ def run_live_tick(
         from dataclasses import replace
         from functools import partial
         from .execution.tranche_controller import active as active_tranches
-        from .execution.campaign_runtime import project_evidence, resolve_context_refs
+        from .execution.campaign_runtime import project_evidence
         from .execution import control_actions as rejections
         from .execution.provider_budget import reinvocation_allowed
         if cfg.unified_reasoner:
@@ -925,12 +925,10 @@ def run_live_tick(
         role_cycles = {}  # One deadline per role, including refresh and semantic rewrite.
 
         def bind_roles(current):
-            # Bounded lookups resolve against the exact context each role call receives.
-            resolver = partial(resolve_context_refs, adapter, current.task_context)
             shared = shared_contexts.setdefault(current.task_context['context_sha256'], {})
             shared['role_cycles'] = role_cycles
-            return (partial(call_planner, context_resolver=resolver, shared_context=shared),
-                    partial(call_supervisor, context_resolver=resolver, shared_context=shared))
+            return (partial(call_planner, shared_context=shared),
+                    partial(call_supervisor, shared_context=shared))
 
         def refresh(current):
             return rejections.refreshed_context(adapter, current, classified_results=all_results, spawning_actions=spawning,

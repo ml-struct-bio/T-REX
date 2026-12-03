@@ -13,7 +13,7 @@ from trex.evidence_refs import normalize_input_references
 from trex.identity import digest
 from trex.llm import retention_policy as rp
 from trex.llm import row_priority as prio
-from trex.llm.context_packing import (CORE_REQUEST_BYTES, MAX_REQUEST_BYTES, STATIC_KEY, STEPS, pack, pack_request,
+from trex.llm.context_packing import (MAX_REQUEST_BYTES, STATIC_KEY, STEPS, pack, pack_request,
                                       request_bytes)
 from trex.structural_progress import progress
 from trex.tests.fixtures import prompt_growth as growth
@@ -198,8 +198,6 @@ def test_index_entries_are_exact_and_carry_canonical_metrics_only(modern):
     entry = prio.index_entry(_row("x", 88.123456789, 0.2345678, 1.6789), "near_miss")
     assert entry == ["x", digest("x"), "pxdesign", "near_miss", 88.123456789, 0.2345678, 1.6789, None]
     assert prio.index_entry(_native("n"), "newest")[4:] == [None, None, None, None]
-    legend = prio.index_legend("a")
-    assert str(LIMITS["max_refs_per_lookup"]) in legend["lookup"] and "no other key" in legend["lookup"]
 
 
 @pytest.mark.slow
@@ -271,6 +269,6 @@ def test_the_static_block_is_the_same_for_planning_and_control_reviews(modern):
     planning, base = role_body("supervisor", SMALL)
     review, _ = role_body("supervisor", SMALL, mutate=control)
     assert planning["task_context"]["action_schema"] != review["task_context"]["action_schema"]
-    for budget in (10 ** 7, CORE_REQUEST_BYTES):
+    for budget in (10 ** 7, 97600):  # unbounded and a forcing budget that packs to the core
         assert pack_request(planning, base, max_bytes=budget)["system"] == pack_request(review, base,
                                                                                          max_bytes=budget)["system"]

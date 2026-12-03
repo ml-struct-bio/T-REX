@@ -184,9 +184,8 @@ def test_shared_lineage_summary_survives_actual_packed_role_input(monkeypatch, r
 from trex.tests.fixtures.campaign_control import campaign, bridge  # noqa: E402,F401
 
 
-def test_projection_lookup_and_refresh(campaign, monkeypatch):
+def test_projection_receipt_and_refresh(campaign, monkeypatch):
     from trex.execution import campaign_runtime as runtime, control_actions
-    from trex.context_discovery import resolve
     adapter, evidence = campaign
     from trex.tests.fixtures.structural_goal import structural_goal
     structural_goal(monkeypatch, adapter.target.target_id)
@@ -202,13 +201,13 @@ def test_projection_lookup_and_refresh(campaign, monkeypatch):
     row = ctx['input_rows'][0]
     assert row['lineage_returns']['root_ref'] == refs[root].to_dict()
     receipt_ref = row['lineage_returns']['detail_ref']
-    looked = runtime.resolve_context_refs(adapter, ctx, [receipt_ref])
-    assert looked
+    looked = runtime.load_snapshot(adapter, ctx['snapshot_id']).resolve(RecordRef(**receipt_ref))
+    assert looked and digest(looked) == receipt_ref['row_sha256']
+    # The role's lineage summary is the frozen receipt row's values.
+    shown = ('root_ref', 'total', 'recent', 'recent_batch_ids', 'cohorts_without_ordering_time')
+    assert {k: looked[k] for k in shown} == {k: row['lineage_returns'][k] for k in shown}
     ctx['context_efficiency_profile'] = 'shared_evidence'
     ctx['context_sha256'] = digest({k: v for k, v in ctx.items() if k != 'context_sha256'})
-    bundle = resolve({'collection': 'parents', 'where': {'local_id': root}, 'offset': 0, 'limit': 1},
-                     ctx, runtime.load_snapshot(adapter, ctx['snapshot_id']))
-    assert bundle['rows'][0]['lineage_returns'] == row['lineage_returns']
     fresh = control_actions.refreshed_context(adapter, replace(evidence, task_context=ctx),
                                              classified_results=records, spawning_actions={})
     assert fresh.task_context['input_rows'][0]['lineage_returns'] == row['lineage_returns']

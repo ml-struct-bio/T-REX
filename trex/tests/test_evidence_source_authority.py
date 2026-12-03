@@ -120,9 +120,9 @@ def test_unshown_unknown_citation_is_rejected_and_never_added_to_allowlist(monke
     wire_client(monkeypatch, [bad, clean], wire)
     normalize = evidence_refs.normalize_input_references
 
-    def observed(response, prompt, allowed, *, source_expansions=()):
+    def observed(response, prompt, allowed):
         allowed_sets.append(set(allowed))
-        return normalize(response, prompt, allowed, source_expansions=source_expansions)
+        return normalize(response, prompt, allowed)
     monkeypatch.setattr(evidence_refs, 'normalize_input_references', observed)
     result = supervisor.call_supervisor(evidence, [authority], [candidate], cfg=supervisor.SupervisorCallConfig(model='evidence-authority',  max_retries=0), source_hypotheses=[source, authority])
     assert result.valid, result.fail_reason

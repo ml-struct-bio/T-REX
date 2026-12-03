@@ -169,7 +169,7 @@ def test_scientific_tail_default_explicit_and_request_replay(eight_campaign,requ
 @pytest.mark.parametrize('role',['planner','supervisor'])
 def test_real_role_call_receives_configured_prompt(eight_campaign,monkeypatch,role):
     from trex import planner, supervisor
-    from trex.llm import lookup_dialogue
+    from trex.llm import role_dialogue
     from trex.llm.base import LLMResponse
     _,evidence=eight_campaign
     calls=[]
@@ -177,7 +177,7 @@ def test_real_role_call_receives_configured_prompt(eight_campaign,monkeypatch,ro
         calls.append(kwargs['system_prompt'])
         return LLMResponse(text=json.dumps({'abstain':True,'confidence':.4,'rationale':'fixture',
             'cards':[],'candidate_decisions':[],'mode_mixture':{'exploit':1.,'rescue':0.,'explore':0.}}),usage={}),kwargs['user_payload']
-    monkeypatch.setattr(lookup_dialogue,'chat',chat)
+    monkeypatch.setattr(role_dialogue,'chat',chat)
     if role=='planner': planner.call_planner(evidence,[],[],tick_id_int=1)
     else: supervisor.call_supervisor(evidence,[],[])
     assert calls and all('min(8,' in s and 'normally +8' in s for s in calls)

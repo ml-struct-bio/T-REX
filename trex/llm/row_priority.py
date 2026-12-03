@@ -33,7 +33,7 @@ rewards nothing.
 The full view shows the head of the order as full rows; the next rows travel in
 ``task_context.input_row_index`` -- one compact entry per row (exact ref parts, the
 generating family, the class and the three exact strict metrics) -- so a row the
-packer demotes is still named, with its numbers, and can be requested by ref.
+packer demotes is still named, with its numbers and exact ref.
 """
 from __future__ import annotations
 
@@ -232,17 +232,11 @@ def index_entry(row, cls) -> list:
 
 
 def index_legend(archive_id) -> dict:
-    """Constant per archive: how to read an entry and turn it into a lookup ref."""
-    from ..decision_context import LIMITS
+    """Constant per archive: how to read an entry and cite it as an exact ref."""
     return {"columns": list(INDEX_COLUMNS), "archive_id": archive_id, "kind": "result",
             "metrics": "exact canonical L values; null = the row has no complete canonical L",
-            "route_id": "exact requested generator setup in evidence.route_ledger; null = no generator-route link; consult the full row for role and provenance; omitted routes can be looked up by route_id",
-            "order": "priority: " + ", ".join(CLASSES) + "; entries are rows not sent in full",
-            "lookup": (f"To read up to {LIMITS['max_refs_per_lookup']} entries in full, reply with ONLY "
-                       "{\"snapshot_id\": <task_context.snapshot_id>, \"needs_context_refs\": [{\"archive_id\": "
-                       "<archive_id>, \"kind\": \"result\", \"local_id\": <local_id>, \"row_sha256\": "
-                       "<row_sha256>}], \"rationale\": \"...\"} -- no other key; a decision carrying "
-                       "needs_context_refs is refused as malformed.")}
+            "route_id": "exact requested generator setup in evidence.route_ledger; null = no generator-route link; consult the full row for role and provenance",
+            "order": "priority: " + ", ".join(CLASSES) + "; entries are rows not sent in full"}
 
 
 def selection_receipt(rows, dependencies, chosen, *, admitted=frozenset(), full_row_cap=None, diverse=False) -> dict:
@@ -275,8 +269,8 @@ def index_view(archive_id, rest, *, diverse=False) -> dict:
         legend["order"] = "protected, admissible parents, interleaved routes/recorded roots; within each root existing evidence priority"
     return {"profile": "priority_routes_and_roots" if diverse else PROFILE, "legend": legend, "rows": entries,
             "not_listed": len(rest) - len(entries),
-            "not_listed_route": ("rows neither in input_rows nor here: page "
-                                 "task_context.presentation.context_indexes.input_rows (field items)")}
+            "not_listed_route": ("rows neither in input_rows nor here are named by the archived index "
+                                  "task_context.presentation.context_indexes.input_rows")}
 
 
 def coverage(receipt, full_rows, index) -> dict:

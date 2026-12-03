@@ -189,11 +189,11 @@ def test_path_citations_use_the_selected_calls_verified_rounds(archive):
         system = _static_header("full", marker["sha256"]) + json.dumps(static)
         user = {"task_context": {"methods": {"m": {}}, "static_context": marker}}
         first = record_input(system, [{"role": "user", "content": json.dumps(user)}])
-        lookup = record_input("", [{"role": "user", "content": '{"context_pages":[{"rows":[null]}]}'}])
-    refs = ["task_context.methods.m.source", "task_context.methods.m.notes", "context_pages[0].rows[0]"]
+        second = record_input("", [{"role": "user", "content": '{"context_dependency_evidence":{"rows":[null]}}'}])
+    refs = ["task_context.methods.m.source", "task_context.methods.m.notes", "context_dependency_evidence.rows[0]"]
     call = {"tick_id": "control-only", "call_id": "p", "role": "planner",
             "response_text": json.dumps({"cards": [{"evidence_refs": refs}]}),
-            "provider_usage": {"context_calls": [{"input_artifact": art} for art in (first, lookup)]}}
+            "provider_usage": {"context_calls": [{"input_artifact": art} for art in (first, second)]}}
     rows(archive, "llm_call_records.jsonl", [call])
     def audit():
         view = live.build_view(archive)
@@ -201,7 +201,7 @@ def test_path_citations_use_the_selected_calls_verified_rounds(archive):
         return view["decision_explanations"][0]["path_citations"]
     a, b, c = audit()
     assert a["input_rounds"] == [1] and b["reason"] == "no_target" and c["input_rounds"] == [2]
-    Path(lookup["path"]).write_text("{}")
+    Path(second["path"]).write_text("{}")
     a, b, c = audit()
     assert a["input_rounds"] == [1] and b["reason"] == c["reason"] == "input_unavailable"
 

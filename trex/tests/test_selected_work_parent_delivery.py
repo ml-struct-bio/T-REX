@@ -37,10 +37,11 @@ def test_parent_and_selected_child_are_shared_once_through_source_refresh_and_pa
     original=deepcopy(records)
     evidence=refreshed_context(adapter,evidence,classified_results=results,spawning_actions=spawning)
     assert evidence.execution_realization['work_records']==original
-    source,=runtime.resolve_context_refs(adapter,evidence.task_context,[evidence.task_context['summary_ref']])
-    assert source['row']['execution_realization']['work_records']==original
-    resolved,=runtime.resolve_context_refs(adapter,evidence.task_context,[parent_ref])
-    assert resolved['row']['result_id']=='parent-R'
+    snapshot=runtime.load_snapshot(adapter,evidence.task_context['snapshot_id'])
+    source=snapshot.resolve(RecordRef(**evidence.task_context['summary_ref']))
+    assert source['execution_realization']['work_records']==original
+    resolved=snapshot.resolve(RecordRef(**parent_ref))
+    assert resolved['result_id']=='parent-R'
     body=json.loads(planner.build_user_prompt(evidence,[to_jsonable(hypothesis)],[])
         if role=='planner' else supervisor.build_user_prompt(evidence,[hypothesis],[]))
     for name,step in packing.STEPS:

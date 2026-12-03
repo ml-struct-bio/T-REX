@@ -64,21 +64,8 @@ def misrooted_input_path(ref: str, root: str, paths: set[str]) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
-def lookup_sources(prompt: str, shared_context=None):
-    """Controller-owned original lookup rows; never model-provided output."""
-    try:
-        body = json.loads(prompt.splitlines()[-1])
-    except (ValueError, IndexError):
-        body = {}
-    initial = body.get("context_expansions") if isinstance(body, dict) else None
-    facts = shared_context.get("facts") if isinstance(shared_context, dict) else None
-    cached = facts.get("context_expansions") if isinstance(facts, dict) else None
-    return [*(initial if isinstance(initial, list) else ()),
-            *(cached if isinstance(cached, list) else ())]
-
-
 def normalize_input_references(
-    response: dict, prompt: str, allowed_refs: set[str], *, source_expansions=(),
+    response: dict, prompt: str, allowed_refs: set[str],
 ) -> tuple[dict, list[dict[str, str]], list[str]]:
     """Resolve shortened field paths against this call's exact JSON input.
 
@@ -106,14 +93,13 @@ def normalize_input_references(
     if (isinstance(context, dict) and context_profile in GOAL_PROFILES
             and "reference_transport" not in payload):
         # Packing may shorten the redundant catalog while preserving the row,
-        # metric index or lookup result. Reuse the dependency reader's actual
+        # metric index or dependency evidence. Reuse the dependency reader's actual
         # transmitted record locations; do not fetch hidden archive contents.
         # The response still has to match the complete shown ref AND the
         # current snapshot's allowed key below. This adds no action authority.
-        # Alias wire views have already been checked/restored by their codec;
-        # canonical page verification must not run on their encoded ref strings.
+        # Alias wire views have already been checked/restored by their codec.
         from .decision_dependencies import _visible_rows
-        for ref, _ in _visible_rows(payload, source_expansions=source_expansions):
+        for ref, _ in _visible_rows(payload):
             try:
                 supplied = RecordRef(**ref).to_dict()
             except (TypeError, ValueError, KeyError):
@@ -749,7 +735,7 @@ def unverified_citations(refs, prompt: str, allowed_refs: set[str]) -> list[dict
 
 # These roots refer literally to the role input. Other citation forms have their
 # own interpretation (e.g. a result ID or an EvidenceSummary-relative alias).
-_WIRE_PATH = re.compile(r'(?:task_context|evidence|context_pages|context_expansions|context_scope_results|context_structure_summaries|context_dependency_evidence)(?=[.\[])')
+_WIRE_PATH = re.compile(r'(?:task_context|evidence|context_dependency_evidence)(?=[.\[])')
 _PATH_PART = re.compile(r'\.([^.[\]\s]+)|\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]')
 
 

@@ -115,7 +115,7 @@ def test_multi_turn_object_still_passes_through_the_role_schema(campaign, monkey
 SUMMARY = '{"abstain":false,"confidence":0.4,"rationale":"There are no strict results yet."}'
 CARDS = '{"abstain":false,"confidence":0.4,"rationale":"See above.","cards":[{"claim":"x"}]}'
 
-@pytest.mark.parametrize('text,expected', [(SUMMARY + '\n\nWait — the output must contain cards. Corrected output:\n\n' + CARDS, 'cards'), (SUMMARY + '\n\nCards:\n\n```json\n' + CARDS + '\n```', 'cards'), (SUMMARY + '\n\nCards:\n\n```json\n[\n  {"claim":"x","cards":[]}\n]\n```', 'none'), (SUMMARY + '\n' + CARDS + '\n' + CARDS, 'cards'), (SUMMARY + '\n' + CARDS + '\n' + CARDS.replace('"x"', '"y"'), 'none'), (CARDS + '\n' + SUMMARY, 'cards'), ('{"snapshot_id":"s","needs_context_refs":[],"rationale":"r"}\n' + CARDS, 'none')])
+@pytest.mark.parametrize('text,expected', [(SUMMARY + '\n\nWait — the output must contain cards. Corrected output:\n\n' + CARDS, 'cards'), (SUMMARY + '\n\nCards:\n\n```json\n' + CARDS + '\n```', 'cards'), (SUMMARY + '\n\nCards:\n\n```json\n[\n  {"claim":"x","cards":[]}\n]\n```', 'none'), (SUMMARY + '\n' + CARDS + '\n' + CARDS, 'cards'), (SUMMARY + '\n' + CARDS + '\n' + CARDS.replace('"x"', '"y"'), 'none'), (CARDS + '\n' + SUMMARY, 'cards')])
 def test_parse_uses_the_single_top_level_object_with_cards(monkeypatch, text, expected):
     from trex import planner
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign')
@@ -385,7 +385,8 @@ def test_ranked_reservation_replay_preserves_order_and_does_not_duplicate_a_laun
     assert [item.view() for item in replay.rejected] == [item.view() for item in result.rejected]
     # The transaction landed before live_tick could write the rejection journal.
     from trex.execution.control_actions import load_rejections, refreshed_context
-    from trex.execution.campaign_runtime import resolve_context_refs
+    from trex.execution.campaign_runtime import load_snapshot
+    from trex.identity import RecordRef
     assert not (adapter.archive.root / "decision_rejections.json").exists()
     [receipt] = replay.rejection_receipts
     assert receipt["attempt"] == 1
@@ -399,7 +400,7 @@ def test_ranked_reservation_replay_preserves_order_and_does_not_duplicate_a_laun
         ctx = refreshed_context(adapter, evidence).task_context
         [shown] = ctx["previous_rejections"]
         assert shown["code"] == "resource_ceiling" and shown["subject_ref"]["local_id"] == first.candidate_id
-        assert resolve_context_refs(adapter, ctx, [shown["detail_ref"]])[0]["row"] == receipt
+        assert load_snapshot(adapter, ctx["snapshot_id"]).resolve(RecordRef(**shown["detail_ref"])) == receipt
         assert load_rejections(adapter) == [receipt] and adapter.ledger.read() == original
         assert load_rejections(adapter, decisions=older) == [receipt]
     with pytest.raises(ActionRejected, match='different payload'):

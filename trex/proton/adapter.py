@@ -122,7 +122,7 @@ ARCHIVE_SCORE_FIELDS = ("H_stab", "final_potts_energy", "selective_energy", "S_s
 
 
 def independent_diagnostics(receipt: dict) -> tuple[dict, dict]:
-    """Keep verified native diagnostics reachable through the existing result lookup.
+    """Keep verified native diagnostics in the existing result row.
 
     Independent runs have no paired-group projection. Store the
     structured native detail as JSON in the string-valued artifact map; the

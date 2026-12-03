@@ -10,7 +10,7 @@ from trex.tests.fixtures.output_contract_v2 import response
 
 def test_rewrite_keeps_original_role_deadline(campaign, monkeypatch):
     from trex import live_tick, supervisor
-    from trex.llm import lookup_dialogue as dialogue
+    from trex.llm import role_dialogue as dialogue
     from trex.schemas import LLMCallRecord
 
     adapter, _ = campaign
@@ -29,15 +29,13 @@ def test_rewrite_keeps_original_role_deadline(campaign, monkeypatch):
 
     def provider(messages, **kwargs):
         provider_calls.append(messages)
-        elapsed[0] += timeouts[-1] - 1.0
-        # Two refused lookups consume the existing bounded dialogue, then
-        # its final answer has a repairable missing abstain field.
-        if len(provider_calls) < dialogue.DIALOGUE_CALLS:
-            return response({'needs_context_refs': [], 'rationale': 'Look up evidence'})
+        # The first answer leaves 2 s of the role's dialogue allowance and has a
+        # repairable missing abstain field.
+        elapsed[0] += (dialogue.DIALOGUE_CALLS * timeouts[0] - 2.0) if len(provider_calls) == 1 else timeouts[-1] - 1.0
         body = {'abstain': True, 'confidence': .4,
                 'rationale': 'Wait for the requested measurement.',
                 'candidate_decisions': [], 'actions': []}
-        if len(provider_calls) == dialogue.DIALOGUE_CALLS:
+        if len(provider_calls) == 1:
             body.pop('abstain')
         return response(body)
 
@@ -52,9 +50,9 @@ def test_rewrite_keeps_original_role_deadline(campaign, monkeypatch):
         'role_dialogue_budgets': [c.provider_usage.get('dialogue_budget') for c in calls],
         'role_reinvocations': [c.provider_usage.get('rejection_reinvocation') for c in calls],
         'simulated_elapsed_s': elapsed[0], 'valid': result['valid']}, sort_keys=True))
-    assert len(calls) == 2 and len(timeouts) == dialogue.DIALOGUE_CALLS + 1
+    assert len(calls) == 2 and len(timeouts) == 2
     first_allowance = calls[0].provider_usage['dialogue_budget']['dialogue_s']
-    consumed = sum(t - 1 for t in timeouts[:dialogue.DIALOGUE_CALLS])
+    consumed = dialogue.DIALOGUE_CALLS * timeouts[0] - 2.0
     remaining = max(0, first_allowance - consumed)
     assert timeouts[-1] <= remaining, (
         f'Rewrite reset the role clock: allowed {timeouts[-1]}s, '

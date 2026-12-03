@@ -117,7 +117,7 @@ def test_controller_uses_same_pool_without_reading_dispatch_history_or_full_rout
 
 
 @pytest.mark.parametrize('role',['planner','supervisor'])
-def test_pending_counts_reach_both_roles_and_exact_frozen_lookup(ready_current_campaign,tmp_path,role):
+def test_pending_counts_reach_both_roles_and_exact_frozen_row(ready_current_campaign,tmp_path,role):
     adapter,evidence,hypothesis,candidate=ready_current_campaign
     record,_=parent(tmp_path,candidate_id=candidate.candidate_id)
     record=replace(record,target_id=adapter.target.target_id)
@@ -135,7 +135,7 @@ def test_pending_counts_reach_both_roles_and_exact_frozen_lookup(ready_current_c
     ref=evidence.task_context['summary_ref']
     for name,step in packing.STEPS:
         step(body)
-        # A retained row retains its columns; extreme packing may use exact source lookup.
+        # A retained row retains its columns; extreme packing keeps the exact summary_ref.
         ledger=body.get('evidence',{}).get('route_ledger')
         if ledger and rid in ledger.get('routes',{}):
             assert route_ledger.ledger_row(ledger,rid)['pending_score_conversion_count']==1,name
@@ -143,7 +143,7 @@ def test_pending_counts_reach_both_roles_and_exact_frozen_lookup(ready_current_c
     adapter.archive.append(evidence)
     restored,=Archive(adapter.archive.root).iter_records(EvidenceSummary)
     assert 'diagnostic_chain_backlog' not in to_jsonable(restored)
-    source,=runtime.resolve_context_refs(adapter,evidence.task_context,[ref])
+    source={'row':runtime.load_snapshot(adapter,evidence.task_context['snapshot_id']).resolve(runtime.RecordRef(**ref))}
     assert route_ledger.ledger_row(source['row']['route_ledger'],rid)==row
     assert to_jsonable(record)==original
     with pytest.raises((ValueError,TypeError)):

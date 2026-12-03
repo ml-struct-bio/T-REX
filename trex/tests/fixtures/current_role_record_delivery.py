@@ -118,8 +118,8 @@ def _body(ready, role, reopen):
         body = json.loads(supervisor.build_user_prompt(evidence, [hypothesis], [candidate]))
     expected_ref = hypothesis_ref(hypothesis, archive_id=adapter.origin)
     assert candidate.hypothesis_refs == [expected_ref]
-    source, = runtime.resolve_context_refs(adapter, evidence.task_context, [expected_ref.to_dict()])
-    assert source["row"] == to_jsonable(hypothesis)
-    assert digest(source["row"]) == expected_ref.row_sha256
+    source = runtime.load_snapshot(adapter, evidence.task_context["snapshot_id"]).resolve(expected_ref)
+    assert source == to_jsonable(hypothesis)
+    assert digest(source) == expected_ref.row_sha256
     assert {name: (adapter.archive.root / name).read_bytes() for name in before} == before
     return adapter, body, hypothesis, candidate, expected_ref

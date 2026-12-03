@@ -43,11 +43,11 @@ CAMPAIGN_PROMPT_FLOW = {
     "planner": [
         "system instructions (shared contract and addendum)",
         "compact decision evidence view",
-        "shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows page every member)",
+        "shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows name every member)",
         "active hypothesis stubs (full cards are snapshot rows)",
         f"optional {ADVISORY_PROFILE}",
         PACKING_STEP,
-        "bounded snapshot lookup on request",
+        "at most one dependency re-decision when a decision cites a shown row whose required components were omitted",
     ],
     "supervisor": [
         "system instructions (shared contract and addendum)",
@@ -57,7 +57,7 @@ CAMPAIGN_PROMPT_FLOW = {
         "validated ActionCandidates, observation_proposals and action schema (launch = rank + continue)",
         f"optional {ADVISORY_PROFILE}",
         PACKING_STEP,
-        "bounded snapshot lookup on request",
+        "at most one dependency re-decision when a decision cites a shown row whose required components were omitted",
     ],
 }
 
@@ -67,8 +67,8 @@ def _packing_step() -> str:
     from .campaign_profiles import goal_profile
     from .llm.context_limits import context_limits
     limits = context_limits(goal_profile())
-    text = (f"tiered packing within {limits['max_request_bytes']} bytes keeping a "
-            f"{limits['lookup_reserve_bytes']}-byte transmitted lookup reserve, by a declared per-key retention policy")
+    text = (f"tiered packing within {limits['max_request_bytes']} bytes, "
+            "by a declared per-key retention policy")
     if limits["profile"] in {"structural_campaign"}:
         text += ("; system prompt + messages counted together; static members (reviewed priors, method cards, "
                  "capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT "

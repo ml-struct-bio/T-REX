@@ -119,7 +119,7 @@ def evaluation_feedback(records):
                 r.bins.get("failure_category") or "unresolved" for r in group["failures"])),
                 "examples": failures},
         })
-    # Store every computed group; the shared lookup boundary controls delivery size.
+    # Store every computed group; context packing controls delivery size.
     visible_refs = {row[key] for group in output for row in group["examples"]
                     for key in ("evaluation_result_id", "parent_result_id") if row[key]}
     visible_refs.update(row["result_id"] for group in output for row in group["failures"]["examples"])

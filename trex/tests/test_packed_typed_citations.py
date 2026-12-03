@@ -28,13 +28,11 @@ def payload(ref, location, profile):
             'archive_id': ref['archive_id'], 'kind': ref['kind'],
             'columns': ['local_id', 'row_sha256', 'pLDDT']},
             'rows': [[ref['local_id'], ref['row_sha256'], 91]]}
-    elif location == 'scope':
-        body['context_scope_results'] = [{'rows': [{'ref': ref, 'facts': {'metrics': {'pLDDT': 91}}}]}]
     return body
 
 
 @pytest.mark.parametrize('profile', ['structural_campaign'])
-@pytest.mark.parametrize('location', ['row', 'index', 'scope'])
+@pytest.mark.parametrize('location', ['row', 'index'])
 @pytest.mark.parametrize('role_field', ['cards', 'candidate_decisions'])
 def test_exact_supplied_typed_ref_survives_catalog_compaction(reference, profile, location, role_field):
     body = payload(reference, location, profile)

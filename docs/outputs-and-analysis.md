@@ -32,7 +32,7 @@ record fields.
 | `worker_outputs/` | Per-execution logs, progress, receipts and backend outputs; new Complexa native structures and score tables live in each worker's `inference/` directory |
 | `complexa_artifacts/` | Checksummed preserved Complexa structures; result records retain native-source paths |
 | `llm_call_records.jsonl` → `provider_usage` | CLI version, resolved model, session IDs, retries, cache tokens and API-equivalent cost estimates |
-| `llm_inputs/` | Exact saved role messages referenced by hash from call records, including supplied context/lookup rounds |
+| `llm_inputs/` | Exact saved role messages referenced by hash from call records, including supplied context and dependency re-decision rounds |
 | `sequence_tranches.json` | Latest canonical evaluation obligations and `advisory_observations` (queued/running/complete/incomplete), attempts and receipt paths |
 | `provider_budget.json` | Reported provider costs, spending allowance and reserved/unresolved attempts; local serving has a separate GPU cost |
 

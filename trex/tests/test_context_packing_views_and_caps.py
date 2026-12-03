@@ -141,18 +141,6 @@ def test_renamed_recent_window_keys_of_a_campaign_view_are_w(modern, window_h, s
     assert {cb.block_of('evidence.' + key) for key in windowed} == {'W'}
     assert cb.block_of('evidence.near_miss_rows_cumulative') == cb.block_of('evidence.route_ledger') == 'L'
 
-def test_lookup_request_keys_have_one_definition():
-    from trex import structure_summary
-    from trex.llm import lookup_dialogue, context_blocks
-    assert structure_summary.REQUEST_KEY in context_blocks.LOOKUP_REQUEST_KEYS
-    assert lookup_dialogue.LOOKUP_REQUEST_KEYS is context_blocks.LOOKUP_REQUEST_KEYS
-
-def test_planner_parser_takes_a_structure_summary_request_over_a_cards_object(modern):
-    from trex import planner
-    request = {'snapshot_id': 's' * 64, 'rationale': 'the confidence looks inconsistent with the row', 'needs_structure_summaries': [{'archive_id': 'a', 'kind': 'result', 'local_id': 'r1', 'row_sha256': '0' * 64}]}
-    cards = {'abstain': False, 'confidence': 0.5, 'cards': [], 'rationale': 'decided without the lookup'}
-    assert planner._extract_json(json.dumps(request) + '\n' + json.dumps(cards)) is None
-
 @pytest.mark.parametrize('step,cap', [('episode_stubs_8', 'recent_decisions'), ('question_stubs_8', 'open_questions'), ('active_hypotheses_8', 'open_questions')])
 def test_block_pass_step_counts_equal_the_caps(step, cap):
     """The W/E block-pass reductions keep exactly the CAPS rows (the steps are not derived from CAPS)."""
@@ -208,7 +196,7 @@ def test_the_archive_keeps_every_route_and_the_view_shows_the_capped_table(moder
             assert omitted[public_column] is None
         else:
             assert omitted[public_column] == pytest.approx(sum((r[column] or 0 for r in rest)))
-    assert 'is in the archived evidence row' in omitted['meaning'] and 'reachable by exact lookup' in omitted['meaning']
+    assert 'is in the archived evidence row' in omitted['meaning']
     displayed_metadata = {k: v for (k, v) in archived.items() if k not in ('routes', 'shown')}
     displayed_metadata['columns'] = [public_fields.get(column, column) for column in expected_columns]
     displayed_metadata['meaning'] = archived['meaning']
@@ -292,7 +280,7 @@ def test_lenient_citations_are_accepted_as_before_and_labelled_unverified():
 def test_the_call_record_lists_unverified_citations_without_rejecting_the_card(campaign, monkeypatch):
     from unittest.mock import MagicMock
     from trex import planner
-    from trex.tests.fixtures.lookup_dialogue import reply
+    from trex.tests.fixtures.role_dialogue import reply
     from trex.tests.fixtures.campaign_control import card
     (_, evidence) = campaign
     value = card(evidence)

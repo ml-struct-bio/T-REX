@@ -2,14 +2,12 @@
 import copy
 import json
 from dataclasses import replace
-from functools import partial
 from unittest.mock import MagicMock
 import pytest
 from trex.candidate_hypotheses import candidate_intent_contracts, hypothesis_revision_index
 from trex.tests.fixtures.candidate_hypothesis_runtime import assert_source_description_visible
 from trex import campaign_contract, planner, supervisor
 from trex.context_profiles import EXPLICIT_EXPLANATION, configured_output_profile
-from trex.execution import campaign_runtime as runtime
 from trex.identity import digest
 from trex.llm.base import LLMResponse
 from trex.tests.fixtures.campaign_control import bridge, campaign, card
@@ -95,29 +93,6 @@ def test_supervisor_exact_trace_survives_independent_action_failure(monkeypatch,
     assert client.chat.call_count == 1 and 'schema_repair' not in out.usage
     exposure = out.usage['evidence_exposure']
     assert exposure['messages_sha256'] == digest(client.chat.call_args.args[0])
-
-def test_lookup_produces_new_response_and_new_transmitted_manifest(campaign, monkeypatch):
-    (adapter, evidence) = campaign
-    evidence = profile(evidence)
-    ctx = evidence.task_context
-    ref = ctx['input_rows'][0]['ref']
-    lookup = {'snapshot_id': ctx['snapshot_id'], 'needs_context_refs': [ref], 'rationale': 'Read exact row'}
-    final = {'abstain': False, 'confidence': 0.8, 'cards': [card(evidence)], 'rationale': ''}
-    client = MagicMock()
-    client.chat.side_effect = [response(lookup), response(final)]
-    monkeypatch.setattr(planner, 'create_client', lambda *a, **kw: client)
-    out = planner.call_planner(evidence, [], [], tick_id_int=1, context_resolver=partial(runtime.resolve_context_refs, adapter, ctx))
-    assert out.valid, out.fail_reason
-    assert client.chat.call_count == 2 and json.loads(out.raw_text) == final
-    calls = out.usage['context_calls']
-    (before, after) = [c['evidence_exposure'] for c in calls]
-    assert before['manifest_sha256'] != after['manifest_sha256']
-    assert out.usage['evidence_exposure'] == after
-    occurrences = [o for r in after['records'] if r['ref'] == ref for o in r['occurrences']]
-    assert any((o['representation'] == 'full_row' for o in occurrences))
-    for call in client.chat.call_args_list:
-        assert 'trex.evidence-exposure.v1' not in call.kwargs['system']
-        assert 'trex.evidence-exposure.v1' not in call.args[0][0]['content']
 
 def test_output_profile_is_explicit_and_legacy_remains_default():
     assert configured_output_profile({}) == 'legacy'

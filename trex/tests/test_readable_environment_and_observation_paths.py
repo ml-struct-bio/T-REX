@@ -13,7 +13,6 @@ from trex.diversity_profile import active_profile, thresholds
 from trex.evidence.route_ledger import COLUMNS
 from trex.identity import digest
 from trex.llm.context_packing import pack_request
-from trex.method_lookup_view import verified_lookup_row
 from trex.observations.memory import _entry
 
 ORIGIN = "10000000-0000-0000-0000-000000000001"
@@ -122,25 +121,6 @@ def test_real_observation_memory_path_names_the_same_exact_canonical_result():
     assert shown["detail_ref"] == entry["detail_ref"]
     assert deepcopy(shown) == entry
     assert entry == original and digest(entry) == sha
-
-
-@pytest.mark.parametrize("role", ["planner", "supervisor"])
-def test_actual_lookup_packing_keeps_path_and_source_binding(role):
-    row, canonical = actual_observation_entry()
-    lookup_ref = {"archive_id": ORIGIN, "kind": "receipt", "local_id": "lookup:path-observation",
-                  "row_sha256": digest(row)}
-    body = {"task_context": {"profile": "structural_campaign",
-                "context_efficiency_profile": "shared_evidence", "snapshot_id": digest("snapshot"),
-                "detail_refs": [lookup_ref]}, "context_expansions": [{"ref": lookup_ref, "row": row}]}
-    original = deepcopy(body)
-    packed = pack_request(body, "Review the exact requested input.", role=role, max_bytes=270000)
-    shown = json.loads(packed["validation_payload"])["context_expansions"][0]
-    assert shown["row"]["requested_input"] == "af2_refold.result_ref"
-    assert shown["row"]["af2_refold"]["result_ref"] == canonical
-    assert shown["ref"] == lookup_ref
-    assert verified_lookup_row(shown, body["context_expansions"]) == shown["row"]
-    assert packed["evidence_exposure"]["inventory_valid"]
-    assert body == original
 
 
 @pytest.mark.parametrize("value", ["af2_refold.result_ref.extra", "task_context.af2_refold.result_ref",

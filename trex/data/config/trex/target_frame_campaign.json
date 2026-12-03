@@ -916,8 +916,7 @@
     ],
     "remove_SU_primary_directive": true,
     "source_semantics": "published, official, user-supplied notice and hypothesis are distinct; no fabricated source permalink",
-    "prior_is_measured_baseline": false,
-    "optional_detail_lookup": "needs_context_refs from snapshot allowlist; existing evidence only; bounded call budget; no arbitrary file/network access"
+    "prior_is_measured_baseline": false
   },
   "planner_intents": {
     "profile": "hypothesis_cards",
@@ -1027,9 +1026,6 @@
       "input_rows": 16,
       "detail_ref_tail": 128,
       "collection_rows": 16,
-      "max_lookup_rounds": 2,
-      "max_refs_per_lookup": 4,
-      "max_expanded_bytes": 65536,
       "whole_request_bytes": 200000,
       "active_items_may_exceed_history_cap": true
     },
@@ -1042,7 +1038,6 @@
     },
     "claude_token_calibration": "pending; fresh role calls and audited byte packing; do not rely on automatic CLI compact",
     "persistent_decision_memory": "required: source-bound unresolved questions, failed-route lessons, past decisions and execution outcomes; proposed and measured kept separate",
-    "retrieval": "bounded snapshot lookup; oversized-row field/page retrieval remains to implement and qualify",
     "acceptance": [
       "synthetic 100/1000/10000-row growth labeled as fixtures",
       "old important parent survives; active work never silently ages out",

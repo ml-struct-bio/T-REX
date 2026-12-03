@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import trex
 
-    importlib.import_module("trex.llm.lookup_dialogue")
+    importlib.import_module("trex.llm.role_dialogue")
     importlib.import_module("trex.planner")
     imported_package = Path(trex.__file__).resolve()
     if not imported_package.is_relative_to(expected_prefix):

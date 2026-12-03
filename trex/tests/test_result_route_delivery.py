@@ -79,7 +79,7 @@ def test_unavailable_or_noncanonical_routes_never_join_a_similar_setup(monkeypat
 
 
 @pytest.mark.parametrize("role",["planner","supervisor"])
-def test_actual_role_rows_pages_packing_and_metric_meaning(ready_current_campaign,role):
+def test_actual_role_rows_packing_and_metric_meaning(ready_current_campaign,role):
     adapter,evidence,hypothesis,candidate=ready_current_campaign
     records=[];spawning={};actions=[candidate]
     for action,native,evaluation in cases():
@@ -105,13 +105,13 @@ def test_actual_role_rows_pages_packing_and_metric_meaning(ready_current_campaig
         indexed=row_priority.index_entry(row,"newest")
         assert indexed[row_priority.INDEX_COLUMNS.index("route_id")]==row["route_id"]
     page_ref=context["context_indexes"]["input_rows"]
-    page,=runtime.resolve_context_refs(adapter,context,[page_ref])
-    assert {item["ref"]["local_id"]:item["route_id"] for item in page["row"]["items"]}==expected
-    # A route outside a display cap remains discoverable from its exact link.
+    page=runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**page_ref))
+    assert {item["ref"]["local_id"]:item["route_id"] for item in page["items"]}==expected
+    # A route outside a display cap remains in the frozen summary row.
     capped=routes.view(projected.route_ledger,1)
     omitted=next(rid for rid in expected.values() if rid not in capped["routes"])
-    found,=runtime.resolve_context_refs(adapter,context,[{"collection":"routes","where":{"route_id":omitted},"offset":0,"limit":1}])
-    assert found["rows"][0]["route_id"]==omitted
+    summary=runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**context["summary_ref"]))
+    assert routes.ledger_row(summary["route_ledger"],omitted) is not None
     # Metric explanations remain in the method owner, once, through every packing step.
     for name,step in [("initial",lambda _:None),*packing.STEPS]:
         step(body)
@@ -124,10 +124,10 @@ def test_actual_role_rows_pages_packing_and_metric_meaning(ready_current_campaig
             assert value[row_priority.INDEX_COLUMNS.index("route_id")]==expected[value[0]],name
     # Source records are unmodified; computed route identity belongs to presentation.
     ref=context["input_rows"][0]["ref"]
-    raw,=runtime.resolve_context_refs(adapter,context,[ref])
-    assert "route_id" not in raw["row"]
-    assert digest(raw["row"])==ref["row_sha256"]
-    assert raw["row"]["metrics"]==next(r.metrics for r in records if r.result_id==ref["local_id"])
+    raw=runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**ref))
+    assert "route_id" not in raw
+    assert digest(raw)==ref["row_sha256"]
+    assert raw["metrics"]==next(r.metrics for r in records if r.result_id==ref["local_id"])
 
 
 def test_native_meaning_is_shared_idempotent_and_does_not_change_other_families():
@@ -187,13 +187,13 @@ def test_observation_and_intentional_refold_keep_provenance_without_generator_ro
     context=actual.task_context
     rows={row["ref"]["local_id"]:row for row in context["input_rows"]}
     assert rows[native.result_id]["route_id"]==rows[evaluation.result_id]["route_id"]==routes.candidate_route_id(action)
-    pages,=runtime.resolve_context_refs(adapter,context,[context["context_indexes"]["input_rows"]])
-    indexed={item["ref"]["local_id"]:item for item in pages["row"]["items"]}
+    pages=runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**context["context_indexes"]["input_rows"]))
+    indexed={item["ref"]["local_id"]:item for item in pages["items"]}
     for record in (observation,refold):
         row=rows[record.result_id]
         assert "route_id" not in row and "route_id" not in indexed[record.result_id]
         for form in (compact_row(row,"fixture"),row_stub(row)):
             assert "route_id" not in form and form["metrics"]==record.metrics
-        source,=runtime.resolve_context_refs(adapter,context,[row["ref"]])
-        assert source["row"]==to_jsonable(record)
-        assert digest(source["row"])==row["ref"]["row_sha256"]
+        source=runtime.load_snapshot(adapter,context["snapshot_id"]).resolve(runtime.RecordRef(**row["ref"]))
+        assert source==to_jsonable(record)
+        assert digest(source)==row["ref"]["row_sha256"]

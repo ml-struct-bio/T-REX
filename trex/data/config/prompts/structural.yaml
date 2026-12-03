@@ -64,32 +64,17 @@ blocks:
   structural.tail.supervisor: |-
     Plan the next work while these evaluations run. Request evaluate_more for additional
     unique finals when justified; otherwise leave them unmeasured.
-  campaign_contract.REFS_AND_LOOKUP_TEMPLATE: |2
+  campaign_contract.REFS: |2
 
-    Citations and lookups
+    Citations
     - Input path: a string with dotted keys and real list indices, e.g. task_context.input_rows[0] (keyed
       selectors such as items[family::<name>] do not resolve; cite the whole collection if unsure). A dictionary
       key is a dotted segment or a quoted bracket key, routes.route::abc or routes["route::abc"], never
       routes[route::abc]. Serialized citation key: a JSON array string [archive_id,kind,local_id], not an object.
     - Typed ref: an object with all four fields archive_id, kind, local_id, row_sha256, copied exactly from
       task_context (summary_ref, detail_refs, row refs, detail_ref fields); the controller checks the row hash,
-      so a constructed ref fails. task_context.detail_refs lists the refs this decision depends on;
-      presentation.detail_ref_catalog names the index to page for any other.
-    - When existing details would change the decision, reply with only one lookup form, no cards/actions:
-      {snapshot_id:string, needs_context_refs:[exact typed refs shown in task_context], rationale:string}
-      {snapshot_id:string, needs_context_pages:[{ref:exact typed ref,field:exact top-level key or key-array path,offset:integer,limit:1..16}], rationale:string}
-      (e.g. field:["independent_evaluations","protocols"]; scalar fields offset=0, limit=1).
-      Key arrays select nested dictionary keys; strings stay literal top-level keys.
-      {snapshot_id:string, needs_structure_summaries:[exact typed refs of canonical AF2 evaluation result rows], rationale:string}
-      (the controller's fixed summary of each row's archived AF2 output: inter-chain PAE quantiles in both directions
-      and their asymmetry, interface size and per-chain engagement, interface pLDDT and the row's
-      site/geometry bins; for example when a confidence value looks inconsistent with the rest of the row; diagnostic,
-      not an axis). All forms share two rounds/four items;
-      rows <= $rows serialized B, lookup <= $lookup transmitted (JSON-escaped) B, within the same call/time budget.
-      Pages keep whole items, sorted keys and list order, and report total_items/next_offset/complete_field;
-      a page is partial, never a complete record or proof of paired coverage; copy the exact source ref
-      (page_sha256 is not a row_sha256). Continue with next_offset rather than repeating refs or pages. A lookup authorizes no tools,
-      paths or calculations; if evidence stays insufficient, propose a qualified observation (only the Supervisor may abstain).
+      so a constructed ref fails. task_context.detail_refs lists the refs this decision depends on.
+    - If evidence stays insufficient, propose a qualified observation (only the Supervisor may abstain).
   campaign_contract.PLANNER_OUTPUT_TEMPLATE: |2
 
     Output (Planner): JSON only; no tools are available.
@@ -115,7 +100,7 @@ blocks:
       Put expectations and preservation intentions in description; do not supply numerical
       hypothesis scores, lifespan, mode affinity or belief status.
     - HypothesisCard.evidence_refs: why the hypothesis proposal is justified, using nonempty input-path strings or serialized keys; exact typed refs from detail_refs are
-      accepted after verification. Comparison entry ref, observation input_ref and needs_context_refs are exact typed refs.
+      accepted after verification. Comparison entry ref and observation input_ref are exact typed refs.
     $citation_rules
     - proposals: method/config/input alternatives. Each object names method_family, a native config_delta
       (settings may be omitted within the current execution contract), and optional execution_parent_ref.

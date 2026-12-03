@@ -8,11 +8,13 @@ from copy import deepcopy
 import json
 
 from .identity import RecordRef, digest
-from .method_lookup_view import verified_lookup_row
 from .candidate_hypotheses import candidate_intent_contracts
 
 PROFILE = "contract_dependencies"
 KEY = "context_dependency_evidence"
+#: A re-decision adds the components of at most MAX_REFS rows, at most MAX_BYTES bytes in all.
+MAX_REFS = 4
+MAX_BYTES = 65536
 
 
 def enabled(context):
@@ -134,31 +136,7 @@ def _ref_key(value):
         return None
 
 
-def _receipt_advisory(ref, row):
-    """Project shown receipt facts without reconstructing unshown AF2 consistency."""
-    from .observations.memory import mouse_metrics_view, row_view
-    row = deepcopy(row)  # Caller has already verified the original row hash.
-    entry = {**row, "detail_ref": ref}
-    body = row.get("receipt_body")
-    if isinstance(body, dict):
-        if row.get("kind") == 'mouse_refold':
-            entry["mouse"] = {
-                **mouse_metrics_view({**body, "protocol_id": row.get("protocol_id")}),
-                "cross_reactivity": body.get("cross_reactivity")}
-        elif row.get("kind") == "complex_prediction":
-            r = {"pose_support": body.get("pose_support")}
-            if body.get("target_panel"):
-                r.update(target_panel=body["target_panel"],
-                         comparison=body.get("comparison"),
-                         state_failures=body.get("state_failures", {}))
-            samples = body.get("samples", [])
-            if isinstance(samples, list) and all(isinstance(s, dict) for s in samples):
-                r["invalid_samples"] = sum(s.get("mapping_status") != "complete" for s in samples)
-            entry["complex_prediction"] = r
-    return row_view(entry) if isinstance(entry.get("kind"), str) else None
-
-
-def _visible_advisories(body, wanted, source_expansions=()):
+def _visible_advisories(body, wanted):
     """Known shown layouts only; a citation without its values is insufficient."""
     if not wanted:
         return
@@ -178,16 +156,6 @@ def _visible_advisories(body, wanted, source_expansions=()):
                 yield row_view(item)
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue  # Invalid optional projection cannot supply required facts.
-    for expanded in body.get("context_expansions") or []:
-        ref, row = expanded.get("ref"), verified_lookup_row(expanded, source_expansions)
-        if (isinstance(ref, dict) and ref.get("kind") == "receipt" and _ref_key(ref) in wanted
-                and row is not None):
-            try:
-                projected = _receipt_advisory(ref, row)
-            except (KeyError, TypeError, ValueError, AttributeError):
-                continue
-            if projected is not None:
-                yield projected
 
 
 def _advisory_covers(shown, required, alternatives):
@@ -202,7 +170,7 @@ def _advisory_covers(shown, required, alternatives):
     return True
 
 
-def _visible_rows(body, source_expansions=()):
+def _visible_rows(body):
     from .decision_context import BATCH_CONDITIONS
     context = body.get("task_context") or {}
     common = ((context.get("input_row_coverage") or {}).get("common_bins") or {})
@@ -222,15 +190,7 @@ def _visible_rows(body, source_expansions=()):
     for row in bundle.get("rows") or []:
         if isinstance(row, dict) and isinstance(row.get("ref"), dict):
             yield row["ref"], row.get("facts") or {}
-    for result in body.get("context_scope_results") or []:
-        for row in result.get("rows") or []:
-            if isinstance(row.get("ref"), dict) and "facts" in row:
-                yield row["ref"], row["facts"]
-    for expanded in body.get("context_expansions") or []:
-        ref, row = expanded.get("ref"), verified_lookup_row(expanded, source_expansions)
-        if isinstance(ref, dict) and row is not None:
-            yield ref, _facts(row)
-    # A canonical metric index or field page can supply an existing component;
+    # A canonical metric index can supply an existing component;
     # do not fetch a full row merely because the same facts used another layout.
     index = context.get("input_row_index") or {}
     legend = index.get("legend") or {}
@@ -247,29 +207,24 @@ def _visible_rows(body, source_expansions=()):
         if all(ref.values()):
             yield ref, {"metrics": {k: entry[k] for k in ("pLDDT", "iPAE", "binder_scRMSD")
                                      if entry.get(k) is not None}}
-    for page in body.get("context_pages") or []:
-        from .evidence_pages import page_field_path, verify_page
-        request = page.get("request") or {}
-        verify_page(page, context.get("snapshot_id"), request)
-        field = page_field_path(request["field"])
-        if field == ("metrics",) and isinstance(page.get("data"), dict):
-            yield request["ref"], {"metrics": deepcopy(page["data"])}
-        elif field == ("bins",) and isinstance(page.get("data"), dict):
-            yield request["ref"], {"scope": deepcopy(page["data"])}
+    # Selected-design lines name an exact result ref; their metrics carry no evaluation
+    # scope here, so the line supplies the ref and no row component.
+    from .design_examples import index_lines
+    for _, _, ref, _ in index_lines((body.get("evidence") or {}).get("design_example_index")):
+        if ref is not None:
+            yield ref, {}
 
-
-def assess(obj, *, role, context, payload, candidates=(), source_hypotheses=None, source_expansions=()):
+def assess(obj, *, role, context, payload, candidates=(), source_hypotheses=None):
     """Known snapshot refs only. Absence from snapshot is rejected by existing validators."""
     original_body = json.loads(payload)
-    # Normalize owned presentation only. Exact lookup rows/pages retain their
-    # original bytes until their existing source/hash checks have passed.
+    # Normalize owned presentation only.
     body = dict(original_body)
-    for key in ("task_context", "evidence", KEY, "context_scope_results"):
+    for key in ("task_context", "evidence", KEY):
         if isinstance(body.get(key), (dict, list)):
             body[key] = deepcopy(body[key])
     rows = {digest(r["ref"]): r for r in context.get("input_rows") or []}
     visible = {}
-    for ref, facts in _visible_rows(body, source_expansions):
+    for ref, facts in _visible_rows(body):
         facts = deepcopy(facts)
         entry = visible.setdefault(digest(ref), {})
         for key, value in facts.items():
@@ -287,13 +242,12 @@ def assess(obj, *, role, context, payload, candidates=(), source_hypotheses=None
               for key in required_rows for item in _items((rows.get(key) or {}).get("advisory"))
               if isinstance(item, dict)} - {None}
     alternatives = {}
-    for item in _visible_advisories(body, wanted, source_expansions):
+    for item in _visible_advisories(body, wanted):
         key = _ref_key(item.get("detail_ref"))
         if key:
             alternatives.setdefault(key, []).append(deepcopy(item))
     supplied_coverages = [(body.get(KEY) or {}).get("history_coverage"),
-                         (body.get("task_context") or {}).get("parent_history_coverage"),
-                         *(r.get("history_coverage") for r in body.get("context_scope_results") or [])]
+                         (body.get("task_context") or {}).get("parent_history_coverage")]
     supplied_coverages = [deepcopy(value) for value in supplied_coverages]
     coverage = deepcopy(context.get("parent_history_coverage"))
     findings = []

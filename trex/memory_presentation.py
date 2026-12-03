@@ -35,7 +35,7 @@ def questions(body):
 def compact(body):
     """Mutate a final presentation only; keep the literal source for each link.
 
-Never inspect lookup rows or replace raw archive records. Call after all packing
+Never inspect dependency evidence rows or replace raw archive records. Call after all packing
 reductions, so the source cannot subsequently be trimmed. Unbound
 aliases are left untouched for the existing origin annotation path.
 """

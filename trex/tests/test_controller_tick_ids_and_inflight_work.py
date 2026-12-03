@@ -1,6 +1,5 @@
 """One tick parser, one in-flight definition, durable kill reason,
-the campaign->design hotspot map, a reuse-path rebind that does not
-abort prepare, and no inferred PXDesign query-only MSA fallback.
+a reuse-path rebind that does not abort prepare, and no inferred PXDesign query-only MSA fallback.
 
 CPU-only fixtures (the kill-reason test starts one short real subprocess under the real resource watcher).
 """
@@ -15,7 +14,6 @@ from types import SimpleNamespace
 import pytest
 
 from trex import controller
-from trex import structure_summary as ss
 from trex.campaign.runtime.worker import WorkerSlot
 from trex.schemas import EvidenceSummary, LaunchDecision, RouteValueSummary
 from trex.tests.fixtures.adaptive_timeout_and_backfill import _route_value_evidence
@@ -64,19 +62,6 @@ def test_tick_sort_value_is_the_evidence_tick_parser():
         assert controller._tick_sort_value(tick_id) == _tick_to_int(tick_id)
     # Unparseable ids keep the "sort oldest" contract.
     assert controller._tick_sort_value(None) == controller._tick_sort_value("t20261019_101010") == -1
-
-
-# --------------------------------------------------------------------------- hotspot map
-
-def test_structure_summary_of_a_renumbered_design_shows_the_hotspot_map(tmp_path):
-    from trex.tests.fixtures.structure_summary import _row
-    row = _row(tmp_path)
-    translation = json.dumps({"A39": "A11", "A69": "A41", "A91": "A63"}, sort_keys=True)
-    row["bins"].update(af2_site_distances_A=json.dumps({"A11": 4.1, "A41": 5.0, "A63": 7.2}),
-                       af2_site_cleft_engaged="A11,A41", af2_site_hotspot_map=translation)
-    bins = ss.summarize(row)["record_bins"]
-    assert "A11" in bins["af2_site_distances_A"]
-    assert bins.get("af2_site_hotspot_map") == translation
 
 
 # --------------------------------------------------------------------------- one in-flight definition

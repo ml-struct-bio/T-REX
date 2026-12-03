@@ -1,25 +1,15 @@
 """Compact, execution-scoped independent failure facts; synthetic CPU records only."""
 from copy import deepcopy
 from dataclasses import replace
-from functools import partial
 import json
-from unittest.mock import MagicMock
 import pytest
-from trex import planner, supervisor
-from trex.execution import campaign_runtime as runtime
 from trex.execution.failure_evidence import failure_summary, compact_result_failure
 from trex.methods.evidence import evaluation_feedback, bind_failure_refs
 from trex.identity import RecordRef, digest
-from trex.schemas import ResultRecord, to_jsonable
-from trex.context_profiles import SHARED_EVIDENCE
-from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE
+from trex.schemas import to_jsonable
 from trex.llm.decision_sharing import present, expand
-from trex.tests.fixtures.excluded_evaluation_lookup import record
-from trex.tests.fixtures.campaign_control import bridge, campaign
-from trex.tests.fixtures.lookup_dialogue import reply
-from trex.tests.fixtures.reference_transport_runtime import wire_reply
-from trex.reference_transport import AliasDialogue
-from trex.tests.fixtures.planner_reply import planner_reply
+from trex.tests.fixtures.excluded_evaluations import record
+from trex.tests.fixtures.campaign_control import bridge, campaign  # noqa: F401  (rewrite alternative of (4)-35)
 
 ORIGIN = "00000000-0000-0000-0000-000000000001"
 
@@ -121,10 +111,21 @@ def test_different_refs_or_fact_values_never_share(damage):
     assert "failure_facts_ref" not in shown["evidence"]["independent_evaluations"]["protocols"][0]["failures"]["examples"][0]
     assert expand(shown) == body
 
+
+# REWRITE alternative of (4)-35: the same failure facts, now in the role's single sent input.
 @pytest.mark.parametrize("role", ["planner","supervisor"])
 @pytest.mark.parametrize("reference_profile", ["full_refs", "aliases"])
-@pytest.mark.parametrize("bridge", [STRUCTURAL_BINDER_PROFILE], indirect=True)
-def test_both_roles_receive_failure_facts_without_reading_all_raw_records(campaign, monkeypatch, role, reference_profile):
+@pytest.mark.parametrize("bridge", ["canonical_af2_binder_aligned"], indirect=True)
+def test_both_roles_receive_failure_facts_in_the_first_input(campaign, monkeypatch, role, reference_profile):
+    from unittest.mock import MagicMock
+    from trex import planner, supervisor
+    from trex.context_profiles import SHARED_EVIDENCE
+    from trex.execution import campaign_runtime as runtime
+    from trex.reference_transport import AliasDialogue
+    from trex.schemas import ResultRecord
+    from trex.tests.fixtures.planner_reply import planner_reply
+    from trex.tests.fixtures.reference_transport_runtime import wire_reply
+    from trex.tests.fixtures.role_dialogue import reply
     adapter, evidence = campaign
     adapter.config["campaign"]["context_profile"] = SHARED_EVIDENCE
     adapter.config["campaign"]["reference_profile"] = reference_profile
@@ -138,7 +139,6 @@ def test_both_roles_receive_failure_facts_without_reading_all_raw_records(campai
     context = runtime.project(adapter, evidence)
     bound = bind_failure_refs(block, [(RecordRef(adapter.origin,"result",r.result_id,digest(to_jsonable(r))),to_jsonable(r)) for r in rows])
     evidence = replace(evidence, task_context=context, independent_evaluations=bound)
-    resolve = partial(runtime.resolve_context_refs, adapter, context)
     observed=[]
     aliases = AliasDialogue(context, role).aliases
     def canonical_refs(value, key=None):
@@ -149,53 +149,25 @@ def test_both_roles_receive_failure_facts_without_reading_all_raw_records(campai
         if isinstance(value, list):
             return [canonical_refs(v) for v in value]
         return value
-    def respond(value, messages):
-        return (wire_reply(value, messages, context, role) if reference_profile == "aliases" else reply(value))
     def chat(messages,**kw):
         body = expand(canonical_refs(json.loads(messages[0]["content"])))
         observed.append(body)
-        if len(observed)==1:
-            return respond({"snapshot_id":context["snapshot_id"],"needs_context_pages":[
-                {"ref":context["summary_ref"],"field":["independent_evaluations","protocols"],"offset":0,"limit":1}],
-                "rationale":"Inspect bounded failure causes/settings, not every raw result."}, messages)
-        group=body["context_pages"][0]["data"][0]
-        assert group["failures"]["by_category"] == {"oom":6}
-        examples=group["failures"]["examples"]
-        assert [e["config"]["effective_config"]["num_recycles"] for e in examples]==[5,6]
-        assert all(e["reason"]=="CUDA out of memory" and e["ref"]["row_sha256"] for e in examples)
-        assert "context_expansions" not in body or not body["context_expansions"]
         final={"abstain":True,"rationale":"CPU summary facts are sufficient for this synthetic review."}
         if role=="planner":final=planner_reply(**final)
         else:final.update(mode_mixture={},candidate_decisions=[],actions=[])
-        return respond(final, messages)
+        return wire_reply(final, messages, context, role) if reference_profile == "aliases" else reply(final)
     client=MagicMock();client.chat.side_effect=chat
     module=planner if role=="planner" else supervisor
     monkeypatch.setattr(module,"create_client",lambda *a,**kw:client)
-    out=(module.call_planner(evidence,[],[],tick_id_int=1,context_resolver=resolve) if role=="planner"
-         else module.call_supervisor(evidence,[],[],context_resolver=resolve))
+    out=(module.call_planner(evidence,[],[],tick_id_int=1) if role=="planner"
+         else module.call_supervisor(evidence,[],[]))
     assert out.valid and (len(out.cards)==1 if role=="planner" else out.abstain),out.fail_reason
-    assert len(observed)==2
-
-
-@pytest.mark.parametrize("placement", ["lookup", "page"])
-def test_failure_sharing_survives_lookup_and_page_hash_restoration(placement):
-    from trex.evidence_pages import project_page, verify_page
-    body = shared_body()
-    block = body["evidence"].pop("independent_evaluations")
-    row = {"independent_evaluations":block}
-    ref = RecordRef(ORIGIN, "evidence", "tick", digest(row)).to_dict()
-    snapshot = digest("fixture snapshot")
-    if placement == "lookup":
-        body["context_expansions"] = [{"ref":ref,"row":row}]
-    else:
-        request = {"ref":ref,"field":["independent_evaluations","protocols"],"offset":0,"limit":1}
-        body["context_pages"] = [project_page(snapshot, request, row)]
-    before = deepcopy(body)
-    shown, metadata = present(body)
-    assert metadata["changed"]
-    restored = expand(shown)
-    assert restored == before
-    if placement == "page":
-        verify_page(restored["context_pages"][0], snapshot, request)
-    else:
-        assert digest(restored["context_expansions"][0]["row"]) == ref["row_sha256"]
+    body,=observed  # one call: the facts are in the first input, no second read
+    shown=body["evidence"]["independent_evaluations"]["items"]
+    group,=[g for g in shown["protocols"] if (g.get("failures") or {}).get("by_category")]
+    assert group["failures"]["by_category"] == {"oom":6}
+    examples=group["failures"]["examples"]
+    assert [e["config"]["effective_config"]["num_recycles"] for e in examples]==[5,6]
+    assert all(e["reason"]=="CUDA out of memory" and e["ref"]["row_sha256"] for e in examples)
+    exact={digest(to_jsonable(r)) for r in rows}
+    assert {e["ref"]["row_sha256"] for e in examples} <= exact

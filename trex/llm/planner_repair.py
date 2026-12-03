@@ -111,7 +111,7 @@ def pack_with_repair(body, system_prompt, repair, *, max_bytes=None, role=None):
                    "receipt": {**baseline["receipt"], "request_bytes": size, "layout": layout}}
         if "evidence_exposure" in request:
             from ..evidence_exposure import inventory
-            request["evidence_exposure"] = inventory(request, source_expansions=body.get("context_expansions") or ())
+            request["evidence_exposure"] = inventory(request)
     request["receipt"] = {**request["receipt"], "planner_schema_repair": {
         "status": "included" if included else "omitted_to_preserve_current_input",
         "source_snapshot_id": repair["source_snapshot_id"],

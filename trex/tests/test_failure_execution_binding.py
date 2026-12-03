@@ -58,8 +58,8 @@ def test_one_parser_failed_worker_keeps_both_dispatches_and_one_cost_through_del
     original=[to_jsonable(r) for r in adapter.archive.iter_records(DispatchRecord)]
     fresh=refreshed_context(adapter,observed,classified_results=[result],spawning_actions={result.result_id:candidate})
     assert fresh.execution_realization['work_records']==records
-    source,=runtime.resolve_context_refs(adapter,fresh.task_context,[fresh.task_context['summary_ref']])
-    assert source['row']['execution_realization']['work_records']==records
+    source=runtime.load_snapshot(adapter,fresh.task_context['snapshot_id']).resolve(runtime.RecordRef(**fresh.task_context['summary_ref']))
+    assert source['execution_realization']['work_records']==records
     body=json.loads(planner.build_user_prompt(fresh,[to_jsonable(hypothesis)],[]) if role=='planner' else supervisor.build_user_prompt(fresh,[hypothesis],[]))
     for name,step in packing.STEPS:
         step(body)

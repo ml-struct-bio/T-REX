@@ -428,23 +428,14 @@ def deferred_cards_reason(assessment: dict) -> str:
     reason = assessment.get("reason")
     return ("cards_deferred: every card cites rows whose required components were not in this view"
             + (f" ({reason})" if reason else "") + ". " + " | ".join(parts)
-            + ". Look them up as stated, or cite rows shown with these components.")
+            + ". Cite rows shown with these components.")
 
 
 def _missing_row_hint(missing: dict) -> str:
-    """The lookup that returns a row's missing components. needs_context_refs returns the
-    original row (its metrics); the parents scope returns the scoped components
-    (scope, advisory, requested_interpretation, execution_history) and history_coverage."""
+    """One cited row and the required components its shown form lacked."""
     ref = missing.get("ref") or {}
     components = list(missing.get("components") or [])
-    if set(components) <= {"metrics"}:
-        lookup = "needs_context_refs [this ref]"
-    else:
-        # A complete scope request: context_discovery.validate needs all four fields.
-        request = json.dumps([{"collection": "parents", "where": {"local_id": ref.get("local_id")},
-                               "offset": 0, "limit": 1}])
-        lookup = f"needs_context_scopes {request}"
-    return f"{ref.get('kind')} {ref.get('local_id')}: {', '.join(components)} -> look up with {lookup}"
+    return f"{ref.get('kind')} {ref.get('local_id')}: {', '.join(components)}"
 
 
 def _extract_json(text: str) -> dict | None:
@@ -544,8 +535,6 @@ def _validate_schema_with_feedback(obj: dict, *, allowed_evidence_refs=None) -> 
 
 def _validate_schema_impl(obj: dict, *, allowed_evidence_refs: set[str] | None=None) -> tuple[bool, str]:
     """Validate the Planner response without a runtime jsonschema dependency."""
-    if 'needs_context_refs' in obj or 'needs_context_pages' in obj:
-        return (False, 'context_request_requires_bounded_lookup_not_card_repair')
     valid_families = _valid_action_families()
     for k in ('abstain', 'cards'):
         if k not in obj:
@@ -647,7 +636,7 @@ def _disallowed_card_refs(obj, allowed_refs) -> bool:
                for card in (cards if isinstance(cards, list) else []))
 
 
-def _a5x_card_local_refs(obj: dict, user_payload: str, allowed_refs: set[str], *, drop_unresolved=True, source_expansions=()):
+def _a5x_card_local_refs(obj: dict, user_payload: str, allowed_refs: set[str], *, drop_unresolved=True):
     """An unresolvable evidence_refs string is dropped from its card with a warning.
 
     A card keeping no valid evidence ref, or with an unresolvable typed ref or baseline ref
@@ -659,7 +648,7 @@ def _a5x_card_local_refs(obj: dict, user_payload: str, allowed_refs: set[str], *
     from .identity import digest
     outside = {k: v for k, v in obj.items() if k != "cards"} if isinstance(obj, dict) else {}
     _, _, invalid_outside = normalize_input_references(
-        outside, user_payload, allowed_refs, source_expansions=source_expansions)
+        outside, user_payload, allowed_refs)
     cards = obj.get("cards") if isinstance(obj, dict) else None
     if invalid_outside or not isinstance(cards, list):
         return obj, list(invalid_outside) or ["cards_not_list"], [], [], None
@@ -670,12 +659,11 @@ def _a5x_card_local_refs(obj: dict, user_payload: str, allowed_refs: set[str], *
             index_map.append(index)
             continue
         rest, _, invalid_rest = normalize_input_references(
-            {k: v for k, v in card.items() if k != "evidence_refs"}, user_payload, allowed_refs,
-            source_expansions=source_expansions)
+            {k: v for k, v in card.items() if k != "evidence_refs"}, user_payload, allowed_refs)
         good, bad, typed_bad = [], [], []
         for ref in card["evidence_refs"]:
             fixed, _, invalid = normalize_input_references(
-                {"evidence_refs": [ref]}, user_payload, allowed_refs, source_expansions=source_expansions)
+                {"evidence_refs": [ref]}, user_payload, allowed_refs)
             value = fixed["evidence_refs"][0] if fixed["evidence_refs"] else ref
             typed = isinstance(ref, dict) or (isinstance(ref, str) and ref.lstrip().startswith("{"))
             if invalid or not _evidence_ref_allowed(value, allowed_refs):
@@ -732,7 +720,6 @@ def call_planner(
     cfg: PlannerCallConfig | None = None,
     available_families: list[str] | None = None,
     recent_critic_flags: list[str] | None = None,
-    context_resolver=None,
     shared_context=None,
     repair_context=None,
     attempt: int = 0,
@@ -756,12 +743,7 @@ def call_planner(
             recent_critic_flags=recent_critic_flags,
         )
 
-    from .evidence_refs import lookup_sources
-    lookup_context = shared_context if shared_context is not None else {}
-    citation_input = user_payload
-
-    def citation_sources():
-        return lookup_sources(citation_input, lookup_context)
+    role_context = shared_context if shared_context is not None else {}
 
     # Resolve the system prompt for the configured variant.
     from .context_profiles import EXPLICIT_EXPLANATION, uses_explicit_explanation
@@ -782,18 +764,17 @@ def call_planner(
     started = time.time()
     input_audit = {}
     try:
-        from .llm.lookup_dialogue import chat
+        from .llm.role_dialogue import chat
         def complete_response(obj, payload):
             from .evidence_refs import prompt_reference_roots
             from .llm.response_objects import validate_in_input
             refs = allowed_refs | prompt_reference_roots(payload)
             return validate_in_input(obj, payload, refs,
-                lambda candidate: _validate_schema(candidate, allowed_evidence_refs=refs),
-                source_expansions=citation_sources())
+                lambda candidate: _validate_schema(candidate, allowed_evidence_refs=refs))
         resp, user_payload = chat(evidence=evidence, user_payload=user_payload,
             system_prompt=system_prompt, cfg=cfg, create_client=create_client,
-            parse_json=_extract_json, resolver=context_resolver, role="planner",
-            repair_context=repair_context, shared_context=lookup_context, validate_response=complete_response)
+            parse_json=_extract_json, role="planner",
+            repair_context=repair_context, shared_context=role_context, validate_response=complete_response)
         input_audit = resp.usage["input_artifact"]
     except Exception as exc:  # noqa: BLE001
         from .llm.call_outcome import call_failure_reason
@@ -864,7 +845,7 @@ def call_planner(
     allowed_refs.update(prompt_reference_roots(user_payload))
     original_obj = obj
     obj, ref_repairs, invalid_refs = normalize_input_references(
-        obj, user_payload, allowed_refs, source_expansions=citation_sources())
+        obj, user_payload, allowed_refs)
     if ref_repairs:
         resp.usage = {**(resp.usage or {}), "evidence_reference_repairs": ref_repairs}
     ref_card_rejections, card_index_map = [], None
@@ -873,7 +854,7 @@ def call_planner(
         # recorded reason; a card left without a valid citation, or with an unresolved typed
         # or baseline ref, is rejected alone; never the whole output.
         obj, invalid_refs, ref_drops, ref_card_rejections, card_index_map = _a5x_card_local_refs(
-            original_obj, user_payload, allowed_refs, source_expansions=citation_sources())
+            original_obj, user_payload, allowed_refs)
         if ref_drops:
             resp.usage = {**(resp.usage or {}), "evidence_reference_drops": ref_drops}
             print(f"  [planner] dropped unresolvable evidence_refs (card kept): {ref_drops[:2]}", flush=True)

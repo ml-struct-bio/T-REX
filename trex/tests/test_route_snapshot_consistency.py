@@ -2,7 +2,7 @@
 
 Role answers and generation outputs are synthetic. Archive persistence, controller
 restart, candidate construction/admission, settled accounting, evidence assembly,
-project(), immutable lookup and role prompt builders are real.
+project(), the immutable snapshot and role prompt builders are real.
 """
 from copy import deepcopy
 from dataclasses import replace
@@ -22,6 +22,12 @@ from trex.schemas import EvidenceSummary, PlannerOutput, ResultRecord, Superviso
 from trex.tests.fixtures.campaign_control import action, bridge, built, campaign, launch  # noqa: F401
 from trex.tests.fixtures.target_neutral_campaign import target_campaign  # noqa: F401
 from trex.tick.config import FoldseekConfig, LiveTickConfig, SequenceDedupConfig
+
+
+def _frozen(adapter, context):
+    """The exact frozen summary row of the bound snapshot, as {ref, row}."""
+    ref = context["summary_ref"]
+    return {"ref": ref, "row": runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(runtime.RecordRef(**ref))}
 
 
 @pytest.fixture(autouse=True)
@@ -143,7 +149,7 @@ def test_refresh_includes_new_settled_same_route_cost_without_rewriting_old_sour
     from trex.execution.control_actions import refreshed_context
     adapter, candidate, snapshots, records, spawning, prepared = _prepared_case(campaign, target_campaign)
     context = prepared.task_context
-    old_source = runtime.resolve_context_refs(adapter, context, [context["summary_ref"]])[0]
+    old_source = _frozen(adapter, context)
     snapshots.update({path.name: path.read_bytes()
                       for path in (adapter.archive.root / "evidence_snapshots").glob("*.json")})
     second = replace(candidate, candidate_id="second-same-route-launch")
@@ -157,14 +163,13 @@ def test_refresh_includes_new_settled_same_route_cost_without_rewriting_old_sour
     assert routes.candidate_route_id(second) == rid
     assert routes.ledger_row(prepared.route_ledger, rid)["route_gpu_h"] == 2.
     assert routes.ledger_row(fresh.route_ledger, rid)["route_gpu_h"] == 2.5
-    source = runtime.resolve_context_refs(adapter, fresh.task_context,
-                                          [fresh.task_context["summary_ref"]])[0]["row"]
+    source = _frozen(adapter, fresh.task_context)["row"]
     assert source["route_ledger"] == fresh.route_ledger
     assert source["family_route_accounting"] == fresh.family_route_accounting
     assert source["evaluation_state"] == fresh.evaluation_state
     assert fresh.evaluation_state == fresh.task_context["evaluation_state"]
     assert fresh.task_context["snapshot_id"] != context["snapshot_id"]
-    assert runtime.resolve_context_refs(adapter, context, [context["summary_ref"]])[0] == old_source
+    assert _frozen(adapter, context) == old_source
     _assert_old_snapshots_unchanged(adapter, snapshots)
 
 
@@ -179,7 +184,7 @@ def test_selected_policy_summary_annotation_matches_its_frozen_source(campaign, 
     monkeypatch.setattr(adapter, "evaluation_policy", selected)
     fresh = refreshed_context(adapter, prepared, classified_results=records, spawning_actions=spawning)
     context = fresh.task_context
-    source = runtime.resolve_context_refs(adapter, context, [context["summary_ref"]])[0]["row"]
+    source = _frozen(adapter, context)["row"]
     assert source["evaluation_state"] == context["evaluation_state"] == fresh.evaluation_state
     assert fresh.evaluation_state["resolved_evaluation_policy"] == selected.document()
     assert source["route_ledger"] == fresh.route_ledger
@@ -204,6 +209,6 @@ def test_unavailable_route_refresh_cannot_reuse_old_family_totals(campaign, targ
     assert fresh.route_ledger["status"] == "unavailable"
     assert fresh.family_route_accounting == {}
     context = fresh.task_context
-    source = runtime.resolve_context_refs(adapter, context, [context["summary_ref"]])[0]["row"]
+    source = _frozen(adapter, context)["row"]
     assert source["route_ledger"] == fresh.route_ledger
     assert source["family_route_accounting"] == {}

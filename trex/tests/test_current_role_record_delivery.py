@@ -141,8 +141,7 @@ def test_single_evidence_owners_reach_both_roles_and_exact_lookup(ready_current_
     assert shown["recorded_gpu_h_total"] == 5.
     assert shown["run_su_per_recorded_gpu_h_total"] == .8
     summary_ref = shown["presentation"]["full_summary_ref"]
-    expanded, = runtime.resolve_context_refs(adapter, controller_context, [summary_ref])
-    raw = expanded["row"]
+    raw = runtime.load_snapshot(adapter, controller_context["snapshot_id"]).resolve(runtime.RecordRef(**summary_ref))
     assert digest(raw) == summary_ref["row_sha256"]
     assert raw["run_su_count"] == 4 and raw["run_su_count_delta"] == 1
     execution = raw["execution_realization"]

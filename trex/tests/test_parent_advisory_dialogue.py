@@ -16,7 +16,7 @@ from trex import decision_dependencies as dep
 from trex.execution import campaign_runtime as runtime
 from trex.identity import digest
 pass
-from trex.llm import lookup_dialogue
+from trex.llm import role_dialogue
 from trex.tests.fixtures.campaign_control import action, bridge, campaign, card
 from trex.tests.test_dependency_redecision import final, gated
 from trex.tests.fixtures.output_compaction import compact_output
@@ -63,7 +63,6 @@ def test_missing_parent_observation_causes_fresh_role_choice(campaign, target_ca
     assert second[dep.KEY]["rows"][0]["facts"]["advisory"] == [
         {**item, "kind": (item["kind"])}
         for item in source["input_rows"][0]["advisory"]]
-    assert second["context_lookup_rounds_remaining"] == 1
     assert output.usage["context_calls"][0]["dependency_redecision_required"]
     assert all(p["eligible"] for p in output.usage["decision_dependencies"]["proposals"])
     if role == "planner":
@@ -107,7 +106,7 @@ def test_exact_global_observation_avoids_duplicate_role_call(campaign, target_ca
         for item in evidence.task_context["input_rows"][0]["advisory"]]
 
 
-def test_exhausted_lookup_defers_only_parent_needing_observation(campaign, target_campaign, monkeypatch):
+def test_exhausted_redecision_defers_only_parent_needing_observation(campaign, target_campaign, monkeypatch):
     from trex.schemas import ResultRecord, hypothesis_comparison_refs
     adapter, evidence = campaign
     original = next(adapter.archive.iter_records(ResultRecord))
@@ -126,10 +125,10 @@ def test_exhausted_lookup_defers_only_parent_needing_observation(campaign, targe
     client = MagicMock()
     client.chat.return_value = response(value)
     monkeypatch.setattr(planner, "create_client", lambda *a, **kw: client)
-    monkeypatch.setitem(lookup_dialogue.LIMITS, "max_lookup_rounds", 0)
+    monkeypatch.setattr(role_dialogue, "REDECISIONS", 0)
     output = planner.call_planner(evidence, [], [], tick_id_int=1)
     assert output.valid and len(output.cards) == 1, output.fail_reason
     assert hypothesis_comparison_refs(output.cards[0]) == [other_ref]
-    assert output.usage["dependency_deferrals"]["reason"] == "lookup_budget_exhausted"
+    assert output.usage["dependency_deferrals"]["reason"] == "redecision_limit_reached"
     assert client.chat.call_count == 1
     assert len(json.loads(output.raw_text)["cards"]) == 2

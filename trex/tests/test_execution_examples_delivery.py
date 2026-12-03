@@ -182,9 +182,8 @@ def test_archive_projection_reaches_actual_role_input(campaign, target_campaign,
     assert example["costs"]["recorded_native_gpu_h"] == pytest.approx(.21)
     assert example["costs"]["recorded_canonical_eval_gpu_h"] == .05
     assert example["failure"]["category"] == "oom"
-    [resolved] = runtime.resolve_context_refs(adapter, context, [example["detail_ref"]])
-    assert resolved["ref"] == example["detail_ref"]
-    assert digest(resolved["row"]) == example["detail_ref"]["row_sha256"]
+    resolved = runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(runtime.RecordRef(**example["detail_ref"]))
+    assert digest(resolved) == example["detail_ref"]["row_sha256"]
     assert [to_jsonable(row) for row in adapter.archive.iter_records(ResultRecord)] == before
     assert request_bytes(audit["system"], audit["messages"][0]["content"]) <= 270000
 
@@ -208,12 +207,12 @@ def test_execution_receipt_revision_is_not_another_observation(campaign, target_
     assert first_ref["row_sha256"] != next_ref["row_sha256"]
     assert later["decision_focus"]["changes"]["added_count"] == 1
     assert later["decision_focus"]["changes"]["changed_count"] == 0
-    [row] = runtime.resolve_context_refs(adapter, later, [next_ref])
-    assert {r["local_id"] for r in row["row"]["source_refs"]} == {
+    row = runtime.load_snapshot(adapter, later["snapshot_id"]).resolve(runtime.RecordRef(**next_ref))
+    assert {r["local_id"] for r in row["source_refs"]} == {
         "receipt-source-first", "receipt-source-second"}
 
 
-def test_only_verified_success_can_page_its_native_launch_metadata(campaign, target_campaign):
+def test_only_verified_success_shows_native_launch_metadata_and_the_snapshot_keeps_it(campaign, target_campaign):
     adapter, evidence = campaign
     target_campaign(adapter.target.target_id)
     original = next(adapter.archive.iter_records(ResultRecord))
@@ -232,10 +231,9 @@ def test_only_verified_success_can_page_its_native_launch_metadata(campaign, tar
     assert sent["configuration"]["value"]["native_overrides_excerpt"] == args[1:3]
     assert sent["configuration"]["value"]["effective_config"] == config["effective_config"]
     assert source["configuration"]["value"] == config
-    request = {"ref": sent["detail_ref"], "field": ["configuration", "value", "native_overrides"],
-               "offset": 0, "limit": 16}
-    [page] = runtime.resolve_context_refs(adapter, evidence.task_context, [request])
-    assert page["data"] == args
+    archived = runtime.load_snapshot(adapter, evidence.task_context["snapshot_id"]).resolve(
+        runtime.RecordRef(**sent["detail_ref"]))
+    assert archived["configuration"]["value"]["native_overrides"] == args
     assert example(evidence_view(replace(evidence, task_context={}))["execution_realization"]) == source
     failed = deepcopy(evidence.execution_realization)
     example(failed)["selected_for"].append("failure")

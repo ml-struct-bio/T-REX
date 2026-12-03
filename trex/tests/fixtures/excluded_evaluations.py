@@ -1,4 +1,4 @@
-"""Fixtures and helpers that ``test_excluded_evaluation_lookup.py`` shares with other test modules."""
+"""Excluded-evaluation result fixtures shared by test modules."""
 
 import json
 from trex.identity import digest

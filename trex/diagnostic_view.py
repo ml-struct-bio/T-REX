@@ -54,7 +54,7 @@ def refresh(body):
         return
     if uses_goal_context(body.get("task_context") or {}):
         # This derived table repeats field paths, not measurements or coverage.
-        # Keep every underlying fact and the existing archive lookup contract.
+        # Keep every underlying fact and its exact archive ref.
         # Pop also clears this table from a saved view that is repacked here.
         body.pop("diagnostics", None)
         return

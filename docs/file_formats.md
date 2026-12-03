@@ -143,9 +143,8 @@ See the [report lookup](../trex/reporting/decisions.py) and
 [dispatch reason tests](../trex/tests/test_dispatch_system_reason.py).
 
 For each displayed Planner or Supervisor call, `path_citations` checks distinct
-literal paths rooted at `task_context`, `evidence`, or a supported lookup block
-(`context_pages`, `context_expansions`, `context_scope_results`,
-`context_structure_summaries`, `context_dependency_evidence`). For example,
+literal paths rooted at `task_context`, `evidence`, or the dependency
+re-decision block `context_dependency_evidence`. For example,
 `task_context.methods.m.receipt_notes` may appear in the system message's
 static context even when the user message contains only the method name.
 `input_rounds` lists the one-based rounds in that call where the path exists.
@@ -218,7 +217,7 @@ ledger remain authoritative for completion, scientific success, SU and cost.
 
 The default prompt separates approved batch/lease
 state from observed active workers. Archived execution-history summaries are
-available through detail lookup; they are not inserted as an additional block
+archived rows identified by exact refs; they are not inserted as an additional block
 into the default evidence view.
 
 See the [dispatch deferral tests](../trex/tests/test_dispatch_deferred_contract.py).

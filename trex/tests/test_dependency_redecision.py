@@ -13,7 +13,7 @@ from trex.context_profiles import SHARED_EVIDENCE
 from trex.identity import digest
 from trex.schemas import ResultRecord
 from trex.execution import campaign_runtime as runtime
-from trex.llm import lookup_dialogue as dialogue
+from trex.llm import role_dialogue as dialogue
 from trex.tests.fixtures.campaign_control import bridge, campaign, card, action
 from trex.tests.fixtures.output_contract_v2 import profile, response
 from trex.tests.fixtures.output_compaction import compact_output
@@ -64,7 +64,6 @@ def test_planner_reconsiders_partial_history_then_builds_new_choice(campaign, mo
     second = json.loads(client.chat.call_args_list[1].args[0][0]['content'])
     assert second[dep.KEY]['history_coverage']['status'] == 'partial'
     assert second[dep.KEY]['rows'][0]['facts']['execution_history']['dispatched_batches'] == 3
-    assert second['context_lookup_rounds_remaining'] == 1
 
 def test_already_supplied_components_do_not_add_model_calls(campaign, monkeypatch):
     (_, evidence) = campaign
@@ -99,14 +98,14 @@ def test_missing_evidence_at_budget_end_defers_only_affected_card(campaign, monk
     client = MagicMock()
     client.chat.return_value = response(obj)
     monkeypatch.setattr(planner, 'create_client', lambda *a, **kw: client)
-    monkeypatch.setitem(dialogue.LIMITS, 'max_lookup_rounds', 0)
+    monkeypatch.setattr(dialogue, 'REDECISIONS', 0)
     out = planner.call_planner(evidence, [], [], tick_id_int=1)
     assert out.valid and len(out.cards) == 1, out.fail_reason
     from trex.schemas import hypothesis_comparison_refs
     assert hypothesis_comparison_refs(out.cards[0]) == [entry['ref'] for entry in unrelated['comparison_refs']]
     assert campaign_contract.build_candidates(out.cards, evidence)[0].parent_result_id == 'independent_parent'
     assert client.chat.call_count == 1
-    assert out.usage['dependency_deferrals']['reason'] == 'lookup_budget_exhausted'
+    assert out.usage['dependency_deferrals']['reason'] == 'redecision_limit_reached'
     assert len(json.loads(out.raw_text)['cards']) == 2
 
 def test_supervisor_has_own_evidence_and_fresh_allocation_response(campaign, monkeypatch):
@@ -180,16 +179,3 @@ def test_elapsed_redecision_budget_does_not_promote_old_proposal(campaign, monke
     assert out.cards == []
     assert client.chat.call_count == 1
     assert out.usage['dependency_deferrals']['reason'] == 'role_time_budget_exhausted'
-
-def test_field_pages_can_supply_components_without_a_full_row(campaign):
-    from trex.evidence_pages import project_page
-    (adapter, evidence) = campaign
-    evidence = gated(evidence)
-    ctx = evidence.task_context
-    source = ctx['input_rows'][0]
-    ref = source['ref']
-    row = runtime.load_snapshot(adapter, ctx['snapshot_id']).resolve(runtime.RecordRef(**ref))
-    pages = [project_page(ctx['snapshot_id'], {'ref': ref, 'field': field, 'offset': 0, 'limit': 16}, row) for field in ('metrics', 'bins')]
-    body = {'task_context': {'snapshot_id': ctx['snapshot_id'], 'input_rows': [{'ref': ref, 'bins': source['bins']}]}, 'context_pages': pages}
-    result = dep.assess(final(card(evidence)), role='planner', context=ctx, payload=json.dumps(body))
-    assert result['proposals'][0]['eligible']

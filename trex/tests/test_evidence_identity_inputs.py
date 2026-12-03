@@ -5,7 +5,6 @@ import uuid
 
 import pytest
 
-from trex.evidence_pages import project_page, validate_request, verify_page
 from trex.identity import EvidenceSnapshot, RecordRef, archive_uuid, digest, validated_snapshot_id
 
 
@@ -29,14 +28,6 @@ def test_malformed_reference_kind_is_a_validation_error(value):
         reference(kind=value)
 
 
-@pytest.mark.parametrize("value", [None, [], "r1", {},
-                                  {**reference().to_dict(), "extra": 1},
-                                  {k: v for k, v in reference().to_dict().items() if k != "local_id"}])
-def test_malformed_page_ref_is_a_validation_error(value):
-    with pytest.raises(ValueError):
-        validate_request(dict(ref=value, field="items", offset=0, limit=1))
-
-
 @pytest.mark.parametrize("payload", [None, [], "origin", 7, True,
                                      {"schema": "trex.archive-identity.v1", "archive_id": None},
                                      {"schema": "trex.archive-identity.v1", "archive_id": []}])
@@ -49,7 +40,7 @@ def test_malformed_archive_manifest_is_a_validation_error(tmp_path, payload):
     assert path.read_bytes() == original
 
 
-def test_snapshot_and_page_keep_exact_namespace_revision_and_detached_values():
+def test_snapshot_keeps_exact_namespace_revision_and_detached_values():
     row = {"items": [{"value": 1.23456789}, {"value": None}]}
     ref = reference(row_sha256=digest(row))
     snapshot = EvidenceSnapshot([(ref, row)])
@@ -66,11 +57,7 @@ def test_snapshot_and_page_keep_exact_namespace_revision_and_detached_values():
     assert snapshot.resolve(ref) == original
     resumed = EvidenceSnapshot([(ref, json.loads(json.dumps(original)))])
     assert resumed.snapshot_id == snapshot.snapshot_id
-    request = dict(ref=ref.to_dict(), field="items", offset=0, limit=1)
-    page = project_page(snapshot.snapshot_id, request, original)
-    verify_page(page, resumed.snapshot_id, request)
-    assert page["data"] == original["items"][:1]
-    assert page["complete_record"] is False
+    assert resumed.resolve(ref)["items"][:1] == original["items"][:1]  # the first item, exact, from the frozen row
     for wrong in [reference(archive_id="00000000-0000-0000-0000-000000000002", row_sha256=digest(original)),
                   reference(kind="result", row_sha256=digest(original)),
                   reference(row_sha256=digest({"items": []}))]:

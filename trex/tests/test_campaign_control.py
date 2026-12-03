@@ -390,7 +390,7 @@ def test_full_tick_observation_to_atomic_launch_without_su(campaign, monkeypatch
         assert first['previous_rejections'] == [] and second['snapshot_id'] != first['snapshot_id']
         shown = second['previous_rejections'][0]
         assert shown['code'] == 'resource_ceiling' and shown['role'] == 'supervisor'
-        assert runtime.resolve_context_refs(adapter, second, [shown['detail_ref']])[0]['row']['rejection_id'] == receipts[0]['rejection_id']
+        assert runtime.load_snapshot(adapter, second['snapshot_id']).resolve(runtime.RecordRef(**shown['detail_ref']))['rejection_id'] == receipts[0]['rejection_id']
         from trex.decision_context import prompt_view
         assert shown['detail_ref'] in prompt_view(second)['detail_refs']
         recorded = [d.transaction_rejection for d in adapter.archive.iter_records(SupervisorDecision)]

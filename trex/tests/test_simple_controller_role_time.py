@@ -12,10 +12,10 @@ import pytest
 
 from trex import controller, supervisor
 from trex.execution import campaign_runtime as runtime
-from trex.llm import lookup_dialogue as dialogue
+from trex.llm import role_dialogue as dialogue
 from trex.llm.call_outcome import ROLE_CYCLE, call_failure_reason
 from trex.schemas import PlannerOutput, SupervisorOutput
-from trex.tests.fixtures.lookup_dialogue import reply, request
+from trex.tests.fixtures.role_dialogue import reply, request
 from trex.tests.fixtures.campaign_control import action, bridge, campaign, card  # noqa: F401
 from trex.tests.fixtures.tranche_loop_async import VALID, harness  # noqa: F401
 
@@ -24,73 +24,6 @@ from trex.tests.fixtures.simple_controller_role_time import TIMEOUT_S, _supervis
 
 SUPERVISOR_TIMEOUT = {**VALID, "supervisor": {"valid": False},
                       "fallback_reason": "timeout:ContextRequestError:Role time budget exhausted during packing"}
-
-
-DIALOGUE_S = dialogue.DIALOGUE_CALLS * TIMEOUT_S
-
-
-class ProviderProcessTimeout(TimeoutError):
-    usage = {"failure_kind": "timeout", "timeout_scope": "provider_process"}
-
-
-def _lookup_then(left_s, *, total=DIALOGUE_S, reaches_deadline=True, error=TimeoutError):
-    """First reply asks for a lookup and leaves ``left_s`` of the role's dialogue time;
-    the next call times out, at the role deadline or (``reaches_deadline=False``) earlier."""
-    def provider(clock, evidence):
-        if clock["now"] == clock["begun"]:
-            clock["now"] = clock["begun"] + total - left_s
-            return reply(request(evidence))
-        if reaches_deadline:
-            clock["now"] = clock["begun"] + total
-        raise error("fixture provider timeout")
-    return provider
-
-
-def test_role_time_used_up_between_lookups_is_a_timeout(campaign, monkeypatch):
-    out, client, _ = _supervise(campaign, monkeypatch, _lookup_then(-1.0))
-    assert not out.valid and out.fail_reason.startswith("timeout:"), out.fail_reason
-    assert out.usage["timeout_scope"] == ROLE_CYCLE and client.chat.call_count == 1
-
-
-def test_provider_timeout_at_the_role_deadline_is_a_timeout(campaign, monkeypatch):
-    out, client, timeouts = _supervise(campaign, monkeypatch, _lookup_then(10.0, error=ProviderProcessTimeout))
-    assert client.chat.call_count == 2 and timeouts[-1] <= 10.0
-    assert out.fail_reason.startswith("timeout:") and out.usage["timeout_scope"] == ROLE_CYCLE, out.fail_reason
-    assert out.usage["provider_timeout_scope"] == "provider_process", "the provider's own scope is kept"
-
-
-def test_provider_timeout_before_the_role_deadline_remains_a_call_error(campaign, monkeypatch):
-    """A clipped call that times out early is a provider timeout: observed, not inferred."""
-    out, client, _ = _supervise(campaign, monkeypatch, _lookup_then(10.0, reaches_deadline=False))
-    assert client.chat.call_count == 2
-    assert out.fail_reason.startswith("call_error:") and "timeout_scope" not in out.usage, out.fail_reason
-
-
-def test_role_time_used_up_by_packing_makes_no_provider_attempt(campaign, monkeypatch):
-    packs = []
-
-    def pack(clock):
-        packs.append(clock["now"])
-        if len(packs) == 2:  # packing the request after the lookup crosses the role deadline
-            clock["now"] += 1.0
-
-    out, client, _ = _supervise(campaign, monkeypatch, _lookup_then(.5), pack=pack)
-    assert client.chat.call_count == 1, "no provider attempt after the role time ended"
-    assert out.fail_reason.startswith("timeout:") and "during packing" in out.fail_reason
-    assert out.usage["timeout_scope"] == ROLE_CYCLE
-    # The one real attempt is counted once.
-    assert out.usage["attempt_count"] == 1 and out.usage["input_tokens"] == 10
-    # The wire record stays the input actually sent; the packed, never-sent one is labelled.
-    sent = out.usage["context_calls"][-1]
-    assert out.usage["input_artifact"] == sent["input_artifact"]
-    assert out.usage["context_packing"] == sent["context_packing"]
-    assert out.usage["unsent_input_artifact"] != sent["input_artifact"]
-
-
-def test_legacy_profile_keeps_its_recorded_role_time_form(campaign, monkeypatch):
-    out, client, _ = _supervise(campaign, monkeypatch, _lookup_then(-1.0, total=TIMEOUT_S), recover=False)
-    assert client.chat.call_count == 1
-    assert out.fail_reason.startswith("call_error:") and "timeout_scope" not in out.usage, out.fail_reason
 
 
 def test_provider_timeout_within_role_time_remains_a_call_error(campaign, monkeypatch):
@@ -181,7 +114,7 @@ def test_an_unpackable_first_request_is_recorded_as_unsent(campaign, monkeypatch
     assert "input_artifact" not in usage and usage["unsent_input_artifact"]["sha256"]
 
 
-@pytest.mark.parametrize("after_lookup", [False, True], ids=["first_input", "after_sent_input"])
+@pytest.mark.parametrize("after_lookup", [False], ids=["first_input"])
 def test_campaign_deadline_before_chat_preserves_actual_wire(campaign, monkeypatch, tmp_path, after_lookup):
     """The campaign clock can close during packing, before a client exists."""
     from trex import planner
@@ -206,8 +139,7 @@ def test_campaign_deadline_before_chat_preserves_actual_wire(campaign, monkeypat
     with pytest.raises(dialogue.ContextRequestError, match="PlanningDeadlineReached") as caught:
         dialogue.chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, [], []),
                       system_prompt=planner.planner_system_prompt(), cfg=planner.PlannerCallConfig(),
-                      create_client=factory, parse_json=planner._extract_json,
-                      resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
+                      create_client=factory, parse_json=planner._extract_json)
     usage = caught.value.usage
     assert factory.call_count == client.chat.call_count == int(after_lookup)
     assert len(usage["context_calls"]) == int(after_lookup)
@@ -221,3 +153,113 @@ def test_campaign_deadline_before_chat_preserves_actual_wire(campaign, monkeypat
     else:
         assert "input_artifact" not in usage and "context_packing" not in usage
         assert not usage.get("attempt_count")
+
+
+# REWRITE alternatives of (4)-69..73 and (4)-68[after_sent_input]: the second call is a dependency
+# re-decision. A re-decision that cannot run returns the first answer's supported proposals with a
+# typed deferral reason; it is not a ROLE_CYCLE timeout of the role call.
+class ProviderProcessTimeout(TimeoutError):
+    usage = {"failure_kind": "timeout", "timeout_scope": "provider_process"}
+
+
+def _never(clock, evidence, blocked):
+    raise AssertionError("no re-decision provider call")
+
+
+def test_role_time_used_up_before_a_redecision_keeps_only_supported_proposals(campaign, monkeypatch):
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, _never,
+                                          first_s=dialogue.DIALOGUE_CALLS * TIMEOUT_S + 1.0)
+    assert client.chat.call_count == 1 and out.cards == []
+    assert out.usage["dependency_deferrals"]["reason"] == "role_time_budget_exhausted"
+    assert not (out.fail_reason or "").startswith("timeout:") and out.usage.get("timeout_scope") != ROLE_CYCLE
+
+
+@pytest.mark.parametrize("reaches_deadline", [True, False], ids=["at_role_deadline", "before_role_deadline"])
+def test_a_redecision_provider_timeout_is_a_typed_redecision_timeout(campaign, monkeypatch, reaches_deadline):
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+
+    def second(clock, evidence, blocked):
+        if reaches_deadline:
+            clock["now"] = clock["begun"] + dialogue.DIALOGUE_CALLS * TIMEOUT_S
+        raise ProviderProcessTimeout("fixture provider timeout")
+
+    out, client, created = plan_with_redecision(campaign, monkeypatch, second,
+                                                first_s=dialogue.DIALOGUE_CALLS * TIMEOUT_S - 10.0)
+    assert client.chat.call_count == 2 and created[-1]["timeout"] <= 10.0
+    assert out.cards == [] and out.usage["dependency_deferrals"]["reason"] == "redecision_timeout"
+    attempted = out.usage["context_calls"][-1]
+    assert attempted["failure_kind"] == "timeout" and attempted["raw_response"] is None
+    assert attempted["usage"]["timeout_scope"] == "provider_process", "the provider's own scope is kept"
+    assert out.usage.get("timeout_scope") != ROLE_CYCLE
+    assert out.usage["input_artifact"] == out.usage["context_calls"][0]["input_artifact"]
+
+
+def test_role_time_used_up_by_packing_a_redecision_makes_no_provider_attempt(campaign, monkeypatch):
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+    packs = []
+
+    def pack(clock):
+        packs.append(clock["now"])
+        if len(packs) == 2:  # packing the re-decision request crosses the role deadline
+            clock["now"] += 1.0
+
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, _never, pack=pack,
+                                          first_s=dialogue.DIALOGUE_CALLS * TIMEOUT_S - .5)
+    assert client.chat.call_count == 1, "no provider attempt after the role time ended"
+    assert out.usage["dependency_deferrals"]["reason"] == "role_time_budget_exhausted"
+    assert out.usage["attempt_count"] == 1 and out.usage["input_tokens"] == 10
+    sent = out.usage["context_calls"][-1]
+    assert len(out.usage["context_calls"]) == 1
+    assert out.usage["input_artifact"] == sent["input_artifact"]
+    assert out.usage["context_packing"] == sent["context_packing"]
+    assert "unsent_input_artifact" not in out.usage
+
+
+def test_legacy_profile_redecision_after_role_time_keeps_its_recorded_form(campaign, monkeypatch):
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, _never, recover=False, first_s=TIMEOUT_S + 1.0)
+    assert client.chat.call_count == 1 and out.cards == []
+    assert out.usage["dependency_deferrals"]["reason"] == "role_time_budget_exhausted"
+    assert "timeout_scope" not in out.usage and "dialogue_budget" not in out.usage
+
+
+def test_campaign_deadline_while_packing_a_redecision_preserves_the_sent_wire(campaign, monkeypatch, tmp_path):
+    """The campaign clock closes while the re-decision request is packed, before a client exists."""
+    import json
+    from trex import planner
+    from trex.tests.fixtures.redecision_dialogue import final, gated
+    _, evidence = campaign
+    evidence = gated(evidence)
+    monkeypatch.setattr(dialogue, "_recovering", lambda: True)
+    monkeypatch.setenv("TREX_LLM_AUDIT_DIR", str(tmp_path / "inputs"))
+    monkeypatch.delenv("TREX_PLANNING_DEADLINE_EPOCH", raising=False)
+    packs = []
+    real = dialogue.pack_request
+
+    def pack(*args, **kwargs):
+        packed = real(*args, **kwargs)
+        packs.append(packed)
+        if len(packs) == 2:
+            monkeypatch.setenv("TREX_PLANNING_DEADLINE_EPOCH", str(time.time() - 1))
+        return packed
+
+    monkeypatch.setattr(dialogue, "pack_request", pack)
+    body = json.loads(planner.build_user_prompt(evidence, [], []))
+    body["task_context"]["input_rows"] = []
+    body["task_context"].pop("input_row_index", None)
+    client, factory = MagicMock(), MagicMock()
+    client.chat.return_value = reply(final(card(evidence)))
+    factory.return_value = client
+    with pytest.raises(dialogue.ContextRequestError, match="PlanningDeadlineReached") as caught:
+        dialogue.chat(evidence=evidence, user_payload=json.dumps(body),
+                      system_prompt=planner.planner_system_prompt(), cfg=planner.PlannerCallConfig(),
+                      create_client=factory, parse_json=planner._extract_json, role="planner")
+    usage = caught.value.usage
+    assert len(packs) == 2 and factory.call_count == client.chat.call_count == 1
+    assert len(usage["context_calls"]) == 1 and usage["context_calls"][0]["dependency_redecision_required"]
+    sent = usage["context_calls"][-1]
+    for key in ("input_artifact", "unpacked_input_artifact", "context_packing", "evidence_exposure"):
+        assert usage.get(key) == sent.get(key)
+    assert usage["unsent_input_artifact"]["sha256"] and usage["input_artifact"] != usage["unsent_input_artifact"]
+    assert usage["attempt_count"] == 1 and usage["input_tokens"] == 10

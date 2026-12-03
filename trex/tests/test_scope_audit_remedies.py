@@ -68,7 +68,7 @@ def test_configured_historical_prior_is_identical_in_roles_and_content_addressed
     assert meta['projection_profile'] == 'advisory_prior'
     assert 'schema_version' not in meta and 'schema_version' not in expected
     from unittest.mock import Mock
-    from trex.tests.fixtures.lookup_dialogue import reply
+    from trex.tests.fixtures.role_dialogue import reply
     decision = {'abstain': True, 'confidence': .7, 'rationale': 'Offline memory delivery check'}
     if role == 'planner':
         decision = planner_reply(**decision)

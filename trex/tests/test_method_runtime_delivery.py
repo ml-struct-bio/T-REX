@@ -1,4 +1,4 @@
-"""Frozen diagnostics reach both roles through real projection/lookup/packing; synthetic worker receipts.
+"""Frozen diagnostics reach both roles through real projection/packing; synthetic worker receipts.
 
 Run imports/tests only in CPU Slurm. No provider, native tool or throughput claim.
 """
@@ -14,15 +14,11 @@ from trex import campaign_contract, live_tick, planner, supervisor
 from trex.archive import Archive
 from trex.decision_context import core_view
 from trex.evidence import refinement_cost as rc
-from trex.evidence_pages import verify_page
-from trex.evidence_refs import normalize_input_references
 from trex.execution import campaign_runtime as runtime
 from trex.execution.control_actions import refreshed_context
 from trex.execution.tranche_controller import TrancheController
 from trex.identity import RecordRef, digest
-from trex.llm import lookup_dialogue, context_packing as packing
-from trex.method_lookup_view import verified_lookup_row
-from trex.reference_transport import AliasDialogue
+from trex.llm import context_packing as packing
 from trex.schemas import EvidenceSummary, PlannerOutput, ResultRecord, SupervisorOutput, to_jsonable
 from trex.tests.fixtures.campaign_control import bridge, campaign  # noqa: F401
 from trex.tests.fixtures.refinement_cost_evidence import _caps, _launch
@@ -94,9 +90,13 @@ def assert_measurements(evidence, caps, records):
     return shown
 
 
+def _source(adapter, context):
+    ref = context["summary_ref"]
+    return {"ref": ref, "row": runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(RecordRef(**ref))}
+
+
 def assert_source(adapter, evidence):
-    context = evidence.task_context
-    expanded, = runtime.resolve_context_refs(adapter, context, [context["summary_ref"]])
+    expanded = _source(adapter, evidence.task_context)
     assert digest(expanded["row"]) == expanded["ref"]["row_sha256"]
     assert "complexa_refinement_cost" not in expanded["row"]
     assert expanded["row"]["execution_realization"]["by_family"] == to_jsonable(evidence)["execution_realization"]["by_family"]
@@ -153,8 +153,7 @@ def test_refresh_rebuilds_new_measurements_and_preserves_old_source(delivery, tm
     assert expected["complexa_beam"]["refinement_s_per_final"][0]["median"] == 200.
     assert fresh.task_context["snapshot_id"] != evidence.task_context["snapshot_id"]
     assert_source(adapter, fresh)
-    assert runtime.resolve_context_refs(adapter, evidence.task_context,
-                                        [evidence.task_context["summary_ref"]])[0] == old
+    assert _source(adapter, evidence.task_context) == old
     assert diagnostics(evidence) == old_diagnostics
 
 
@@ -184,53 +183,6 @@ def test_both_roles_keep_all_diagnostic_facts_through_every_packing_tier(deliver
     for family in expected:
         assert wire["evidence"]["execution_realization"]["by_family"][family]["runtime_diagnostics"] == expected[family]
     assert_source(adapter, evidence)
-
-
-@pytest.mark.parametrize("aliases", [False, True], ids=["canonical", "aliases"])
-def test_full_page_lookup_citations_and_next_role_shared_facts(delivery, aliases):
-    adapter, evidence, _, _, _ = delivery
-    diagnostics(evidence)
-    context = evidence.task_context
-    expanded = assert_source(adapter, evidence)
-    ref = context["summary_ref"]
-    page_request = {"ref": ref, "field": "execution_realization", "offset": 0, "limit": 16}
-    page, = runtime.resolve_context_refs(adapter, context, [page_request])
-    verify_page(page, context["snapshot_id"], page_request)
-    assert page["complete_field"]
-    assert page["data"] == expanded["row"]["execution_realization"]
-    assert verified_lookup_row(expanded) == expanded["row"]
-    body = json.loads(planner.build_user_prompt(evidence, [], []))
-    body["context_expansions"] = [expanded]
-    body["context_pages"] = [page]
-    shared = {}
-    lookup_dialogue._shared_facts(shared, context, body, remember=True)
-    supervisor_body = json.loads(supervisor.build_user_prompt(evidence, [], []))
-    next_body = lookup_dialogue._shared_facts(shared, context, supervisor_body)
-    assert next_body["context_expansions"] == [expanded]
-    assert next_body["context_pages"] == [page]
-    packed = packing.pack_request(next_body, campaign_contract.system_prompt("supervisor"),
-                                  role="supervisor", max_bytes=270000)
-    if aliases:
-        packed = AliasDialogue(context, "supervisor", call_id="runtime-delivery-probe").encode(
-            packed, source_expansions=[expanded])
-    paths = ["evidence.execution_realization.by_family.complexa_beam.runtime_diagnostics.search_s_per_final.median",
-             "context_expansions[0].row.execution_realization.by_family.complexa_beam.runtime_diagnostics.search_s_per_final.median",
-             "context_pages[0].data.by_family.complexa_beam.runtime_diagnostics.search_s_per_final.median"]
-    allowed = {"execution_realization", RecordRef(**ref).key}
-    fixed, _, invalid = normalize_input_references({"evidence_refs": paths},
-        packed["validation_payload"], allowed, source_expansions=[expanded])
-    assert not invalid, invalid
-    assert len(fixed["evidence_refs"]) == 3
-    _, _, invalid = normalize_input_references({"evidence_refs": [paths[0] + ".invented"]},
-        packed["validation_payload"], allowed, source_expansions=[expanded])
-    assert invalid
-    assert packed["evidence_exposure"]["inventory_valid"]
-    assert any(item["ref"] == ref and any(o["representation"] == "full_row"
-        for o in item["occurrences"]) for item in packed["evidence_exposure"]["records"])
-    foreign = deepcopy(ref)
-    foreign["row_sha256"] = "f" * 64
-    with pytest.raises(ValueError):
-        runtime.resolve_context_refs(adapter, context, [foreign])
 
 
 def test_running_global_count_and_shown_coverage_survive_family_split(delivery, tmp_path):

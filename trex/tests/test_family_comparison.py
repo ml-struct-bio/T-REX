@@ -82,3 +82,15 @@ def test_the_review_view_shows_recorded_progress_without_projections():
     assert b2["family_evidence"]["su_per_gpu_h_90"] == pytest.approx([0.179, 1.196], abs=1e-3)
     assert not {"opportunity", "su_at_best_lower_bound"} & (b1.keys() | b2.keys())  # no projected SU
     assert "strict_so_far" not in view["items"]["q"] and "comparison_meaning" in view
+
+
+def test_family_comparison_survives_the_core_evidence_step():
+    """The packed core keeps the per-family comparison exactly (a KEEP member beside family_route_accounting)."""
+    import copy
+    from trex.llm.context_packing import _core_evidence
+    comparison = compare(_accounting(), ["complexa_mcts", "rfd4_proteina", "pxdesign", "esmfold2_design"])
+    out = {"evidence": {"family_comparison": copy.deepcopy(comparison), "family_route_accounting": {"x": 1},
+                        "route_values": [{"dropped": True}], "presentation": {"full_summary_ref": None}}}
+    _core_evidence(out)
+    assert out["evidence"]["packed_core"] is True and "route_values" not in out["evidence"]
+    assert out["evidence"]["family_comparison"] == comparison

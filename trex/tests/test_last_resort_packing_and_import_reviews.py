@@ -1,8 +1,6 @@
-"""Last-resort packing, lookup-resolver integrity failures and parent-import geometry reviews.
+"""Last-resort packing and parent-import geometry reviews.
 
 * The last-resort packing step keeps the Planner's shared_native_parameters (action contract).
-* An archive/context/snapshot integrity failure inside the lookup resolver ends the role call;
-  other resolver errors stay typed lookup refusals.
 * A binder-aligned parent import binds the full-target geometry review (subject_sha256); target-frame
   keeps its full-ECD schema; subject, target profile, reviewer/rationale and backing hashes stay enforced.
 
@@ -13,21 +11,14 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 import json
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
 from trex import campaign_contract, planner
-from trex.execution import campaign_runtime as runtime
-from trex.identity import ContextIntegrityError, digest
-from trex.llm.base import LLMResponse
-from trex.llm.lookup_dialogue import ContextRequestError, chat
-from trex.llm.context_packing import REFUSAL_KEY, pack
+from trex.llm.context_packing import pack
 from trex.tests.fixtures import prompt_growth as growth
 
 SMALL = dict(n_rows=120, n_decisions=10, n_failing=2, n_open=2, n_cards=8, n_groups=2, n_plans=4)
-FINAL = {"abstain": True, "confidence": 0.2, "cards": [], "rationale": "decided from the presented context"}
 
 
 @pytest.fixture
@@ -35,26 +26,6 @@ def modern(monkeypatch, tmp_path):
     monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", "structural_campaign")
     monkeypatch.delenv("TREX_CROSS_CAMPAIGN_MEMORY", raising=False)
     monkeypatch.setenv("TREX_LLM_AUDIT_DIR", str(tmp_path / "inputs"))
-
-
-def reply(obj, status="verified"):
-    return LLMResponse(text=json.dumps(obj), usage={"resolved_model_status": status, "resolved_models": ["fixture"],
-                                                    "input_tokens": 1, "output_tokens": 1})
-
-
-def lookup(context, refs):
-    return {"snapshot_id": context["snapshot_id"], "needs_context_refs": refs, "rationale": "need exact evidence"}
-
-
-def row_ref(name, row):
-    return {"archive_id": growth.ARCHIVE, "kind": "result", "local_id": name, "row_sha256": digest(row)}
-
-
-def planner_chat(context, client, resolver):
-    evidence = growth.evidence(context)
-    return chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, growth.active_cards(4), []),
-                system_prompt=campaign_contract.system_prompt("planner"), cfg=planner.PlannerCallConfig(),
-                create_client=lambda *a, **k: client, parse_json=planner._extract_json, resolver=resolver)
 
 
 # ----------------------------------------------------------------------------- last-resort packing
@@ -78,52 +49,6 @@ def test_planner_emergency_keeps_every_complexa_native_domain(modern):
         cap = tc["methods"][family]
         shown = {**shared[cap["shared_native_parameters"]], **cap["native_parameters"]}
         assert set(shown) == set(context["capabilities"][family]["native_parameters"]), family
-
-
-# ----------------------------------------------------------------------------- resolver integrity
-
-def test_resolver_integrity_error_ends_the_call(modern):
-    context = growth.build_context(**SMALL)
-    row = {"value": 1}
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, [row_ref("r", row)])), reply(FINAL)]
-
-    def corrupted(refs):
-        raise ContextIntegrityError("Context belongs to another archive or changed")
-
-    with pytest.raises(ContextRequestError, match="another archive or changed"):
-        planner_chat(context, client, corrupted)
-    assert client.chat.call_count == 1
-
-
-def test_other_resolver_errors_stay_typed_refusals(modern):
-    context = growth.build_context(**SMALL)
-    row = {"value": 1}
-    client = MagicMock()
-    client.chat.side_effect = [reply(lookup(context, [row_ref("r", row)])), reply(FINAL)]
-
-    def unknown(refs):
-        raise KeyError("unknown ref")
-
-    response, payload = planner_chat(context, client, unknown)
-    assert client.chat.call_count == 2
-    refusals = json.loads(payload)[REFUSAL_KEY]
-    assert refusals[-1]["reason_code"] == "resolver_error"
-
-
-def test_runtime_binding_failures_are_integrity_errors(tmp_path):
-    context = {"archive_id": "archive-a", "snapshot_id": "0" * 64, "x": 1}
-    context["context_sha256"] = digest({k: v for k, v in context.items() if k != "context_sha256"})
-    with pytest.raises(ContextIntegrityError):
-        runtime.resolve_context_refs(SimpleNamespace(origin="archive-b"), context, [{"ref": 1}])
-    tampered = {**context, "x": 2}
-    with pytest.raises(ContextIntegrityError):
-        runtime.resolve_context_refs(SimpleNamespace(origin="archive-a"), tampered, [{"ref": 1}])
-    # Bound snapshot missing on disk: integrity, not a refusal.
-    adapter = SimpleNamespace(origin="archive-a", archive=SimpleNamespace(root=tmp_path))
-    ref = {"archive_id": "archive-a", "kind": "result", "local_id": "r", "row_sha256": "1" * 64}
-    with pytest.raises(ContextIntegrityError, match="snapshot unreadable"):
-        runtime.resolve_context_refs(adapter, context, [ref])
 
 
 # ----------------------------------------------------------------------------- full-target geometry review

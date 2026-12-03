@@ -3,25 +3,14 @@
 Packing contract:
 
 * The whole request (system + messages, JSON-escaped) never exceeds
-  ``MAX_REQUEST_BYTES``. Lookup results (``context_expansions``/``context_pages``)
-  are never altered; the rest of the body is packed into the remaining room.
-* A bounded lookup always fits, and so does a refusal after it. The ceiling is
-  split once, additively, so the guarantee is arithmetic rather than
-  empirical::
-
-      MAX_REQUEST_BYTES = CORE_REQUEST_BYTES + LOOKUP_RESERVE_BYTES + REFUSAL_RESERVE_BYTES
-            200,000     =      97,600        +       98,304         +       4,096
-
-  ``lookup_dialogue`` admits at most ``LOOKUP_RESERVE_BYTES`` of transmitted
-  lookup bytes (``REFUSAL_KEY`` entries already in the body count against the same
-  reserve); at most ``LIMITS["max_lookup_rounds"]`` refusal entries of
-  ``REFUSAL_MAX_BYTES`` each can still be appended afterwards; and the fully packed
-  presentation core is kept within ``CORE_REQUEST_BYTES`` by the declared caps.
-  The three terms are disjoint, so their sum is the ceiling by construction.
-  ``LOOKUP_RESERVE_BYTES`` is 1.5x ``LIMITS["max_expanded_bytes"]`` (65,536 raw):
-  the reserve is counted in transmitted bytes, and real campaign result rows inflate by
-  about 5% under JSON escaping, so four of them (68,887 B transmitted) fit inside
-  the advertised four-ref lookup.
+  ``MAX_REQUEST_BYTES``. This one limit applies to every request of a role call.
+  The first ask is packed into it. A dependency re-decision adds
+  ``context_dependency_evidence`` (``FIXED_KEYS``; at most
+  ``decision_dependencies.MAX_BYTES`` serialized bytes), which packing never
+  alters: when the first view plus that evidence fits, nothing else changes; otherwise
+  the rest of the body is re-packed into the remaining room. If even the fully
+  reduced rest does not fit next to it, the re-decision is not asked
+  (``role_dialogue``: the earlier response keeps only its supported proposals).
 * ``MAX_REQUEST_BYTES`` counts transmitted (JSON-escaped, ``ensure_ascii``) bytes,
   which is strictly more than the ``system + "\\n" + prompt`` raw bytes that
   ``ProviderBudget.reserve`` charges against the frozen
@@ -39,7 +28,7 @@ Packing contract:
   before/after counts in ``context_packing.omissions``. Numbers are never rounded
   or truncated; narrative text is bounded only with an explicit marker.
 
-``tiered_lookup_packing`` under the structural profile (under
+``tiered_packing`` under the structural profile (under
 ``target_frame_campaign`` these steps are no-ops):
 
 * **System/body split.** Members that are static by construction -- the reviewed
@@ -76,21 +65,9 @@ from .context_limits import context_limits, profile_of
 # constants are the DEFAULT (target-frame) profile; the structural profile's ceiling is in
 # ``trex.llm.context_limits`` and ``pack`` resolves it from the body.
 MAX_REQUEST_BYTES = context_limits()["max_request_bytes"]
-# Transmitted twin of LIMITS["max_expanded_bytes"] (65,536 raw), with 50% headroom
-# for JSON escaping so the advertised four-ref lookup is actually servable.
-LOOKUP_RESERVE_BYTES = context_limits()["lookup_reserve_bytes"]
-# Structural: typed refusals of unserved lookups travel with the lookup results and are
-# counted in the same transmitted lookup bytes; one entry is at most REFUSAL_MAX_BYTES.
-REFUSAL_KEY = "context_lookup_refused"
-REFUSAL_MAX_BYTES = 2048
-# A refusal appended after a maximal granted lookup is not re-checked against the
-# reserve, so the ceiling reserves LIMITS["max_lookup_rounds"] entries for it.
-REFUSAL_RESERVE_BYTES = 2 * REFUSAL_MAX_BYTES
-assert REFUSAL_RESERVE_BYTES == context_limits()["refusal_reserve_bytes"]
-CORE_REQUEST_BYTES = MAX_REQUEST_BYTES - LOOKUP_RESERVE_BYTES - REFUSAL_RESERVE_BYTES
-LOOKUP_KEYS = ("context_expansions", "context_pages", "context_scope_results", "context_dependency_evidence",
-               "context_structure_summaries", "context_lookup_rounds_remaining", REFUSAL_KEY)
-PROFILE = "tiered_lookup_packing"
+# Body members the packer never alters: the evidence a dependency re-decision adds.
+FIXED_KEYS = ("context_dependency_evidence",)
+PROFILE = "tiered_packing"
 RETENTION_PROFILE = retention_policy.PROFILE
 STATIC_PROFILE = "system_static_context"
 STATIC_KEY = "static_context"
@@ -129,9 +106,9 @@ def encode(body) -> str:
     return json.dumps(body, sort_keys=True, separators=(",", ":"))
 
 
-def lookup_cost(body, system_prompt) -> int:
-    """Transmitted bytes the lookup keys add to ``body`` (independent of packing)."""
-    base = {k: v for k, v in body.items() if k not in LOOKUP_KEYS}
+def fixed_cost(body, system_prompt) -> int:
+    """Transmitted bytes the fixed keys add to ``body`` (independent of packing)."""
+    base = {k: v for k, v in body.items() if k not in FIXED_KEYS}
     return request_bytes(system_prompt, encode(body)) - request_bytes(system_prompt, encode(base))
 
 
@@ -285,7 +262,7 @@ def _compact_static(static, *, supervisor):
         if kept:
             out["action_schema"] = kept
     # The row legend restates code constants (strict axes, PH tiers, geometry bins), so it is
-    # omitted, as in the packed core; the index legend says how to read and request the index
+    # omitted, as in the packed core; the index legend says how to read and cite the index
     # entries, so it stays.
     if "input_row_index" in context:
         out["input_row_index"] = context["input_row_index"]
@@ -454,7 +431,7 @@ def _detail_catalog(out):
         return None
     context["detail_refs"] = [summary] if summary else []
     return {"path": "task_context.detail_refs", "previously_shown": len(refs), "shown": len(context["detail_refs"]),
-            "note": "every typed ref object still shown in this view stays a valid lookup/citation ref"}
+            "note": "every typed ref object still shown in this view stays a valid citation ref"}
 
 
 _PROTECTED_EPISODE = {"unresolved_episode", "latest_route_operational_failure"}
@@ -509,7 +486,7 @@ def _priority_rows(keep):
                 "demoted_to_index": len(entries), "index_entries": len(index["rows"]),
                 "dropped_from_index_tail": overflow,
                 "note": "priority order kept; demoted rows are exact input_row_index entries; protected rows stay "
-                        "whole; context_indexes.input_rows pages every row"}
+                        "whole; context_indexes.input_rows names every row"}
     return step
 
 
@@ -523,7 +500,7 @@ def _index_cap(keep):
         index["not_listed"] = (index.get("not_listed") or 0) + before - keep
         index["rows"] = index["rows"][:keep]
         return {"path": "task_context.input_row_index", "previously_shown": before, "shown": keep,
-                "note": "tail (lowest priority) removed; not_listed counts it; context_indexes.input_rows pages it"}
+                "note": "tail (lowest priority) removed; not_listed counts it; context_indexes.input_rows names it"}
     return step
 
 
@@ -743,7 +720,7 @@ def _stub_rows(keep):
                             **recount_protected(coverage, rows, new))
         return {"path": "task_context.input_rows", "previously_shown": len(rows), "shown": len(new),
                 "protected_retained": sum(r.get("display_reason") == "active_question_dependency" for r in new),
-                "note": "stubs keep exact refs and metrics; full rows via needs_context_refs; "
+                "note": "stubs keep exact refs and metrics; "
                         "active_question_dependency rows are never removed"}
     return step
 
@@ -864,7 +841,8 @@ def _core_evidence(out):
     # family's finals are mostly rejected is the first thing dropped under pressure.
     core_collections = {"family_route_accounting", "invalid_final_health", "advisory_observation_summary",
                         "novelty_credit", "structural_label_conflicts", "route_ledger",
-                        "execution_realization"}
+                        "execution_realization", "diagnostic_metric_table", "design_example_index",
+                        "family_comparison"}
     keep = {k: v for k, v in evidence.items() if not isinstance(v, (dict, list)) or k in core_collections}
     keep["full_summary_ref"] = (evidence.get("presentation") or {}).get("full_summary_ref")
     # The core drops ``presentation``, so carry the one line that says which denominator
@@ -960,8 +938,7 @@ def _core_minimum(out):
     for key, keep in caps.items():
         if isinstance(context.get(key), list):
             # The protected set is NOT subject to the general row display cap; re-slicing
-            # it would undo what ``protected_rows_first`` just guaranteed. Being retrievable
-            # by a lookup is not the same as having been read for this decision, so an open
+            # it would undo what ``protected_rows_first`` just guaranteed. An open
             # question's exact dependencies survive this tier too. If that does not fit, the ladder continues to ``core_emergency``
             # (``input_rows`` is in its contract) and then to a typed ``context_ceiling``
             # failure -- which is the correct outcome, not a silent decision on partial
@@ -1003,7 +980,7 @@ EMERGENCY_CONTRACT = frozenset({
     "evaluation_state", "proton_plans", "input_rows", "batch_conditions", "detail_refs", "presentation", "presentation_sha256",
     "source_presentation_sha256", "context_sha256", "qualification_task"})
 EMERGENCY_ITEM_BYTES = 1024
-_EMERGENCY_TOP = frozenset({"task_context", "candidates", "context_packing", *LOOKUP_KEYS})
+_EMERGENCY_TOP = frozenset({"task_context", "candidates", "context_packing", *FIXED_KEYS})
 #: Members already in their LAST declared compact form, which the emergency step
 #: must therefore not reduce further. ``evidence.family_route_accounting`` is one: its
 #: policy row says it is "never replaced by a sha256" because it is the one statistic
@@ -1087,7 +1064,7 @@ def _core_emergency(out):
     presentation["emergency_meaning"] = ("Last-resort reduction: the action contract and every KEEP member of the "
                                          "declared retention policy are shown whole; other omitted members are hash "
                                          "stubs of the same snapshot (summary_ref, context_indexes and "
-                                         "static_context_refs stay requestable). Omitted is not negative evidence. "
+                                         "static_context_refs still name the full records). Omitted is not negative evidence. "
                                          "If the request still does not fit, the call fails as context_ceiling "
                                          "rather than proceeding on reduced evidence.")
     return {"path": "task_context", "form": "packed_core_emergency", "stubbed": stubbed,
@@ -1245,10 +1222,6 @@ def _fresh(body, system_prompt, role=None):
         if "reviewed_priors" in out["task_context"]:
             out["task_context"]["reviewed_priors"] = normalize_prior_claims(out["task_context"]["reviewed_priors"],
             goal_ids=[goal["id"] for goal in (out["task_context"].get("goal") or {}).get("secondary_goals", [])])
-    # Only explicitly identified method metadata lookups receive a display copy;
-    # exact source refs/hashes remain bound by the lookup projection receipt.
-    from ..method_lookup_view import project_expansions
-    out.update(project_expansions(out))
     _planner_view(out, role)
     _split_static(out)
     from ..goal_working_view import select
@@ -1386,11 +1359,11 @@ def _pack_unshared(body, system_prompt, max_bytes, role=None):
         raise ValueError("Oversized context has no frozen summary reference")
     receipt = {"profile": PROFILE, "changed": True, "retention_policy": RETENTION_PROFILE,
         "original_body_sha256": digest(body), "original_request_bytes": unpacked_bytes if reduced else original_bytes,
-        "max_request_bytes": max_bytes, "lookup_bytes_fixed": lookup_cost(out, system_prompt),
+        "max_request_bytes": max_bytes, "fixed_bytes": fixed_cost(out, system_prompt),
         "omissions": [dict(r) for r in blocks["reductions"]] if reduced else [],
         **({"blocks": blocks} if blocks else {}), "full_summary_ref": summary_ref,
-        "meaning": "Omitted presentation is not negative evidence; request the frozen summary, a detail_ref or "
-                   "an index_ref page. Identities, metrics, action contracts and lookup rows are unchanged."}
+        "meaning": "Omitted presentation is not negative evidence. Identities, metrics, action contracts and "
+                   "added dependency evidence are unchanged."}
     # The transmitted receipt names each reduction; the full receipt (paths, counts,
     # notes) is returned to the caller's usage audit.
     # The transmitted receipt states the request size the ladder started from only when the
@@ -1518,15 +1491,15 @@ def max_request_bytes_for(body) -> int:
 
 
 def pack(body, system_prompt, *, max_bytes=None, role=None):
-    """Keep action contracts, lookup results and every protected item addressable.
+    """Keep action contracts, added dependency evidence and every protected item addressable.
 
     The reduction order is the one ``retention_policy.POLICY`` declares per key:
     optional summaries first, then unprotected history, then (structural) the static block,
     then the per-design rows, then protected items reduced to stubs that keep their
     exact refs, then the declared core; ``LAST_RESORT`` runs only if the fully
     table-compacted core still does not fit. Mandatory overflow fails before a provider
-    call; splitting arbitrary evidence rows would invalidate row hashes, so lookup rows
-    are never altered.
+    call; splitting arbitrary evidence rows would invalidate row hashes, so added
+    dependency evidence is never altered.
 
     Returns ``(payload, receipt)``; ``receipt["request_bytes"]`` is the WHOLE request
     (system prompt including any STATIC CONTEXT block, plus this payload). A caller that
@@ -1562,6 +1535,6 @@ def pack_request(body, system_prompt, *, max_bytes=None, role=None) -> dict:
             "static": copy.deepcopy(out.static), "form": out.static_form}
     if efficient(context) or uses_explicit_explanation(context.get("output_profile")):
         from ..evidence_exposure import inventory
-        request["evidence_exposure"] = inventory(request, source_expansions=body.get("context_expansions") or ())
+        request["evidence_exposure"] = inventory(request)
         receipt["packing_and_inventory_elapsed_s"] = time.perf_counter() - started
     return request

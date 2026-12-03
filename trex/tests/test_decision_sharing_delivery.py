@@ -14,7 +14,7 @@ from trex.execution_examples import SEMANTICS
 from trex.identity import digest
 from trex.llm import context_packing as packing, decision_sharing
 from trex.reference_transport import AliasDialogue, restore_input
-from trex.tests.fixtures.lookup_dialogue import reply
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.campaign_control import campaign, bridge
 from trex.tests.fixtures.execution_examples_delivery import FAMILY, _evidence
 from trex.tests.fixtures.parent_advisory_retention import advisory
@@ -87,7 +87,7 @@ def add_offscreen_candidate_history(body):
 
 
 @pytest.mark.parametrize("role", ["planner", "supervisor"])
-def test_shared_packing_retains_parent_facts_exact_lookup_and_source_inventory(
+def test_shared_packing_retains_parent_facts_exact_dependency_evidence_and_source_inventory(
         campaign, target_campaign, role):
     evidence = prepared(campaign, target_campaign)
     context = deepcopy(evidence.task_context)
@@ -98,29 +98,33 @@ def test_shared_packing_retains_parent_facts_exact_lookup_and_source_inventory(
     context["context_sha256"] = digest({k: v for k, v in context.items() if k != "context_sha256"})
     evidence = replace(evidence, task_context=context)
     body = body_for(evidence, role)
-    raw = {"metrics": {"pLDDT": 94.123456789}, "configuration": {"nullable": None},
-           "semantics": SEMANTICS}
-    raw_ref = {"archive_id": context["archive_id"], "kind": "result", "local_id": "exact-sharing-lookup",
-               "row_sha256": digest(raw)}
-    body["context_expansions"] = [{"ref": raw_ref, "row": raw}]
+    # The dependency re-decision evidence block, built by the production enrich for this parent.
+    body = dep.enrich(body, context, {"proposals": [{"missing": [{"ref": parent["ref"]}]}]}, max_refs=dep.MAX_REFS)
+    bundle = body[dep.KEY]
+    adapter, _ = campaign
+    from trex.execution import campaign_runtime as runtime
+    frozen = runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(runtime.RecordRef(**parent["ref"]))
     before = deepcopy(body)
     request = packing.pack_request(body, "Fixture system", max_bytes=270000, role=role)
     wire = json.loads(request["payload"])
     restored = json.loads(request["validation_payload"])
     assert "decision_shared" in wire
     assert shared_work_records(restored) == shared_work_records(before)
-    assert wire["context_expansions"] == before["context_expansions"]
-    assert restored["context_expansions"] == before["context_expansions"]
-    assert digest(wire["context_expansions"][0]["row"]) == raw_ref["row_sha256"]
+    # (a) The block reaches the wire and the restored view exactly; its row names the exact frozen parent.
+    assert wire[dep.KEY] == before[dep.KEY] and restored[dep.KEY] == before[dep.KEY]
+    assert bundle["rows"][0]["ref"] == parent["ref"] and digest(frozen) == parent["ref"]["row_sha256"]
     assessed = dep.assess({"cards": [{"comparison_refs": [parent["ref"]]}]},
                           role="planner", context=context, payload=request["validation_payload"])
     assert assessed["proposals"][0]["eligible"]
     exposure = request["evidence_exposure"]
     assert exposure["inventory_valid"], exposure["invalid_locations"]
     assert exposure["effective_view_sha256"] == digest(restored)
-    lookup = next(item for item in exposure["records"] if item["ref"] == raw_ref)
-    assert any(item["representation"] == "full_row" and item["exact_source_hash"]
-               for item in lookup["occurrences"])
+    # (b) The inventory records the block's row as its exact contract projection of the frozen source.
+    shown = next(item for item in exposure["records"] if item["ref"] == parent["ref"])
+    projection, = [o for o in shown["occurrences"] if o["path"] == f"/{dep.KEY}/rows/0/facts"]
+    assert projection["representation"] == "contract_projection"
+    assert projection["projection_sha256"] == digest(bundle["rows"][0]["facts"])
+    assert projection["source_context_sha256"] == context["context_sha256"] == bundle["source_context_sha256"]
     assert request["receipt"]["request_bytes"] == packing.request_bytes(request["system"], request["payload"])
     assert body == before
 

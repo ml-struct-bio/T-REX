@@ -117,25 +117,12 @@ def test_strict_and_su_definitions_are_untouched():
     from trex.decision_context import TM06_THRESHOLD
     assert TM06_THRESHOLD == 0.6
 
-def test_the_catalogue_digest_is_constant_sized_and_states_how_to_get_a_ref():
+def test_the_catalogue_digest_is_constant_sized():
     small = detail_ref_catalog([{'kind': 'result', 'local_id': str(i), 'row_sha256': '0' * 64} for i in range(10)], [], [{'family': 'pxdesign'}], {'input_rows': {'k': 1}})
     big = detail_ref_catalog([{'kind': 'result', 'local_id': str(i), 'row_sha256': '0' * 64} for i in range(10000)], [], [{'family': 'pxdesign'}] * 10000, {'input_rows': {'k': 1}})
     assert small['by_kind'] == {'result': 10} and big['by_kind'] == {'result': 10000}
     assert abs(len(json.dumps(big)) - len(json.dumps(small))) < 64
-    assert 'row_sha256 cannot be invented' in big['request_omitted']
     assert big['index_ref'] == {'k': 1}
-
-def test_the_prompt_tells_the_model_how_to_request_an_unshown_ref(monkeypatch):
-    monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign')
-    import importlib
-    module = importlib.reload(campaign_contract)
-    try:
-        text = module.system_prompt('planner')
-        assert 'presentation.detail_ref_catalog' in text
-        assert 'so a constructed ref fails' in text
-    finally:
-        monkeypatch.delenv('TREX_CAMPAIGN_GOAL_PROFILE', raising=False)
-        importlib.reload(campaign_contract)
 
 def test_the_policy_row_no_longer_claims_the_member_grows():
     rule = rp.classify('task_context.detail_refs')

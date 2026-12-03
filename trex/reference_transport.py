@@ -15,11 +15,11 @@ from .context_profiles import REFERENCE_ALIASES, reference_profile_name
 
 PROFILE = REFERENCE_ALIASES
 FIELDS = {"ref", "input_ref", "execution_parent_ref"}
-LISTS = {"comparison_refs", "reason_refs", "needs_context_refs"}
+LISTS = {"comparison_refs", "reason_refs"}
 RESULTS = {"input_ref", "execution_parent_ref", "comparison_refs"}
 _ALIAS = re.compile(r"\bR[1-9][0-9]*\b")
 INSTRUCTION = ("REFERENCE TRANSPORT: repeat reference_view_id from the dynamic header once in your JSON. "
-    "Use shown R aliases in typed record-reference fields and needs_context_refs/page ref; "
+    "Use shown R aliases in typed record-reference fields; "
     "keep input-path evidence_refs and hashless action subject_ref unchanged. "
     "Aliases are local to this view. Text under reference_origin is quoted historical prose: "
     "its aliases retain those original bindings, never the current view's bindings. "
@@ -28,10 +28,6 @@ INSTRUCTION = ("REFERENCE TRANSPORT: repeat reference_view_id from the dynamic h
 
 def enabled(context):
     return reference_profile_name(context.get("reference_profile")) == PROFILE
-
-
-class LookupAliasError(ValueError):
-    """Bad lookup fields after the response's view/manifest binding was verified."""
 
 
 class AliasDialogue:
@@ -43,7 +39,7 @@ class AliasDialogue:
         self.aliases = {f"R{i+1}": r for i, r in enumerate(ordered)}
         self.by_ref = {digest(r): a for a, r in self.aliases.items()}
 
-    def encode(self, request, *, source_expansions=()):
+    def encode(self, request):
         exposed = set()
         paths = {}
         serialized_refs = {}
@@ -102,7 +98,7 @@ class AliasDialogue:
                 refs.append({"ref": alias or ref, **{k: v for k, v in entry.items() if k not in {"local_id", "row_sha256"}}})
             index["rows"] = refs
             index["legend"] = {"row_form": "objects; ref is the alias for the exact result revision",
-                               "metrics": legend.get("metrics"), "lookup": "needs_context_refs:[ref aliases]"}
+                               "metrics": legend.get("metrics")}
             canonical_index = canonical["task_context"]["input_row_index"]
             canonical_index["rows"] = [{**r, "ref": deepcopy(self.aliases[r["ref"]])
                                         if isinstance(r["ref"], str) else r["ref"]} for r in refs]
@@ -116,10 +112,30 @@ class AliasDialogue:
                 sent_system = static_components["base_system"] + _static_header(static_components["form"], static_sha256) + static_payload
                 encoded["task_context"]["static_context"]["sha256"] = static_sha256
                 canonical["task_context"]["static_context"] = deepcopy(encoded["task_context"]["static_context"])
+        # Selected-design lines carry the same ref parts: name each by its alias (or whole ref).
+        design_index = (body.get("evidence") or {}).get("design_example_index")
+        split_designs = (isinstance(design_index, dict) and isinstance(canonical.get("evidence"), dict)
+                         and isinstance(encoded.get("evidence"), dict)) and "local_id" in ((design_index.get("legend") or {}).get("columns") or [])
+        if split_designs:
+            from .design_examples import index_lines
+            legend = design_index["legend"]
+            sent_lines, canonical_lines = {}, {}
+            for group, i, ref, values in index_lines(design_index):
+                alias = self.by_ref.get(digest(ref)) if ref is not None else None
+                if alias:
+                    exposed.add(alias)
+                    paths[json.dumps(("evidence", "design_example_index", "groups", group, i, 0))] = alias
+                head = values[0] if ref is None else ref
+                sent_lines.setdefault(group, []).append([alias or head, *values[2:]])
+                canonical_lines.setdefault(group, []).append([head, *values[2:]])
+            row_legend = {**{k: v for k, v in legend.items() if k not in {"archive_id", "kind"}},
+                          "columns": ["ref", *legend["columns"][2:]]}
+            encoded["evidence"]["design_example_index"] = {**design_index, "legend": row_legend, "groups": sent_lines}
+            canonical["evidence"]["design_example_index"] = {**design_index, "legend": deepcopy(row_legend),
+                                                             "groups": canonical_lines}
         from .evidence_exposure import inventory as exposure_inventory
         validation_payload = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
-        inventory = exposure_inventory({**request, "validation_payload": validation_payload},
-                                       source_expansions=source_expansions)
+        inventory = exposure_inventory({**request, "validation_payload": validation_payload})
         records = {digest(r["ref"]): r for r in inventory.get("records") or []}
         manifest = {"profile": PROFILE, "snapshot_id": self.snapshot_id, "call_id": self.call_id,
                     "role": self.role, "aliases": self.aliases,
@@ -143,6 +159,8 @@ class AliasDialogue:
             _mark_unbound_memory(actual)
             if isinstance(index, dict) and "local_id" in columns and "row_sha256" in columns:
                 actual.setdefault("task_context", {})["input_row_index"] = deepcopy(canonical["task_context"]["input_row_index"])
+            if split_designs and isinstance(actual.get("evidence"), dict):
+                actual["evidence"]["design_example_index"] = deepcopy(canonical["evidence"]["design_example_index"])
             if static_components is not None:
                 sent_context = encoded.get("task_context") or {}
                 if "static_context" in sent_context:
@@ -209,7 +227,7 @@ def restore(obj, receipt, *, role):
             raise ValueError("reference_kind_mismatch")
         return deepcopy(ref)
 
-    def walk(value, *, page=False):
+    def walk(value):
         if not isinstance(value, dict):
             return deepcopy(value)
         if "reference_origin" in value:
@@ -218,7 +236,7 @@ def restore(obj, receipt, *, role):
             raise ValueError("independent_comparison_reference_is_not_a_response_field")
         out = deepcopy(value)
         for key, child in value.items():
-            if key in FIELDS - {"ref"} or (page and key == "ref"):
+            if key in FIELDS - {"ref"}:
                 out[key] = one(child, key)
             elif key in LISTS:
                 if not isinstance(child, list):
@@ -236,17 +254,9 @@ def restore(obj, receipt, *, role):
                     out[key] = [one(v, key) for v in child]
             elif key in {"proposals", "requested_observations", "observation_requests"} and isinstance(child, list):
                 out[key] = [walk(v) for v in child]
-            elif key == "needs_context_pages" and isinstance(child, list):
-                out[key] = [walk(v, page=True) for v in child]
         return out
 
     raw = {k: v for k, v in obj.items() if k != "reference_view_id"}
-    # A lookup is one request; malformed identity never becomes a decision.
-    if any(k in raw for k in ("needs_context_refs", "needs_context_pages", "needs_context_scopes")):
-        try:
-            return walk(raw), {"reference_view_id": view_id, "rejections": []}
-        except ValueError as exc:
-            raise LookupAliasError(str(exc)) from exc
     restored, rejected = {}, []
     for field, value in raw.items():
         if field == "assessment_updates" and not isinstance(value, list):
@@ -336,10 +346,3 @@ def _mark_unbound_memory(body):
     for episode in members(context.get("decision_episode_memory")):
         for question in episode.get("questions") or []:
             mark(question)
-    for expansion in body.get("context_expansions") or []:
-        row = expansion.get("row") or {}
-        if ((expansion.get("ref") or {}).get("kind") == "hypothesis"
-                and not row.get("reference_origin")):
-            # Annotate the envelope, never mutate a hash-verified original row.
-            expansion["reference_origin"] = {"status": "unrecorded",
-                "meaning": "Historical row prose has no saved alias binding; never apply the current alias map to its text."}

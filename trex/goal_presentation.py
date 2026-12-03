@@ -104,7 +104,7 @@ def compact(body):
 
 
 def expand(body):
-    """Expand known wire paths only. Never interpret table-looking raw lookup rows."""
+    """Expand known wire paths only. Never interpret table-looking raw dependency evidence rows."""
     context = body.get("task_context") or {}
     if not uses_goal_context(context):
         return

@@ -60,7 +60,7 @@ def test_binder_alignment_without_trimer_and_legacy_frame_preserved():
 
 def test_current_reasoning_and_lookup_recovery_are_not_target_named(monkeypatch):
     from trex.decision_rule_profiles import a5x_decision_rules
-    from trex.llm.lookup_dialogue import _recovering
+    from trex.llm.role_dialogue import _recovering
     from trex.llm.context_packing import _modern
     from trex.llm.context_limits import context_limits
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE',GOAL)

@@ -57,8 +57,7 @@ def test_real_committed_projection_reads_all_source_revisions_once_and_keeps_old
         assert len(hypothesis_passes) == projection_number
         episode, = [item for item in prompt_view(context)["decision_episode_memory"]["items"]
                     if item["decision_id"] == "exact-source-projection"]
-        resolved, = runtime.resolve_context_refs(adapter, context, [episode["detail_ref"]])
-        row = resolved["row"]
+        row = runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(runtime.RecordRef(**episode["detail_ref"]))
         assert set(row["source_decision"]["approved_candidate_ids"]) == set(recorded)
         for source, item in zip(originals, candidates):
             [question] = [q for q in row["questions"] if q["batch_id"] == item.candidate_id]

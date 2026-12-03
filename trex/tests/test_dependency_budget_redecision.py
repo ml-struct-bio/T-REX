@@ -64,7 +64,7 @@ def test_redecision_admission_exhausted_preserves_supported_proposal(campaign, m
 
 
 def test_only_typed_admission_denials_are_recovered():
-    from trex.llm.lookup_dialogue import _admission_denial
+    from trex.llm.role_dialogue import _admission_denial
     from trex.execution.provider_budget import ProviderAdmissionDenied
     assert _admission_denial(ValueError('Provider monetary admission blocked')) is None
     assert _admission_denial(ClaudeCLIError('Provider monetary admission blocked')) is None

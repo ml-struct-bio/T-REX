@@ -159,7 +159,7 @@ def managed_local_server(archive: Path):
                "--gpu-memory-utilization", str(config["gpu_memory_utilization"]),
                *serving_decoding_flags(), "--trust-remote-code",
                # Reuses the computed prefix of a request whose start repeats an earlier one
-               # (same-tick re-asks and lookups); greedy outputs were identical with and without it.
+               # (same-tick re-asks and re-decisions); greedy outputs were identical with and without it.
                "--enable-prefix-caching"]
     if config.get("mtp", False):
         command.extend(["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": 3})])

@@ -1,4 +1,4 @@
-"""Fixtures and helpers that ``test_lookup_dialogue.py`` shares with other test modules."""
+"""Fixtures and helpers that ``test_role_dialogue.py`` shares with other test modules."""
 
 import json
 from trex.llm.base import LLMResponse

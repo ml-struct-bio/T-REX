@@ -2,8 +2,6 @@
 from copy import deepcopy
 import json
 
-from .context_blocks import LOOKUP_REQUEST_KEYS
-
 
 def outer_objects(text):
     decoder = json.JSONDecoder()
@@ -46,7 +44,6 @@ def outer_objects(text):
 def select(text, *, role, validate, restore=None):
     """A single proposal can proceed to unit-local validation. Competing whole
     proposals require exactly one complete valid object, checked on private copies.
-    Lookup and decision outputs cannot be combined into one model action.
     """
     receipt = {"rule": "unique_complete_outer_response", "role": role}
     try:
@@ -61,10 +58,7 @@ def select(text, *, role, validate, restore=None):
         receipt["repeated_objects"] = len(objects) - len(distinct)
     decision_keys = {"cards"} if role == "planner" else {"candidate_decisions", "actions"}
     decisions = [i for i in distinct if decision_keys.intersection(objects[i])]
-    lookups = [i for i in distinct if set(LOOKUP_REQUEST_KEYS).intersection(objects[i])]
-    if lookups:
-        chosen = lookups[0] if len(lookups) == 1 and not decisions else None
-    elif len(decisions) > 1:
+    if len(decisions) > 1:
         complete, checked = [], []
         for i in decisions:
             candidate = deepcopy(objects[i])
@@ -89,14 +83,14 @@ def select(text, *, role, validate, restore=None):
     return objects[chosen], {**receipt, "selected_index": chosen}
 
 
-def validate_in_input(obj, payload, allowed, validate, *, source_expansions=()):
+def validate_in_input(obj, payload, allowed, validate):
     """Apply the same lossless input-reference decoding as the final consumer.
     Checks use a private representation; the selected response/raw text is unchanged.
     No missing choices, reasons, or scientific fields are supplied here.
     """
     from ..evidence_refs import normalize_input_references
     canonical, _, invalid = normalize_input_references(
-        deepcopy(obj), payload, allowed, source_expansions=source_expansions)
+        deepcopy(obj), payload, allowed)
     return (False, f"unresolved_input_evidence_refs:{invalid[:3]}") if invalid else validate(canonical)
 
 

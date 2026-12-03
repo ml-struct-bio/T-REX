@@ -95,8 +95,14 @@ def prepare(campaign,target_campaign,*,goals=False,status='dispatch_failed'):
  return adapter,evidence,candidate,dispatch
 
 
+def _frozen(adapter,context):
+ """The exact frozen summary row of the bound snapshot, as {ref,row}."""
+ ref=context['summary_ref']
+ return [{'ref':ref,'row':runtime.load_snapshot(adapter,context['snapshot_id']).resolve(runtime.RecordRef(**ref))}]
+
+
 def both(adapter,evidence):
- source,=runtime.resolve_context_refs(adapter,evidence.task_context,[evidence.task_context['summary_ref']])
+ source,=_frozen(adapter,evidence.task_context)
  assert digest(source['row'])==source['ref']['row_sha256']
  expected=evidence.execution_realization['work_records']
  assert source['row']['execution_realization']['work_records']==expected
@@ -124,7 +130,7 @@ def test_actual_packing_and_emergency_preserve_whole_selected_feedback(campaign,
  adapter,evidence,candidate,dispatch=prepare(campaign,target_campaign)
  _,body,expected,_=next(item for item in both(adapter,evidence) if item[0]==role)
  original=deepcopy(body)
- source_before=deepcopy(runtime.resolve_context_refs(adapter,evidence.task_context,[evidence.task_context['summary_ref']]))
+ source_before=deepcopy(_frozen(adapter,evidence.task_context))
  packed=packing.pack_request(body,campaign_contract.system_prompt(role),role=role,max_bytes=270000)
  from trex.evidence_exposure import inventory
  assert inventory(packed)['inventory_valid']
@@ -134,14 +140,14 @@ def test_actual_packing_and_emergency_preserve_whole_selected_feedback(campaign,
   stage(body)
   assert body['evidence']['execution_realization']['work_records']==expected
  assert body['task_context']['presentation']['emergency']
- assert runtime.resolve_context_refs(adapter,evidence.task_context,[evidence.task_context['summary_ref']])==source_before
+ assert _frozen(adapter,evidence.task_context)==source_before
  assert original['evidence']['execution_realization']['work_records']==expected
 
 
 def test_refresh_rebuilds_current_feedback_but_old_snapshot_stays_exact(campaign,target_campaign):
  adapter,evidence,candidate,failed=prepare(campaign,target_campaign)
  before=deepcopy(evidence.execution_realization);old_context=deepcopy(evidence.task_context)
- old_source,=runtime.resolve_context_refs(adapter,old_context,[old_context['summary_ref']])
+ old_source,=_frozen(adapter,old_context)
  started=replace(failed,dispatch_id='D-restart',status='started',system_reason='new worker started')
  adapter.archive.append(started)
  current={'observed_at':1001.,'items':{candidate.candidate_id:{'status':'running',
@@ -149,7 +155,7 @@ def test_refresh_rebuilds_current_feedback_but_old_snapshot_stays_exact(campaign
  next_tick=runtime.project_evidence(adapter,evidence,classified_results=[],spawning_actions={},current_work=current)
  refreshed=refreshed_context(adapter,next_tick,classified_results=[],spawning_actions={})
  assert evidence.execution_realization==before
- assert runtime.resolve_context_refs(adapter,old_context,[old_context['summary_ref']])==[old_source]
+ assert _frozen(adapter,old_context)==[old_source]
  assert any(r.get('dispatch_id')==failed.dispatch_id for r in old_source['row']['execution_realization']['work_records']['entries'])
  for role,body,history,source in both(adapter,refreshed):
   row=next(row for row in history['entries'] if row.get('candidate_id')==candidate.candidate_id)
@@ -194,7 +200,7 @@ def test_live_tick_delivers_current_history_once_before_frozen_summary_source(ca
 @pytest.mark.parametrize('role',['planner','supervisor'])
 def test_actual_provider_boundary_receives_exact_feedback_once(campaign,target_campaign,monkeypatch,tmp_path,role):
  from unittest.mock import MagicMock
- from trex.tests.fixtures.lookup_dialogue import reply
+ from trex.tests.fixtures.role_dialogue import reply
  from trex.llm.decision_sharing import expand
  adapter,evidence,candidate,dispatch=prepare(campaign,target_campaign)
  expected=deepcopy(evidence.execution_realization['work_records'])

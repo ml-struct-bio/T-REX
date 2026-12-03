@@ -1,25 +1,23 @@
-"""Decision compression and closed-snapshot lookup; no model qualification claim."""
+"""Decision compression and bounded role calls; no model qualification claim."""
 import copy
 import json
 import uuid
 from dataclasses import replace
-from functools import partial
 from unittest.mock import MagicMock
 
 import pytest
 
 from trex import campaign_contract, planner, supervisor
-from trex.decision_context import LIMITS
 from trex.execution import campaign_runtime as runtime
 from trex.identity import digest
 from trex.evaluation_policy import record_binding
 from trex.llm.base import LLMResponse
-from trex.llm.lookup_dialogue import chat, ContextRequestError
+from trex.llm.role_dialogue import chat, ContextRequestError
 from trex.schemas import ResultRecord
 from trex.tests.fixtures.campaign_control import campaign, bridge, card, built
 
 
-from trex.tests.fixtures.lookup_dialogue import reply, request, final_card  # noqa: F401
+from trex.tests.fixtures.role_dialogue import reply, final_card  # noqa: F401
 
 
 def test_actual_qwen_intent_and_observation_shape_errors_are_not_repaired(campaign):
@@ -140,59 +138,23 @@ def test_compact_paired_group_preserves_comparison_and_retention(campaign):
         assert view[key] == group[key]
 
 
-@pytest.mark.parametrize("damage", ["namespace", "hash", "kind", "path", "snapshot_bytes"])
-def test_lookup_rejects_foreign_or_tampered_evidence(campaign, damage):
-    adapter, evidence = campaign
-    ctx = evidence.task_context
-    ref = copy.deepcopy(ctx["input_rows"][0]["ref"])
-    if damage == "namespace":
-        ref["archive_id"] = str(uuid.uuid4())  # Same local ID must not join.
-    elif damage == "hash":
-        ref["row_sha256"] = digest("different revision")
-    elif damage == "kind":
-        ref["kind"] = "candidate"
-    elif damage == "path":
-        ref["local_id"] = "../../secret"
-    else:
-        path = adapter.archive.root / "evidence_snapshots" / f"{ctx['snapshot_id']}.json"
-        data = json.loads(path.read_text()); data["entries"][1]["row"]["metrics"]["pLDDT"] = 99
-        path.write_text(json.dumps(data))
-    with pytest.raises(ValueError):
-        runtime.resolve_context_refs(adapter, ctx, [ref])
-
-
-def test_real_planner_path_expands_then_builds_without_fabricated_metric_gain(campaign, monkeypatch, tmp_path):
+def test_real_planner_path_builds_without_fabricated_metric_gain(campaign, monkeypatch, tmp_path):
     adapter, evidence = campaign
     monkeypatch.setenv("TREX_LLM_AUDIT_DIR", str(tmp_path / "inputs"))
     client = MagicMock()
-    client.chat.side_effect = [reply(request(evidence)), reply(final_card(evidence))]
+    client.chat.side_effect = [reply(final_card(evidence))]
     factory = MagicMock(return_value=client)
     monkeypatch.setattr(planner, "create_client", factory)
     out = planner.call_planner(evidence, [], [], tick_id_int=1,
-        available_families=["proteinmpnn_redesign"],
-        context_resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
+        available_families=["proteinmpnn_redesign"])
     assert out.valid and len(out.cards) == 1 and not hasattr(out.cards[0], "predicted_metric_changes")
     assert campaign_contract.build_candidates(out.cards, evidence)[0].parent_result_id == "r"
-    assert client.chat.call_count == 2 and factory.call_args.kwargs["max_retries"] == 0
-    assert out.usage["input_tokens"] == 20 and out.usage["cost_usd"] is None
+    assert client.chat.call_count == 1
+    assert out.usage["input_tokens"] == 10 and out.usage["cost_usd"] is None
     calls = out.usage["context_calls"]
-    second = json.loads(client.chat.call_args_list[1].args[0][0]["content"])
-    assert second["context_expansions"][0]["ref"] == request(evidence)["needs_context_refs"][0]
-    assert len(calls) == 2 and calls[0]["raw_response"] and calls[0]["expanded_sha256"]
+    assert len(calls) == 1 and calls[0]["raw_response"]
     from pathlib import Path
     assert all(Path(c["input_artifact"]["path"]).is_file() for c in calls)
-
-
-def test_supervisor_expands_before_action_validation(campaign, monkeypatch):
-    adapter, evidence = campaign
-    client = MagicMock()
-    final = {"abstain": True, "confidence": .7, "mode_mixture": {"exploit": 0, "rescue": 0, "explore": 1},
-             "candidate_decisions": [], "actions": [], "rationale": "Missing qualified observation"}
-    client.chat.side_effect = [reply(request(evidence)), reply(final)]
-    monkeypatch.setattr(supervisor, "create_client", lambda *a, **kw: client)
-    out = supervisor.call_supervisor(evidence, [], [],
-        context_resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
-    assert out.valid and out.abstain and out.actions == [] and client.chat.call_count == 2
 
 
 def test_exact_typed_citation_survives_planner_build(campaign, monkeypatch):
@@ -222,55 +184,6 @@ def test_typed_citation_cannot_rebind_same_local_id(campaign, monkeypatch, damag
     out = planner.call_planner(evidence, [], [], tick_id_int=1)
     assert not out.valid and not out.cards
     assert "unresolved_typed_evidence_ref" in out.fail_reason
-    assert client.chat.call_count == 1
-
-
-@pytest.mark.parametrize("failure", ["repeat", "mixed", "stale", "too_many", "no_resolver", "unknown_model", "bytes"])
-def test_context_errors_never_authorize_actions_or_retry_unbounded(campaign, monkeypatch, failure):
-    adapter, evidence = campaign
-    req = request(evidence)
-    if failure == "mixed": req["cards"] = [card(evidence)]
-    if failure == "stale": req["snapshot_id"] = digest("other")
-    if failure == "too_many": req["needs_context_refs"] *= 5
-    client = MagicMock(); response = reply(req)
-    if failure == "unknown_model": response.usage["resolved_model_status"] = "unknown"
-    client.chat.return_value = response
-    monkeypatch.setattr(planner, "create_client", lambda *a, **kw: client)
-    resolver = partial(runtime.resolve_context_refs, adapter, evidence.task_context)
-    if failure == "bytes": monkeypatch.setitem(LIMITS, "max_expanded_bytes", 1)
-    out = planner.call_planner(evidence, [], [], tick_id_int=1,
-        context_resolver=None if failure == "no_resolver" else resolver)
-    assert not out.valid and out.cards == []
-    assert client.chat.call_count == (2 if failure == "repeat" else 1)
-    assert len(out.usage["context_calls"]) == client.chat.call_count
-
-
-def test_lookups_share_original_timeout_and_transport_budget(campaign, monkeypatch):
-    from trex.llm import lookup_dialogue
-    from trex.execution.provider_budget import ProviderBudget
-    adapter, evidence = campaign
-    budget = ProviderBudget(adapter.archive.root)
-    budget.initialize({"max_attempts": 1, "max_output_tokens_per_call": 16384, "max_prompt_bytes": 200000})
-    def bounded_chat(messages, **kwargs):
-        token = budget.reserve(prompt=json.dumps(messages), max_output_tokens=kwargs["max_tokens"])
-        result = reply(request(evidence))
-        budget.finish(token, usage=result.usage)
-        return result
-    client = MagicMock(); client.chat.side_effect = bounded_chat
-    with pytest.raises(ContextRequestError, match="ceiling") as exc:
-        chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, [], []),
-            system_prompt=planner.planner_system_prompt(), cfg=planner.PlannerCallConfig(),
-            create_client=lambda *a, **kw: client, parse_json=planner._extract_json,
-            resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
-    assert len(exc.value.usage["context_calls"]) == 1 and budget.exhausted()
-    times = iter([0., 0., 0., 11.])
-    monkeypatch.setattr(lookup_dialogue.time, "monotonic", lambda: next(times))
-    client = MagicMock(); client.chat.return_value = reply(request(evidence))
-    with pytest.raises(ContextRequestError, match="time budget"):
-        chat(evidence=evidence, user_payload=planner.build_user_prompt(evidence, [], []),
-            system_prompt=planner.planner_system_prompt(), cfg=planner.PlannerCallConfig(timeout_s=10),
-            create_client=lambda *a, **kw: client, parse_json=planner._extract_json,
-            resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
     assert client.chat.call_count == 1
 
 
@@ -397,41 +310,38 @@ def test_a_second_overflow_after_the_repack_fails_the_call(campaign, monkeypatch
     assert not out.valid and not out.cards
 
 
-def test_structure_summary_lookup_round_trip(campaign, monkeypatch, tmp_path):
-    """The model asks for the controller's structure summary of a result row, then decides."""
-    adapter, evidence = campaign
-    monkeypatch.setenv("TREX_LLM_AUDIT_DIR", str(tmp_path / "inputs"))
-    import trex.structure_summary as structure_summary
-    seen = []
+# REWRITE alternatives of (4)-56: the shared provider budget and role time across a re-decision.
+def test_a_redecision_is_refused_by_the_shared_provider_budget(campaign, monkeypatch):
+    from trex.execution.provider_budget import ProviderBudget
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+    adapter, _ = campaign
+    budget = ProviderBudget(adapter.archive.root)
+    budget.initialize({"max_attempts": 1, "max_output_tokens_per_call": 16384, "max_prompt_bytes": 400000})
+    tokens = []
 
-    def summarize(row):
-        seen.append(row)
-        return {"profile": structure_summary.PROFILE, "pae": {"binder_to_target_A": {"median": 9.5}}}
-    monkeypatch.setattr(structure_summary, "summarize", summarize)
-    ref = evidence.task_context["input_rows"][0]["ref"]
-    ask = {"snapshot_id": evidence.task_context["snapshot_id"], "needs_structure_summaries": [ref],
-           "rationale": "Check whether the confident interface is real"}
-    client = MagicMock()
-    client.chat.side_effect = [reply(ask), reply(final_card(evidence))]
-    monkeypatch.setattr(planner, "create_client", MagicMock(return_value=client))
-    out = planner.call_planner(evidence, [], [], tick_id_int=1, available_families=["proteinmpnn_redesign"],
-        context_resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
-    assert out.valid and client.chat.call_count == 2 and len(seen) == 1
-    second = json.loads(client.chat.call_args_list[1].args[0][0]["content"])
-    (entry,) = second["context_structure_summaries"]
-    assert entry["ref"] == ref and entry["structure_summary"]["pae"]["binder_to_target_A"]["median"] == 9.5
-    assert out.usage["context_calls"][0]["lookup_kind"] == "needs_structure_summaries"
+    def bounded(number):  # every provider chat reserves from the one frozen budget
+        tokens.append(budget.reserve(prompt=str(number), max_output_tokens=16384))
+
+    def second(clock, evidence, blocked):
+        raise AssertionError("the refused re-decision never answers")
+
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, second, before_each=bounded)
+    budget.finish(tokens[0], usage={"cost_usd": 0.0})
+    assert client.chat.call_count == 2 and len(tokens) == 1 and budget.exhausted()
+    assert out.cards == [], "the blocked first proposal is not promoted"
+    assert out.usage["dependency_deferrals"]["reason"] == "redecision_provider_budget_exhausted"
+    assert out.usage["dependency_redecision_admission"] == {"status": "not_admitted", "reason": "attempt_limit"}
+    assert len(out.usage["context_calls"]) == 1
 
 
-def test_structure_summary_lookup_refuses_non_result_refs(campaign, monkeypatch):
-    adapter, evidence = campaign
-    ref = evidence.task_context["summary_ref"]  # an evidence ref, not a result row
-    ask = {"snapshot_id": evidence.task_context["snapshot_id"], "needs_structure_summaries": [ref],
-           "rationale": "x"}
-    client = MagicMock()
-    client.chat.side_effect = [reply(ask), reply(final_card(evidence))]
-    monkeypatch.setattr(planner, "create_client", MagicMock(return_value=client))
-    out = planner.call_planner(evidence, [], [], tick_id_int=1, available_families=["proteinmpnn_redesign"],
-        context_resolver=partial(runtime.resolve_context_refs, adapter, evidence.task_context))
-    # this fixture's profile does not recover from model-correctable lookup errors (as for every kind)
-    assert not out.valid and "needs an exact result ref" in out.fail_reason
+def test_a_redecision_cannot_extend_the_role_time(campaign, monkeypatch):
+    from trex.tests.fixtures.redecision_dialogue import TIMEOUT_S, plan_with_redecision
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, None, first_s=dialogue_calls() * TIMEOUT_S)
+    assert client.chat.call_count == 1
+    assert out.cards == []
+    assert out.usage["dependency_deferrals"]["reason"] == "role_time_budget_exhausted"
+
+
+def dialogue_calls():
+    from trex.llm.role_dialogue import DIALOGUE_CALLS
+    return DIALOGUE_CALLS

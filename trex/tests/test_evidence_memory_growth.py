@@ -14,8 +14,7 @@ def test_memory_contract_matches_implemented_presentation_limits(campaign):
     spec = campaign_contract.specification()["evidence_memory"]["current_presentation"]
     assert spec["input_rows"] == LIMITS["input_rows"]
     assert spec["detail_ref_tail"] == LIMITS["detail_refs"]
-    for key in ("collection_rows", "max_lookup_rounds", "max_refs_per_lookup", "max_expanded_bytes"):
-        assert spec[key] == LIMITS[key]
+    assert spec["collection_rows"] == LIMITS["collection_rows"]
     assert spec["whole_request_bytes"] == MAX_REQUEST_BYTES
 
 

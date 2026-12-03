@@ -51,7 +51,6 @@ def completed(tmp_path):
 
 def assert_current_feedback_lookup(root, rows, evidence, monkeypatch):
     """Exercise both role calls through the current snapshot-bound summary lookup."""
-    from functools import partial
     from unittest.mock import MagicMock
     from trex import campaign_contract, planner, supervisor
     from trex.archive import Archive
@@ -104,10 +103,16 @@ def assert_current_feedback_lookup(root, rows, evidence, monkeypatch):
                        independent_evaluations=bind_failure_refs(evidence.independent_evaluations, entries))
     shared = evidence.task_context
     summary_ref = shared["summary_ref"]
-    resolver = partial(runtime.resolve_context_refs, adapter, shared)
+    row = runtime.load_snapshot(adapter, shared["snapshot_id"]).resolve(RecordRef(**summary_ref))
+    assert digest(row) == summary_ref["row_sha256"]
+    assert row["independent_evaluations"] == evidence.independent_evaluations
+    for group in row["independent_evaluations"].get("protocols", []):
+        assert "verified_sequence_count" in group and "unique_sequences" not in group
+        assert "paired_evaluation_count" in group and "paired_canonical_evaluations" not in group
+        assert "recorded_gpu_h" in group and "worker_gpu_h" not in group
+        for stats in group["metrics"].values():
+            assert "contributing_sequence_count" in stats and "unique_sequences" not in stats
     for role in (planner, supervisor):
-        request = {"snapshot_id": shared["snapshot_id"], "needs_context_refs": [summary_ref],
-                   "rationale": "Inspect independent measurements, failures and measured cost"}
         final = {"abstain": True, "confidence": .7, "rationale": "Offline feedback verification"}
         if role is planner:
             final = planner_reply(**final)
@@ -116,30 +121,17 @@ def assert_current_feedback_lookup(root, rows, evidence, monkeypatch):
                          candidate_decisions=[], actions=[])
         client = MagicMock()
         client.chat.side_effect = [
-            LLMResponse(text=json.dumps(value), usage={"resolved_model_status": "verified",
+            LLMResponse(text=json.dumps(final), usage={"resolved_model_status": "verified",
                 "resolved_models": ["fixture_model"], "input_tokens": 10, "output_tokens": 4,
                 "cost_usd": None, "attempt_count": 1})
-            for value in (request, final)
         ]
         monkeypatch.setattr(role, "create_client", lambda *args, _client=client, **kwargs: _client)
         if role is planner:
-            output = planner.call_planner(evidence, [], [], tick_id_int=1, context_resolver=resolver)
+            output = planner.call_planner(evidence, [], [], tick_id_int=1)
         else:
-            output = supervisor.call_supervisor(evidence, [], [], context_resolver=resolver)
+            output = supervisor.call_supervisor(evidence, [], [])
         assert output.valid and (len(output.cards) == 1 if role is planner else output.abstain), output.fail_reason
-        assert client.chat.call_count == 2
+        assert client.chat.call_count == 1
         first = json.loads(client.chat.call_args_list[0].args[0][0]["content"])
         assert first["evidence"]["presentation"]["full_summary_ref"] == summary_ref
-        from trex.llm.decision_sharing import expand
-        second = expand(json.loads(client.chat.call_args_list[1].args[0][0]["content"]))
-        [expansion] = second["context_expansions"]
-        assert expansion["ref"] == summary_ref
-        assert digest(expansion["row"]) == summary_ref["row_sha256"]
-        assert expansion["row"]["independent_evaluations"] == evidence.independent_evaluations
-        for group in expansion["row"]["independent_evaluations"].get("protocols", []):
-            assert "verified_sequence_count" in group and "unique_sequences" not in group
-            assert "paired_evaluation_count" in group and "paired_canonical_evaluations" not in group
-            assert "recorded_gpu_h" in group and "worker_gpu_h" not in group
-            for stats in group["metrics"].values():
-                assert "contributing_sequence_count" in stats and "unique_sequences" not in stats
     return evidence

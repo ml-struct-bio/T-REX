@@ -14,7 +14,7 @@ from trex.identity import EvidenceSnapshot, RecordRef, digest
 from trex.reference_transport import AliasDialogue, PROFILE
 from trex.proton.adapter import independent_diagnostics
 from trex.schemas import ResultRecord, to_jsonable
-from trex.tests.fixtures.lookup_dialogue import reply
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.campaign_control import bridge, campaign
 from trex.tests.fixtures.target_neutral_campaign import target_campaign
 from trex.tests.fixtures.planner_reply import planner_reply
@@ -79,16 +79,16 @@ def test_canonical_L_compact_row_points_to_exact_native_diagnostics(tmp_path):
     assert json.loads(resolved["artifacts"]["proton_native_diagnostics_json"])["token_sequence"] == ["HIS-P"]
 
 
+# REWRITE alternative of (4)-44: what of the native diagnostics reaches each role in its one input.
+# The removed proton_diagnostics_lookup guidance has no replacement text; the detail JSON stays in the
+# frozen snapshot row and the role sees the compact bins and the exact pointer.
 @pytest.mark.parametrize("role", ["planner", "supervisor"])
-@pytest.mark.parametrize("source_path", ["native", "evaluation", "expanded_evaluation"])
+@pytest.mark.parametrize("source_path", ["native", "evaluation"])
 @pytest.mark.parametrize("aliases", [False, True])
-def test_shared_diagnostics_guidance_and_lookup_reach_both_roles(
+def test_native_diagnostics_bins_and_pointer_reach_both_roles(
         campaign, target_campaign, monkeypatch, role, source_path, aliases):
     adapter, evidence = campaign
     target_campaign(adapter.target.target_id)
-    assert "proton_diagnostics_lookup" not in campaign_contract.prompt_context(
-        replace(evidence, task_context=runtime.project(adapter, evidence)))["presentation"]
-
     details = {"canonical_edit_count": 1, "token_sequence": ["ALA"]}
     bins, artifacts = independent_diagnostics(details)
     native = ResultRecord("proton-detail", ["proton-job"], adapter.target.target_id,
@@ -109,77 +109,44 @@ def test_shared_diagnostics_guidance_and_lookup_reach_both_roles(
     evaluation_ref = RecordRef(adapter.origin, "result", evaluation.result_id, digest(to_jsonable(evaluation)))
     def wire_ref(ref):
         return mapping[digest(ref.to_dict())] if aliases else ref.to_dict()
-    module = planner if role == "planner" else supervisor
-    if source_path == "expanded_evaluation":
-        original_prompt = module.build_user_prompt
-        def omit_pointer(*args, **kwargs):
-            body = json.loads(original_prompt(*args, **kwargs))
-            for row in body["task_context"].get("input_rows", []):
-                if row["ref"] == evaluation_ref.to_dict():
-                    row["bins"].pop("proton_native_diagnostics_ref", None)
-            return json.dumps(body)
-        monkeypatch.setattr(module, "build_user_prompt", omit_pointer)
     result_path = adapter.archive.root / "result_records.jsonl"
     original_archive = result_path.read_bytes()
-    prompt = campaign_contract.prompt_context(evidence)
-    guidance = prompt["presentation"]["proton_diagnostics_lookup"]
-    assert "artifacts.proton_native_diagnostics_json" in guidance
-    assert "bins.proton_native_diagnostics_ref" in guidance
-    assert core_view(prompt, supervisor=role == "supervisor")["presentation"]["proton_diagnostics_lookup"] == guidance
-
-    decision = {"abstain": True, "confidence": .7, "rationale": "Offline lookup fixture"}
+    assert "proton_diagnostics_lookup" not in campaign_contract.prompt_context(evidence)["presentation"]
+    # The exact detail is in the frozen snapshot row the pointer names.
+    frozen = runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(native_ref)
+    found = json.loads(frozen["artifacts"]["proton_native_diagnostics_json"])
+    assert all(found[key] == value for key, value in details.items())
+    decision = {"abstain": True, "confidence": .7, "rationale": "Offline diagnostics fixture"}
     if role == "planner":
         decision = planner_reply(**decision)
     else:
         decision.update(mode_mixture={"exploit": 0, "rescue": 0, "explore": 1},
                         candidate_decisions=[], actions=[])
-
+    seen = []
     def respond(messages, **kwargs):
         sent = json.loads(messages[0]["content"])
-        assert sent["task_context"]["presentation"]["proton_diagnostics_lookup"] == guidance
-        def answer(obj):
-            return reply({**obj, **({"reference_view_id": sent["reference_transport"]["reference_view_id"]}
-                                    if aliases else {})})
-        def lookup(ref):
-            return answer({"snapshot_id": context["snapshot_id"], "needs_context_refs": [ref],
-                           "rationale": "Read the original diagnostics before deciding"})
-        expansions = sent.get("context_expansions") or []
-        native_details = [item for item in expansions if item["ref"] == wire_ref(native_ref)]
-        if native_details:
-            [expanded] = native_details
-            found = json.loads(expanded["row"]["artifacts"]["proton_native_diagnostics_json"])
-            assert all(found[key] == value for key, value in details.items())
-            return answer(decision)
-        evaluation_details = [item for item in expansions if item["ref"] == wire_ref(evaluation_ref)]
-        if evaluation_details:
-            assert source_path == "expanded_evaluation"
-            selected = evaluation_details[0]["row"]
-        else:
-            wanted = native_ref if source_path == "native" else evaluation_ref
-            selected = next(row for row in sent["task_context"]["input_rows"] if row["ref"] == wire_ref(wanted))
-            if source_path == "expanded_evaluation":
-                assert "proton_native_diagnostics_ref" not in selected["bins"]
-                return lookup(selected["ref"])
-        if source_path == "native":
-            ref = selected["ref"]
-        else:
-            pointer = selected["bins"]["proton_native_diagnostics_ref"]
-            ref = pointer if aliases else json.loads(pointer)
-        assert ref == wire_ref(native_ref)
-        assert "proton_native_diagnostics" not in selected["bins"]
-        assert "token_sequence" not in json.dumps(sent)
-        assert json.dumps(sent).count(guidance) == 1
-        return lookup(ref)
-
+        seen.append(sent)
+        return reply({**decision, **({"reference_view_id": sent["reference_transport"]["reference_view_id"]}
+                                     if aliases else {})})
     client = Mock()
     client.chat.side_effect = respond
-    resolver = partial(runtime.resolve_context_refs, adapter, context)
     monkeypatch.setattr(planner if role == "planner" else supervisor, "create_client",
                         lambda *args, **kwargs: client)
     if role == "planner":
-        output = planner.call_planner(evidence, [], [], tick_id_int=2, context_resolver=resolver)
+        output = planner.call_planner(evidence, [], [], tick_id_int=2)
     else:
-        output = supervisor.call_supervisor(evidence, [], [], context_resolver=resolver)
+        output = supervisor.call_supervisor(evidence, [], [])
     assert output.valid, output.fail_reason
-    assert client.chat.call_count == (3 if source_path == "expanded_evaluation" else 2)
+    assert client.chat.call_count == 1
+    sent, = seen
+    assert "proton_diagnostics_lookup" not in json.dumps(sent)
+    wanted = native_ref if source_path == "native" else evaluation_ref
+    selected = next(row for row in sent["task_context"]["input_rows"] if row["ref"] == wire_ref(wanted))
+    if source_path == "native":
+        assert selected["bins"]["proton_canonical_edit_count"] == "1"
+    else:
+        pointer = selected["bins"]["proton_native_diagnostics_ref"]
+        assert (pointer if aliases else json.loads(pointer)) == wire_ref(native_ref)
+    assert "proton_native_diagnostics" not in selected["bins"]
+    assert "token_sequence" not in json.dumps(sent)
     assert result_path.read_bytes() == original_archive

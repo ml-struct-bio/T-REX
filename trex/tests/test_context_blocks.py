@@ -113,11 +113,10 @@ def test_non_campaign_requests_have_no_block_pass(monkeypatch):
 
 def test_preflight_checks_the_core_against_the_model_window():
     claude = cb.preflight(requested_model="claude-cli/claude-opus-5", max_output_tokens=32768)
-    assert claude["window_source"] == "default" and claude["core_fits"] and not claude["lookup_repack_expected"]
+    assert claude["window_source"] == "default" and claude["core_fits"]
     qwen = cb.preflight(requested_model="vllm/Qwen/Qwen3.6-27B-FP8", max_output_tokens=32768, window_tokens=131072)
     assert qwen["model_kind"] == "qwen" and qwen["limit_tokens"] == int(0.9 * (131072 - 32768 - 256))
     assert qwen["core_fits"] and qwen["core_tokens"] == int((64000 + 100000) / 2.8)
-    assert qwen["lookup_repack_expected"]  # a full lookup round re-packs once
     # the local server's default window (65,536) cannot hold the core with a 32k output reservation
     assert not cb.preflight(requested_model="vllm/Qwen/Qwen3.6-27B-FP8", max_output_tokens=32768)["core_fits"]
     assert cb.preflight(requested_model="vllm/Qwen/Qwen3.6-27B-FP8", max_output_tokens=32768,

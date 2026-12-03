@@ -100,8 +100,6 @@ def test_final_packing_aliases_exposure_and_exact_byte_receipt(role, ceiling, mo
     (context, body, system) = make_body(role)
     for (row, _) in questions(body):
         row[TEXT] = LONG
-    raw = {'decision_question': LONG, 'status': 'failed'}
-    body['context_expansions'] = [{'ref': {'archive_id': context['archive_id'], 'kind': 'hypothesis', 'local_id': 'exact_lookup', 'row_sha256': digest(raw)}, 'row': raw}]
     before = copy.deepcopy(body)
     (baseline, _, receipt) = packing._pack_unshared(body, system, ceiling)
     baseline_view = json.loads(packing.effective_payload(baseline))
@@ -109,7 +107,6 @@ def test_final_packing_aliases_exposure_and_exact_byte_receipt(role, ceiling, mo
     shown = json.loads(request['validation_payload'])
     expanded = expand(shown)
     assert body == before
-    assert shown['context_expansions'] == body['context_expansions']
     for value in (expanded, baseline_view):
         for key in ('presentation_sha256', 'source_presentation_sha256'):
             value['task_context'].pop(key, None)

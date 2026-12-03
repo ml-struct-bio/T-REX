@@ -17,7 +17,7 @@ from trex.llm.call_outcome import classify_call
 from trex.llm.profiles import resolve_llm
 from trex.tests.fixtures.claude_cli_client import envelope, completed, metadata
 from trex.tests.fixtures.campaign_control import campaign, bridge
-from trex.tests.fixtures.lookup_dialogue import reply, final_card
+from trex.tests.fixtures.role_dialogue import reply, final_card
 
 OBSERVATIONS = []
 

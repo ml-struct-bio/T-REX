@@ -25,8 +25,7 @@ def test_malformed_optional_memory_does_not_discard_valid_decision(advisory_pres
         assert not assessment(context, row, body)["eligible"]
 
 
-@pytest.mark.parametrize("layout", ["memory", "receipt"])
-def test_mouse_equivalent_projection_supplies_exact_existing_facts(layout):
+def test_mouse_equivalent_projection_supplies_exact_existing_facts():
     context, row = source_context()
     record = {"kind": 'mouse_refold', "protocol_id": "fixture_mouse", "status": "complete",
               "observation_id": "mouse", "input_ref": row["ref"]}
@@ -39,29 +38,9 @@ def test_mouse_equivalent_projection_supplies_exact_existing_facts(layout):
     row["advisory"] = [row_view(memory)]
     shown = deepcopy(row)
     shown.pop("advisory")
-    body = {"task_context": {"input_rows": [shown]}}
-    if layout == "memory":
-        body["evidence"] = {"advisory_mouse_designs": {"items": [memory]}}
-    else:
-        body["context_expansions"] = [{"ref": ref, "row": raw}]
-    assert assessment(context, row, body)["eligible"]
-
-
-def test_full_receipt_does_not_invent_unshown_derived_canonical_consistency():
-    context, row = source_context()
-    record = {"kind": "complex_prediction", "protocol_id": "fixture_models", "status": "complete",
-              "observation_id": "model", "input_ref": row["ref"]}
-    receipt = {"pose_support": "support", "samples": [{"mapping_status": "complete"}]}
-    raw = snapshot_row(record, receipt)
-    ref = exact("receipt", "observation:model", raw)
-    row["advisory"] = [{"kind": record["kind"], "protocol_id": record["protocol_id"],
-        "status": "complete", "detail_ref": ref, "pose_support": "support", "invalid_samples": 0,
-        "model_verdicts": {"canonical_af2": "no_support", "model": "support"}}]
-    shown = deepcopy(row)
-    shown.pop("advisory")
     body = {"task_context": {"input_rows": [shown]},
-            "context_expansions": [{"ref": ref, "row": raw}]}
-    assert not assessment(context, row, body)["eligible"]
+            "evidence": {"advisory_mouse_designs": {"items": [memory]}}}
+    assert assessment(context, row, body)["eligible"]
 
 
 def test_nested_boolean_cannot_match_observed_number_in_list():

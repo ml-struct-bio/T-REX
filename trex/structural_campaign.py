@@ -50,8 +50,6 @@ def specification(policy=None):
 def role_prompt(role, tranche_size, policy=None, *, campaign_context=None):
     from . import campaign_contract as shared
     from .campaign_objective import prompt
-    from .decision_context import LIMITS
-    from .llm.context_packing import LOOKUP_RESERVE_BYTES
     intro = {
         "planner": _prompt_text('structural.intro.planner'),
         "supervisor": _prompt_text('structural.intro.supervisor')}[role]
@@ -68,8 +66,6 @@ def role_prompt(role, tranche_size, policy=None, *, campaign_context=None):
         STRUCTURAL_PROFILE=profile,
         p=format(p, '.17g' if custom else 'g'), ip=format(ip, '.17g' if custom else '.12g'),
         r=format(r, '.17g' if custom else 'g'), tranche_size=tranche_size, tail_rule=tail_rule)
-    lookup = shared.REFS_AND_LOOKUP_TEMPLATE.substitute(
-        rows=LIMITS["max_expanded_bytes"], lookup=LOOKUP_RESERVE_BYTES)
     output = (shared.planner_output_section(profile)
               if role == "planner" else shared.SUPERVISOR_OUTPUT)
     # The evidence presentation contract (principles 5/7/8), without a
@@ -85,4 +81,4 @@ def role_prompt(role, tranche_size, policy=None, *, campaign_context=None):
     if role == "planner":
         addendum = shared.planner_addendum(addendum)
     return (intro + "\n" + prompt() + facts + shared.EVIDENCE_RULES_HEAD + shared.EVIDENCE_RULES_TAIL + shared.diagnostic_guidance(campaign_context)
-            + addendum + presentation + decisions + lookup + output)
+            + addendum + presentation + decisions + shared.REFS + output)
