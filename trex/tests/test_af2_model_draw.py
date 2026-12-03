@@ -112,6 +112,16 @@ def test_the_model_is_neither_a_planner_parameter_nor_a_prompt_field():
     assert "multimer" not in json.dumps(shown) and shown["bins"] == {"evaluation_status": "complete"}
 
 
+def _receipt(progress, scored_path, pdb, model, *, stamp, candidate_id="cand"):
+    from trex.af2_protocol import progress_artifact
+    directory = progress_artifact(progress, "af2_protocol_receipts")
+    directory.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(str(scored_path).encode()).hexdigest()
+    (directory / (key + ".json")).write_text(json.dumps({
+        "candidate_id": candidate_id, "pdb_path": str(scored_path), "timestamp": stamp,
+        "pdb_sha256": hashlib.sha256(pdb.read_bytes()).hexdigest(), "actual": {"model_names": [model]}}))
+
+
 def _inline_row(tmp_path, monkeypatch, receipt_model):
     from trex.output_parsers.complexa import parse_complexa_output
     from trex.output_parsers.types import ParserContext
@@ -135,13 +145,8 @@ def _inline_row(tmp_path, monkeypatch, receipt_model):
     progress = tmp_path / "progress" / "af2_progress.jsonl"
     progress.parent.mkdir()
     if receipt_model is not None:
-        from trex.af2_protocol import progress_artifact
-        key = hashlib.sha256(str(pdb.resolve()).encode()).hexdigest()
-        directory = progress_artifact(progress, "af2_protocol_receipts")
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / (key + ".json")).write_text(json.dumps({
-            "candidate_id": "cand", "pdb_sha256": hashlib.sha256(pdb.read_bytes()).hexdigest(),
-            "actual": {"model_names": [receipt_model]}}))
+        # As Complexa writes it: keyed by the scored temporary copy's path, not the final PDB's.
+        _receipt(progress, tmp_path / "tmp" / "temp_sample_0.pdb", pdb, receipt_model, stamp=2.)
     slot = SimpleNamespace(proc=SimpleNamespace(_trex_progress_path=progress),
                            cand=SimpleNamespace(candidate_id="cand", config_delta={}), launched_at=0.)
     return record, slot
@@ -221,3 +226,32 @@ def test_the_registry_carries_the_model_preflights_to_certification(tmp_path, de
     with pytest.raises(ce.PrepareError, match="evaluator.model_reports"):
         ce.load_registry(_registry(tmp_path, definition, evaluator={"preflight_report": report,
                                                                     "model_reports": [report]}), definition)
+
+
+def test_the_receipt_is_found_by_content_latest_first_and_indexed_once_per_launch(tmp_path, monkeypatch):
+    from trex import af2_protocol
+    from trex.af2_protocol import annotate_native_result
+    requested = drawn_model("cand", 2)
+    other = next(m for m in MULTIMER_MODELS if m != requested)
+    record, slot = _inline_row(tmp_path, monkeypatch, None)
+    pdb = tmp_path / "out" / "s0.pdb"
+    progress = slot.proc._trex_progress_path
+    _receipt(progress, tmp_path / "tmp" / "a.pdb", pdb, other, stamp=1.)       # pre-refinement score
+    _receipt(progress, tmp_path / "tmp" / "b.pdb", pdb, requested, stamp=3.)   # final score, same bytes
+    _receipt(progress, tmp_path / "tmp" / "c.pdb", pdb, other, stamp=9., candidate_id="another")
+    reads = []
+    original = af2_protocol.json.loads
+    monkeypatch.setattr(af2_protocol.json, "loads", lambda text, *a, **k: reads.append(1) or original(text, *a, **k))
+    first = annotate_native_result(slot, record, campaign_seed=2)
+    second = annotate_native_result(slot, record, campaign_seed=2)
+    for row in (first, second):
+        assert (row.bins["af2_model_name"], row.bins["af2_model_source"]) == (requested, "receipt")
+        assert "af2_model_mismatch" not in row.bins
+    assert len(reads) == 3  # three receipts, read once for both rows
+    # Another candidate's receipt for the same bytes is not this launch's evidence.
+    (tmp_path / "progress2").mkdir()
+    lone = tmp_path / "progress2" / "af2_progress.jsonl"
+    _receipt(lone, tmp_path / "tmp" / "d.pdb", pdb, other, stamp=5., candidate_id="another")
+    row = annotate_native_result(SimpleNamespace(proc=SimpleNamespace(_trex_progress_path=lone), cand=slot.cand,
+                                                 launched_at=0.), record, campaign_seed=2)
+    assert row.bins["af2_model_source"] == "requested"

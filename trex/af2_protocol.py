@@ -10,6 +10,7 @@ import json
 import os
 import time
 import math
+from pathlib import Path
 
 
 def selected_observation_profile() -> str:
@@ -80,19 +81,50 @@ def complexa_inline_scope():
             "use_multimer": True}
 
 
-def _receipt_model(receipt_path, candidate_id, pdb):
-    """The model the per-PDB AF2 receipt says Complexa's check ran, or None without a usable receipt."""
+#: The receipt index of the launch being annotated: {(directory, mtime_ns): {(candidate_id, pdb_sha256): receipt}}.
+_RECEIPT_INDEX: dict = {}
+
+
+def _receipt_index(directory):
+    """{(candidate_id, pdb_sha256): receipt} of one launch's AF2 receipts, latest receipt per structure.
+
+    Complexa scores a temporary copy of each structure, so a receipt's file name (its path key)
+    never names the final PDB; its pdb_sha256 does. Read once per launch (directory state).
+    """
     try:
-        if not (receipt_path and receipt_path.is_file() and receipt_path.stat().st_size <= 65536):
-            return None
-        receipt = json.loads(receipt_path.read_text())
-        names = (receipt.get("actual") or {}).get("model_names")
-        if (receipt.get("candidate_id") == candidate_id
-                and receipt.get("pdb_sha256") == hashlib.sha256(pdb.read_bytes()).hexdigest()
-                and isinstance(names, list) and len(names) == 1 and isinstance(names[0], str)):
-            return names[0]
-    except (OSError, ValueError, TypeError):
+        key = (str(directory), directory.stat().st_mtime_ns)
+    except OSError:
+        return {}
+    index = _RECEIPT_INDEX.get(key)
+    if index is None:
+        index = {}
+        for path in directory.glob("*.json"):
+            try:
+                if path.stat().st_size > 65536:
+                    continue
+                receipt = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            key_ = (receipt.get("candidate_id"), receipt.get("pdb_sha256"))
+            stamp = receipt.get("timestamp")
+            if (isinstance(key_[1], str) and type(stamp) in (int, float) and math.isfinite(stamp)
+                    and (key_ not in index or stamp >= index[key_]["timestamp"])):
+                index[key_] = receipt
+        _RECEIPT_INDEX.clear()  # one launch's finals are annotated together
+        _RECEIPT_INDEX[key] = index
+    return index
+
+
+def _receipt_model(progress, candidate_id, pdb_sha256):
+    """The model this launch's latest AF2 receipt for the structure says Complexa's check ran, or None."""
+    if not isinstance(progress, Path):
         return None
+    index = _receipt_index(progress_artifact(progress, "af2_protocol_receipts"))
+    receipt = index.get((candidate_id, pdb_sha256)) or {}
+    names = (receipt.get("actual") or {}).get("model_names")
+    if (isinstance(names, list) and len(names) == 1
+            and isinstance(names[0], str)):
+        return names[0]
     return None
 
 
@@ -144,7 +176,11 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
                     scoring_protocol_sha256=protocol_hash(scope))
         requested = (complexa_inline_settings(slot.cand.candidate_id, campaign_seed)["model_names"][0]
                      if campaign_seed is not None else None)
-        ran = _receipt_model(receipt_path, slot.cand.candidate_id, Path(artifact).resolve()) if artifact else None
+        try:
+            final_sha = hashlib.sha256(Path(artifact).resolve().read_bytes()).hexdigest() if artifact else None
+        except OSError:
+            final_sha = None
+        ran = _receipt_model(progress, slot.cand.candidate_id, final_sha) if final_sha else None
         if ran or requested:
             bins.update(af2_model_name=ran or requested, af2_model_source="receipt" if ran else "requested")
         if ran is not None and requested is not None and ran != requested:
