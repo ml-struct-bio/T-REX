@@ -3,9 +3,12 @@
 A decision that cites a frozen snapshot row whose required components (``decision_dependencies``)
 were not in the view it was given is never accepted. The controller adds those components
 (at most ``decision_dependencies.MAX_REFS`` rows, ``MAX_BYTES`` bytes) and
-asks the same role once more; the new response is the decision. If the re-ask cannot run
-(role time, provider admission, timeout), the earlier response keeps only its supported
-proposals (``decision_dependencies.defer``).
+asks the same role once more; the new response is the decision. If the re-ask cannot run or
+fails (role time, provider admission, timeout, a transport/provider error including a CLI
+turn-contract breach, a refusal or truncation, or a re-decision input that no longer fits),
+the earlier response keeps only its supported proposals (``decision_dependencies.defer``).
+Identity mismatch, authentication, a controller stop, a context-integrity breach, the
+planning deadline and any non-provider error still fail the call.
 
 * every provider call has its own ``cfg.timeout_s``; under the recovering
   (``modern_reasoning``) profile the role call is bounded by ``DIALOGUE_CALLS x cfg.timeout_s``
@@ -46,6 +49,12 @@ def _repack_target(overflow, sent_bytes):
     return target, {"reason": "serving_tokenizer_context_window", "context_budget": dict(budget),
                     "sent_request_bytes": sent_bytes, "repack_max_request_bytes": target,
                     "margin": REPACK_MARGIN}
+
+
+class _AliasHeaderOverflow(ValueError):
+    """The alias-encoded request exceeds the request byte limit (it is never sent)."""
+
+
 class ContextRequestError(ValueError):
     def __init__(self, message, usage, *, failure_kind=None):
         super().__init__(message)
@@ -80,6 +89,46 @@ def _recoverable_timeout(exc):
         return False
     return (isinstance(exc, TimeoutError) or type(exc).__name__ == "APITimeoutError"
             or detail.get("failure_kind") == "timeout")
+
+
+def _planning_deadline(exc):
+    from ..execution.deadline import PlanningDeadlineReached
+    return (isinstance(exc, PlanningDeadlineReached)
+            or (getattr(exc, "usage", None) or {}).get("timeout_scope") == "planning_deadline_reached")
+
+
+#: Transient transport failures of an OpenAI-compatible client (its own retry set).
+_TRANSIENT_SDK_ERRORS = {"APITimeoutError", "APIConnectionError", "RateLimitError", "InternalServerError"}
+
+
+def _transient_provider_failure(exc):
+    """The failure kind of a transport/provider failure of a sent re-decision, else None.
+
+    A CLI turn-contract breach counts as a provider error. Identity mismatch, authentication,
+    a controller stop, a context-integrity breach, the planning deadline and any error that is
+    not a provider failure return None: they still fail the whole call."""
+    from ..identity import ContextIntegrityError
+    from .claude_cli_client import ClaudeCLIError
+    try:
+        from .openai_client import OpenAIResponseError
+        provider_errors = (ClaudeCLIError, OpenAIResponseError)
+    except ImportError:  # no OpenAI-compatible transport installed
+        provider_errors = (ClaudeCLIError,)
+    detail = getattr(exc, "usage", None) or {}
+    if (_planning_deadline(exc) or isinstance(exc, ContextIntegrityError)
+            or detail.get("resolved_model_status") == "mismatch"):
+        return None
+    if isinstance(exc, ContextWindowError):
+        return "context_ceiling"  # the one re-pack still exceeds the serving window
+    if type(exc).__name__ in _TRANSIENT_SDK_ERRORS:
+        return "provider_error"
+    if isinstance(exc, provider_errors):
+        kind = detail.get("failure_kind")
+        if kind in {None, "provider_error", "cli_turn_contract"}:
+            return "provider_error"  # call_outcome counts a CLI turn-contract breach as one
+        if kind in {"refusal", "truncation"}:
+            return kind
+    return None
 
 
 def _supported_prior(pending, usage, calls, reason):
@@ -183,11 +232,17 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                     request["evidence_exposure"] = inventory(request)
                     wire_bytes = request_bytes(request["system"], request["payload"])
                     if wire_bytes > context_limits(context.get("profile"))["max_request_bytes"]:
-                        raise ValueError("Alias header exceeds request byte limit")
+                        raise _AliasHeaderOverflow("Alias header exceeds request byte limit")
                     request["receipt"] = {**request["receipt"], "wire_profile": reference_transport.PROFILE,
                                           "wire_system_user_bytes": wire_bytes}
             except ValueError as exc:
                 # The request could not be packed, so it was never sent.
+                if pending_decision is not None:
+                    # A re-decision input that no longer fits (a serving-window re-pack, or the
+                    # alias header) keeps the earlier response's supported proposals.
+                    return _supported_prior(pending_decision, usage, calls,
+                        "redecision_alias_header_overflow" if isinstance(exc, _AliasHeaderOverflow)
+                        else "redecision_context_ceiling")
                 usage.update(unsent_input_artifact=original_audit, context_calls=calls)
                 raise ContextRequestError(("context_ceiling: " if recover else "") + str(exc), usage,
                                           failure_kind="context_ceiling" if recover else None) from exc
@@ -268,6 +323,14 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                 if pending_decision is not None and _recoverable_timeout(exc):
                     keep_attempt("timeout")
                     return _supported_prior(pending_decision, usage, calls, "redecision_timeout")
+                transient = _transient_provider_failure(exc) if pending_decision is not None else None
+                if transient is not None:
+                    # A transport/provider failure of the re-decision (it runs with max_retries=0)
+                    # keeps the earlier response's supported proposals; every other error still
+                    # fails the call.
+                    # The attempt record keeps the observed failure kind (e.g. cli_turn_contract).
+                    keep_attempt((getattr(exc, "usage", None) or {}).get("failure_kind") or transient)
+                    return _supported_prior(pending_decision, usage, calls, f"redecision_{transient}")
                 usage = merge_usage(usage, getattr(exc, "usage", {}))
                 if denial is not None and attempts == 0:
                     # Refused by provider admission with no attempt of this request (the client
@@ -304,6 +367,11 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
         if failure is None and (response.usage or {}).get("failure_kind") in {"refusal", "truncation"}:
             failure = response.usage["failure_kind"]
         if failure is not None:
+            if pending_decision is not None:
+                # A refused or truncated re-decision grants nothing; the earlier response keeps
+                # only its supported proposals.
+                calls[-1]["failure_kind"] = failure
+                return _supported_prior(pending_decision, usage, calls, f"redecision_{failure}")
             usage["failure_kind"] = failure
             raise ContextRequestError(f"Provider {failure} cannot authorize a decision", usage)
         if (response.usage or {}).get("resolved_model_status") in {"unknown", "mismatch"}:

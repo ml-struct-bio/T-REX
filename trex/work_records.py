@@ -83,6 +83,7 @@ def merge(current, views, receipts, result_entries, actions, dispatches, launche
     from .execution.failure_evidence import recorded_launch_configuration
     from .evidence.attribution import resolve_generating_record, _direct_parent_record
     from .tick.archive_snapshot import build_work_records
+    from .evidence.route_ledger import candidate_route_id
     raw = {ref.local_id: (ref, row) for ref, row in result_entries if ref.kind == "result"}
     results = {rid: ResultRecord(**row) for rid, (_, row) in raw.items()}
     candidates = {a.candidate_id: a for a in actions}
@@ -120,6 +121,12 @@ def merge(current, views, receipts, result_entries, actions, dispatches, launche
                 row = {"family": family, "state": "recorded_execution", **sample}
                 if action is not None:
                     row.update(candidate_id=action.candidate_id, requested_config=deepcopy(action.config_delta))
+                    try:  # The route_ledger's requested-setup identity of the spawning action (one owner).
+                        row["route_id"] = candidate_route_id(action)
+                    except (AttributeError, TypeError, ValueError):
+                        row["route_id"] = None  # null = attribution unavailable, as in route_ledger
+                else:
+                    row.setdefault("route_id", None)
                 starts = {d.dispatch_id: d for d in dispatch_by_worker.get(key, []) if d.status == "started"}
                 if key and len(starts) == 1:
                     row["dispatch_id"] = next(iter(starts))
@@ -163,6 +170,7 @@ def merge(current, views, receipts, result_entries, actions, dispatches, launche
     for family, events in failures.items():
         selection = records["selection_by_family"].setdefault(family, {})
         selection["dispatch_failure"] = {"shown": len(events), "available": failure_available[family]}
+        added = []  # Merged in recorded order; this family's new rows are listed newest first.
         for dispatch in reversed(events):
             action = candidates.get(dispatch.candidate_id)
             key = dispatch_launch_key(dispatch)
@@ -189,7 +197,7 @@ def merge(current, views, receipts, result_entries, actions, dispatches, launche
                 if key:
                     row["execution"] = {"worker_launch_key": key, "identity_status": "recorded"}
                 row["selected_for"] = ["failure"]
-                rows.append(row)
+                added.append(row)
                 by_dispatch[dispatch.dispatch_id] = row
                 by_dispatch[row["dispatch_id"]] = row
                 if key:
@@ -211,6 +219,7 @@ def merge(current, views, receipts, result_entries, actions, dispatches, launche
                 by_dispatch[dispatch.dispatch_id] = row
                 row["selected_for"] = list(dict.fromkeys([*row.get("selected_for", []), "failure"]))
             row_actions.append((row, action))
+        rows.extend(reversed(added))
 
     parents = {}
     def add_parent(row, action):

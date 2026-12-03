@@ -105,7 +105,10 @@ def _frozen(adapter,context):
 
 def line(body,candidate,dispatch,state):
  """The failure-summary line of this no-result dispatch (execution_realization itself is report-only)."""
- recent=body['evidence']['execution_failure_summary']['recent']
+ summary=body['evidence'].get('execution_failure_summary')
+ if summary is None:
+  return False
+ recent=summary['recent']
  assert recent['columns']==list(FAILURE_COLUMNS)
  return [candidate.method_family,state,dispatch.system_reason,candidate_route_id(candidate),None,None] in recent['rows']
 
@@ -119,7 +122,7 @@ def both(adapter,evidence):
   body=json.loads(module.build_user_prompt(evidence,[],[]))
   # The frozen summary row keeps the whole history; the role view shows its compact failure summary.
   assert 'execution_realization' not in body['evidence']
-  assert body['evidence']['execution_failure_summary']==failure_summary(evidence.execution_realization)
+  assert body['evidence'].get('execution_failure_summary')==failure_summary(evidence.execution_realization)
   assert 'dispatch_realization' not in body['evidence']
   assert 'work_records' not in body['evidence'] and 'execution_realization' not in body['task_context']
   assert not unclassified(body)
@@ -133,7 +136,8 @@ def test_actual_both_role_builders_and_source_share_exact_no_result_feedback(cam
  for role,body,history,source in both(adapter,evidence):
   row=next(r for r in history['entries'] if r.get('dispatch_id')==dispatch.dispatch_id);assert row['state']==expected
   assert row['system_reason']==dispatch.system_reason and row['requested_config']==candidate.config_delta
-  assert line(body,candidate,dispatch,expected)
+  # Running or queued work (prepare marks started and deferred dispatches as current) is not a failure line.
+  assert line(body,candidate,dispatch,expected) is (status not in {'started','dispatch_deferred'})
   assert not any(r.parent_ids==[candidate.candidate_id] for r in adapter.archive.iter_records(__import__('trex.schemas',fromlist=['ResultRecord']).ResultRecord))
 
 
@@ -175,7 +179,7 @@ def test_refresh_rebuilds_current_feedback_but_old_snapshot_stays_exact(campaign
  for role,body,history,source in both(adapter,refreshed):
   row=next(row for row in history['entries'] if row.get('candidate_id')==candidate.candidate_id)
   assert row['dispatch_id']==started.dispatch_id and row['system_reason']==started.system_reason
-  assert line(body,candidate,started,'started_completion_unknown')
+  assert not line(body,candidate,started,'started_completion_unknown')  # running work is not a failure line
   assert source['ref']['row_sha256']!=old_context['summary_ref']['row_sha256']
 
 

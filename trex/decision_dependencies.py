@@ -213,6 +213,10 @@ def _visible_rows(body):
     for _, _, ref, _ in index_lines((body.get("evidence") or {}).get("design_example_index")):
         if ref is not None:
             yield ref, {}
+    # Failure-summary lines likewise name an exact result or receipt ref and supply no row component.
+    from .execution_diagnostics import failure_summary_refs
+    for ref in failure_summary_refs((body.get("evidence") or {}).get("execution_failure_summary")):
+        yield ref, {}
 
 def assess(obj, *, role, context, payload, candidates=(), source_hypotheses=None):
     """Known snapshot refs only. Absence from snapshot is rejected by existing validators."""

@@ -44,9 +44,9 @@ FAILURE_SUMMARY_MEANING = (
     "Compact view of execution_realization (archived in summary_ref). families: whole-run failure_categories "
     "(result-record counts; resource_limit and scientific_stop are controller stops), dispatch_failures "
     "(dispatch_failed + parse_failed records) and dispatch_deferred counts, and lease_floor_gpu_h = [initial "
-    "default setting, same if refined] (advisory, never enforced). recent: up to the newest failed, stopped or "
+    "default setting, same if refined; null = not computed] (advisory, never enforced). recent: up to the newest failed, stopped or "
     "no-result launches among the selected work records, latest per family first; outcome = failure category "
-    "or no-result dispatch state (current work included); reason = first line of the recorded excerpt or system reason (clipped); route_id = "
+    "or no-result dispatch state (running or queued work excluded); reason = first line of the recorded excerpt or system reason (clipped); route_id = "
     "route_ledger route; native_gpu_h = that launch's recorded native GPU-h; ref = its result or receipt ref.")
 
 
@@ -57,6 +57,8 @@ def _reason(text):
 
 
 def _failure_line(row):
+    if row.get("current_status") in {"running", "queued"}:
+        return None  # Current work is not a failed or no-result launch.
     failure = row.get("failure") if isinstance(row.get("failure"), dict) else None
     events = row.get("dispatch_failures") if isinstance(row.get("dispatch_failures"), list) else []
     if failure is not None:
@@ -71,6 +73,17 @@ def _failure_line(row):
     costs = row.get("costs") if isinstance(row.get("costs"), dict) else {}
     return [row.get("family"), outcome, reason, row.get("route_id"), costs.get("recorded_native_gpu_h"),
             deepcopy(ref) if isinstance(ref, dict) else None]
+
+
+def failure_summary_refs(summary):
+    """The exact refs the shown failure-summary lines name (``ref`` column; null lines name none)."""
+    recent = summary.get("recent") if isinstance(summary, dict) else None
+    columns = recent.get("columns") if isinstance(recent, dict) else None
+    if not isinstance(columns, list) or "ref" not in columns:
+        return []
+    at = columns.index("ref")
+    return [row[at] for row in recent.get("rows") or []
+            if isinstance(row, list) and len(row) == len(columns) and isinstance(row[at], dict)]
 
 
 def failure_summary(execution, *, lines=FAILURE_LINES):

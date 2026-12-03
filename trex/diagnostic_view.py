@@ -9,8 +9,8 @@ from .context_profiles import uses_goal_context, uses_evidence_links
 PROFILE = "diagnostic_facets"
 SOURCES = {
     "operations_output": (
-        "evidence.execution_realization", "evidence.invalid_final_health",
-        "task_context.leases", "task_context.utilization"),
+        "evidence.execution_realization", "evidence.execution_failure_summary",
+        "evidence.invalid_final_health", "task_context.leases", "task_context.utilization"),
     "evaluation_coverage": (
         "task_context.evaluation_state", "evidence.advisory_observation_summary",
         "task_context.advisory_observations"),

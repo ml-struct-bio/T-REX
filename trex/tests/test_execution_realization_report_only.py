@@ -193,7 +193,10 @@ def test_no_result_dispatch_reaches_both_roles_through_the_failure_summary_and_t
     for role, module in (('planner', planner), ('supervisor', supervisor)):
         body = json.loads(module.build_user_prompt(evidence, [], []))
         assert 'execution_realization' not in body['evidence']
-        summary = body['evidence']['execution_failure_summary']
+        summary = body['evidence'].get('execution_failure_summary')
+        if status in {'started', 'dispatch_deferred'}:  # prepare() marks these as running or queued work
+            assert summary is None or expected not in summary['recent']['rows']
+            continue
         assert summary['recent']['columns'] == list(FAILURE_COLUMNS)
         assert expected in summary['recent']['rows']
         if state == 'failed':
