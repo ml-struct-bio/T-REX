@@ -592,19 +592,25 @@ the design methods never count.
 
 Designs admitted for canonical evaluation are re-predicted by the `structure_refilter` family
 ([`af2_protocol.py`](trex/af2_protocol.py), [`af2_refilter_runner.py`](trex/af2_refilter_runner.py)):
-ColabDesign's AF2 binder protocol with AlphaFold-Multimer `model_1_multimer_v3`,
+ColabDesign's AF2 binder protocol with one AlphaFold-Multimer v3 model,
 3 recycles, bfloat16, a single sequence per chain (no MSA), dropout off, and the
 designed complex as the initial guess (the designed binder as a template with
 inter-chain template information removed). Designs from every method are evaluated
 this way, with one exception under the default profile: a Complexa design is judged by
-Complexa's own AF2 check, which Complexa runs on each design with AlphaFold-Multimer
-`model_1_multimer_v3`, 3 recycles and the designed complex as the initial guess
-(settings pinned at launch), on the same three metrics and cutoffs. Such a launch
-reserves no separate canonical evaluation. A Complexa launch whose AF2 reward uses
-another model set (`reward_af2_model_nums` other than `0`) is evaluated canonically.
-Under the default profile, each canonical evaluation uses an AF2 seed derived from
-its evaluation ID and the campaign seed ([`trex/backends/af2.py`](trex/backends/af2.py)),
-and a retry keeps that seed; optional observations use seed 0. The methods' other
+Complexa's own AF2 check, which Complexa runs on each design with one AlphaFold-Multimer
+v3 model, 3 recycles and the designed complex as the initial guess (settings pinned at
+launch), on the same three metrics and cutoffs. Such a launch reserves no separate
+canonical evaluation.
+Under the default profile, each canonical evaluation uses an AF2 seed and one of the five
+AlphaFold-Multimer models (`model_1_multimer_v3` to `model_5_multimer_v3`), both derived
+from its evaluation ID and the campaign seed ([`trex/backends/af2.py`](trex/backends/af2.py),
+[`trex/af2_models.py`](trex/af2_models.py)); a retry keeps both. A Complexa launch uses the
+model derived from its launch ID and the campaign seed. The model is drawn uniformly and is
+not a launch setting. Each result records its model (`af2_model_name`), and `final_su.json`
+counts strict results per model. A Complexa result whose AF2 receipt names another model
+than the launch requested keeps the model that ran and is flagged (`af2_model_mismatch`,
+also counted in `final_su.json`). Other profiles and optional observations use
+`model_1_multimer_v3`; optional observations use seed 0. The methods' other
 scores are kept only as diagnostics. Only completed canonical evaluations and, for
 Complexa designs, Complexa's own AF2 check can earn strict-success credit.
 Each evaluation attempt is limited by

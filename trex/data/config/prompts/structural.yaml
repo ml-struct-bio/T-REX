@@ -43,9 +43,9 @@ blocks:
     prediction, not experimentally confirmed binding.
     Strict and SU require completed primary canonical observations; native scores and
     advisory predictions do not mint either. Complexa designs are judged by Complexa's
-    own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
-    on the same axes and thresholds; such a launch admits no separate canonical L, and
-    a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+    own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and
+    thresholds; a Complexa launch admits no separate canonical L. T-REX draws one
+    AF2-Multimer model per evaluation at random; it is not a launch setting.
     SU counts strict structural clusters at the configured Foldseek threshold, across
     both sources. Preserve each axis deficit and exclusive boundary.
     Beyond passing the thresholds, confidence margins earn no additional SU credit.

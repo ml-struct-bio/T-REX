@@ -703,7 +703,7 @@ def _parse_and_archive_worker_output_unchecked(
     records = list(processed_output.result_records)
     if candidate.method_family.startswith("complexa_"):
         from .af2_protocol import annotate_native_result
-        records = [annotate_native_result(slot, record) for record in records]
+        records = [annotate_native_result(slot, record, campaign_seed=RUN_SEED) for record in records]
     from .capability_registry import default_registry
     generation_cap = default_registry().get(candidate.method_family)
     generation_launch_id = (candidate.candidate_id if generation_cap is not None

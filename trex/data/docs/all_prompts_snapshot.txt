@@ -9,7 +9,7 @@ PLANNER
 Usage scope: campaign_llm
 Runtime source: trex/planner.py
 Runtime source SHA256: 90d36ce5b726558512244ba35e01bc6c25af4eeb7c89db2db5f6867aeacff0bc
-System prompt SHA256: ba6b692d238cf21f722aa9c91ab98ae5f717a8e49d93f1b453f7231f07db1062
+System prompt SHA256: 155c91597c108af7327c03cc55543114a0695386650e1385a15094addc243d48
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "prompt_variant": "default", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> compact decision evidence view -> shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows page every member) -> active hypothesis stubs (full cards are snapshot rows) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -61,9 +61,9 @@ The target-superposed RMSD measures fold and pose consistency in the complex
 prediction, not experimentally confirmed binding.
 Strict and SU require completed primary canonical observations; native scores and
 advisory predictions do not mint either. Complexa designs are judged by Complexa's
-own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
-on the same axes and thresholds; such a launch admits no separate canonical L, and
-a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and
+thresholds; a Complexa launch admits no separate canonical L. T-REX draws one
+AF2-Multimer model per evaluation at random; it is not a launch setting.
 SU counts strict structural clusters at the configured Foldseek threshold, across
 both sources. Preserve each axis deficit and exclusive boundary.
 Beyond passing the thresholds, confidence margins earn no additional SU credit.
@@ -286,7 +286,7 @@ SUPERVISOR
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
 Runtime source SHA256: d266b0619b157e03f501fa62d48ba07706c6aa0136577584c9443bc552219b08
-System prompt SHA256: 8ebfbe15ac2e2bde8fc12f23eaee1310560973d1db0c79cd122a95b23c750a6c
+System prompt SHA256: 9aced8d460170df99eca12b2e9b8d4953f1e53e41a309b660ed078e92b0406a9
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -338,9 +338,9 @@ The target-superposed RMSD measures fold and pose consistency in the complex
 prediction, not experimentally confirmed binding.
 Strict and SU require completed primary canonical observations; native scores and
 advisory predictions do not mint either. Complexa designs are judged by Complexa's
-own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
-on the same axes and thresholds; such a launch admits no separate canonical L, and
-a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and
+thresholds; a Complexa launch admits no separate canonical L. T-REX draws one
+AF2-Multimer model per evaluation at random; it is not a launch setting.
 SU counts strict structural clusters at the configured Foldseek threshold, across
 both sources. Preserve each axis deficit and exclusive boundary.
 Beyond passing the thresholds, confidence margins earn no additional SU credit.

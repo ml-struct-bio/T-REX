@@ -68,12 +68,14 @@ class ResidentModels:
         self.subbatch_size = None
         self.compiled: dict[tuple[int, int], dict] = {}
         self.request = None  # (input_pdb, target_chain, binder_chain) of the current design
+        self.load_all_multimer = False  # the drawing profile: one model object holds all five
         self.expected = None
         self.events: list[str] = []
         self._native_prep = None
 
-    def begin(self, input_pdb, target_chain: str, binder_chain: str) -> None:
+    def begin(self, input_pdb, target_chain: str, binder_chain: str, *, load_all_multimer: bool = False) -> None:
         self.request = (str(input_pdb), target_chain, binder_chain)
+        self.load_all_multimer = load_all_multimer
         self.expected = None
         self.events = []
 
@@ -85,6 +87,13 @@ class ResidentModels:
             raise RuntimeError("Resident AF2 model requested outside a design request")
         key = input_lengths(prep_pdb, *self.request)
         subbatch = fresh_subbatch_size(*key)
+        if self.load_all_multimer and spec.get("use_multimer"):
+            # Under the drawing profile every design names one of the five multimer models; the
+            # runner passes it to predict(models=[...]), so a model change never rebuilds or recompiles.
+            from .af2_models import MULTIMER_MODELS
+            if not set(spec.get("model_names") or ()) <= set(MULTIMER_MODELS):
+                raise RuntimeError("Resident AF2 model request names a non-multimer parameter set")
+            spec = {**spec, "model_names": list(MULTIMER_MODELS)}
         spec_key = json.dumps(spec, sort_keys=True, default=str)
         if self.model is None or spec_key != self.spec or subbatch != self.subbatch_size:
             self.events.append("model_built" if self.model is None else
@@ -162,7 +171,9 @@ def run_request(request: dict, models: ResidentModels) -> int:
     sys.argv = ["af2_refilter_runner", *argv]  # main() parses the command line, as in a one-shot worker
     try:
         args = runner._args()
-        models.begin(args.input_pdb, args.target_chain, args.binder_chain)
+        from .af2_models import CANDIDATE_HASH_MODEL_RULE, model_rule
+        models.begin(args.input_pdb, args.target_chain, args.binder_chain, load_all_multimer=model_rule(
+            getattr(args, "observation_profile", None)) == CANDIDATE_HASH_MODEL_RULE)
         install_model_provider(args.community_root, models)
         runner.main()
         return 0

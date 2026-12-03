@@ -54,22 +54,49 @@ def protocol_hash(protocol):
     return hashlib.sha256(json.dumps(protocol, sort_keys=True).encode()).hexdigest()
 
 
-def complexa_inline_settings(config_delta):
-    """Launch-pinned AF2 settings of Complexa's own check; None unless they are the canonical gate's.
+def complexa_inline_settings(candidate_id, campaign_seed, observation_profile=None):
+    """Launch-pinned AF2 settings of Complexa's own check (the launch's drawn multimer model).
 
-    Complexa's AF2 reward then runs AF2-Multimer model_1 (model index 0), 3 recycles, initial
-    guess, on the design's own structure; the overrides are the launch's exact Hydra settings.
+    Complexa's AF2 reward runs that one AF2-Multimer model, 3 recycles, initial guess, on the
+    design's own structure; the overrides are the launch's exact Hydra settings.
     """
-    from .backends.complexa import canonical_af2_overrides
-    model_nums = str((config_delta or {}).get("reward_af2_model_nums", "0"))
-    if model_nums != "0":
-        return None
-    return {"id": "complexa_af2folding_inline", "overrides": canonical_af2_overrides(model_nums),
-            "model_names": ["model_1_multimer_v3"], "num_recycles": 3, "use_initial_guess": True,
+    from .af2_models import MULTIMER_MODELS
+    from .backends.complexa import canonical_af2_overrides, reward_model_index
+    profile = observation_profile if observation_profile is not None else selected_observation_profile()
+    index = reward_model_index(candidate_id, campaign_seed, profile)
+    return {"id": "complexa_af2folding_inline", "overrides": canonical_af2_overrides(index),
+            "model_names": [MULTIMER_MODELS[index]], "num_recycles": 3, "use_initial_guess": True,
             "use_multimer": True}
 
 
-def annotate_native_result(slot, result):
+def complexa_inline_scope():
+    """The scope of every Complexa inline judgement: its settings with the drawn model replaced by
+    the drawing rule, so one scope holds every model (the model itself is ``af2_model_name``)."""
+    from .af2_models import CANDIDATE_HASH_MODEL_RULE
+    from .backends.complexa import canonical_af2_overrides
+    return {"id": "complexa_af2folding_inline",
+            "overrides": [o for o in canonical_af2_overrides(0) if ".model_nums=" not in o],
+            "model_names": CANDIDATE_HASH_MODEL_RULE, "num_recycles": 3, "use_initial_guess": True,
+            "use_multimer": True}
+
+
+def _receipt_model(receipt_path, candidate_id, pdb):
+    """The model the per-PDB AF2 receipt says Complexa's check ran, or None without a usable receipt."""
+    try:
+        if not (receipt_path and receipt_path.is_file() and receipt_path.stat().st_size <= 65536):
+            return None
+        receipt = json.loads(receipt_path.read_text())
+        names = (receipt.get("actual") or {}).get("model_names")
+        if (receipt.get("candidate_id") == candidate_id
+                and receipt.get("pdb_sha256") == hashlib.sha256(pdb.read_bytes()).hexdigest()
+                and isinstance(names, list) and len(names) == 1 and isinstance(names[0], str)):
+            return names[0]
+    except (OSError, ValueError, TypeError):
+        return None
+    return None
+
+
+def annotate_native_result(slot, result, *, campaign_seed=None):
     """Only a matching final artifact and observed settings establish identity.
 
     Progress metrics never become results here. The backend parser must already
@@ -110,17 +137,22 @@ def annotate_native_result(slot, result):
     from .campaign_profiles import COMPLEXA_INLINE_SCORE_SOURCE, complexa_inline_profile
     if (complexa_inline_profile(selected_observation_profile())
             and bins.get("strict_score_source") == COMPLEXA_INLINE_SCORE_SOURCE):
-        # Complexa designs are judged by Complexa's own AF2 check when the launch pinned
-        # the canonical gate's settings; the controller then verifies the structure.
-        settings = complexa_inline_settings(getattr(slot.cand, "config_delta", None))
-        if settings is not None:
-            bins.update(scoring_protocol_status="complexa_inline_launch_pinned", scoring_protocol_id=settings["id"],
-                        scoring_protocol_sha256=protocol_hash(settings))
-            return replace(result, bins=bins, metrics=metrics, artifacts=artifacts)
-        bins.pop("strict_score_source")
-        bins["complexa_af2folding_status"] = "native_not_canonical_launch_settings"
-        for key in ("pLDDT", "iPAE", "binder_scRMSD", "ipTM"):
-            metrics.pop(key, None)  # the complexa_native_* values stay
+        # Complexa designs are judged by Complexa's own AF2 check on the launch's drawn model
+        # (pinned at launch); the controller then verifies the structure.
+        scope = complexa_inline_scope()
+        bins.update(scoring_protocol_status="complexa_inline_launch_pinned", scoring_protocol_id=scope["id"],
+                    scoring_protocol_sha256=protocol_hash(scope))
+        requested = (complexa_inline_settings(slot.cand.candidate_id, campaign_seed)["model_names"][0]
+                     if campaign_seed is not None else None)
+        ran = _receipt_model(receipt_path, slot.cand.candidate_id, Path(artifact).resolve()) if artifact else None
+        if ran or requested:
+            bins.update(af2_model_name=ran or requested, af2_model_source="receipt" if ran else "requested")
+        if ran is not None and requested is not None and ran != requested:
+            # Still one AF2-Multimer judgement: kept, flagged and counted in final_su.json.
+            bins.update(af2_model_requested=requested, af2_model_mismatch="1")
+            print(f"[complexa_inline] WARNING: {slot.cand.candidate_id} requested {requested} but its AF2 "
+                  f"receipt ran {ran}; the row keeps the model that ran", flush=True)
+        return replace(result, bins=bins, metrics=metrics, artifacts=artifacts)
     if receipt:
         bins.update(scoring_protocol_id="af2_refold", scoring_protocol_status="verified",
                     scoring_protocol_sha256=protocol_hash(receipt["actual"]))

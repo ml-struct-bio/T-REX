@@ -134,8 +134,12 @@ def main() -> None:
     model.set_seq(mode="wildtype")
     phases['input_preparation_s'] = time.monotonic() - phase_start
     phase_start = time.monotonic()
+    # The named models run, also when the (resident) model holds more parameter sets.
+    selected = (dict(models=list(model_names)) if model_names and list(model_names) != list(model._model_names)
+                else {})
     aux = model.predict(
-        num_models=len(model._model_names),
+        **selected,
+        num_models=len(model_names) if model_names else len(model._model_names),
         num_recycles=args.num_recycles,
         sample_models=False,
         dropout=False,
@@ -162,10 +166,10 @@ def main() -> None:
         # ColabDesign records interface pTM on aux, not in aux["losses"].
         "iptm": float(aux["i_ptm"]) if aux.get("i_ptm") is not None else None,
         "raw_losses": losses,
-        "model_names": list(model._model_names),
+        "model_names": list(model_names) if model_names else list(model._model_names),
         "predicted_pdb": str(predicted_pdb),
     }
-    protocol["model_names"] = list(model._model_names)
+    protocol["model_names"] = list(model_names) if model_names else list(model._model_names)
     report = {
         "schema_version": "af2_refilter_result.v1",
         "input_pdb": str(args.input_pdb.resolve()),
@@ -200,7 +204,9 @@ def main() -> None:
             report['resolved_evaluation_policy'] = qualification_policy.document()
         phases['canonical_metric_audit_s'] = time.monotonic() - phase_start
         phase_start = time.monotonic()
-        provenance = evaluator_provenance(args.community_root, args.af2_data_dir, list(model._model_names))
+        from .af2_models import evaluator_weight_models
+        provenance = evaluator_provenance(args.community_root, args.af2_data_dir, evaluator_weight_models(
+            observation_profile, list(model_names) if model_names else list(model._model_names)))
         phases['evaluator_provenance_s'] = time.monotonic() - phase_start
         phase_start = time.monotonic()
         report["evaluator_provenance"] = provenance

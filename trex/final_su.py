@@ -64,6 +64,19 @@ SCOPE_COMPLEXA_INLINE = {
                           "evaluation is not in it and is counted in drain.admitted_L_unevaluated"}
 
 
+
+def _af2_model_counts(results, strict_ids) -> dict:
+    """Strict rows per drawn AF2-Multimer model and Complexa rows whose AF2 receipt ran another
+    model than the launch requested (for people; never shown to the LLMs)."""
+    by_model: dict[str, int] = {}
+    for record in results:
+        bins = getattr(record, "bins", None) or {}
+        if record.result_id in strict_ids:
+            name = bins.get("af2_model_name") or "unrecorded"
+            by_model[name] = by_model.get(name, 0) + 1
+    mismatch = sum((getattr(record, "bins", None) or {}).get("af2_model_mismatch") == "1" for record in results)
+    return {"strict_rows_by_af2_model": dict(sorted(by_model.items())), "af2_model_mismatch_rows": mismatch}
+
 def _fingerprint(value) -> str:
     """Change detection only: unlike ``identity.digest``, a non-finite metric does not raise."""
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=True).encode()).hexdigest()
@@ -477,6 +490,7 @@ def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, clust
                 "complexa_inline": sum(is_complexa_inline_record(r) for r in results if r.result_id in set(strict)),
                 "canonical_L": sum(not is_complexa_inline_record(r) for r in results if r.result_id in set(strict))}}
                if complexa_inline_profile(profile) else {}),
+            **(_af2_model_counts(results, set(strict)) if complexa_inline_profile(profile) else {}),
             "objective_tm": objective, "objective_tm_source": objective_source,
             "observation_profile": profile, "observation_profile_source": profile_source,
             "foldseek_pin": pin, "structure_hashes": hash_check,

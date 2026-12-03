@@ -91,12 +91,13 @@ def test_complexa_mcts_recipe_fills_only_omitted_settings_and_needs_confidence_r
     generic = build_complexa_overrides(config_delta={}, **kwargs)
     assert not any("refinement" in o or "reward_weights" in o for o in generic)
     beam = build_complexa_overrides(config_delta={}, **{**kwargs, "family": "complexa_beam"})
-    assert "++generation.reward_model.reward_models.af2folding.model_nums=0" in beam  # initial default: original T-REX value
-    ensemble = build_complexa_overrides(config_delta={"reward_af2_model_nums": "0,1,2,3,4"},
-                                        **{**kwargs, "family": "complexa_beam"})
-    assert "++generation.reward_model.reward_models.af2folding.model_nums=[0,1,2,3,4]" in ensemble
-    with pytest.raises(ValueError, match="reward_af2_model_nums"):
-        build_complexa_overrides(config_delta={"reward_af2_model_nums": "1"}, **{**kwargs, "family": "complexa_beam"})
+    from trex.af2_models import drawn_model_index
+    drawn = drawn_model_index("c", 1)  # the launch's drawn AF2-Multimer model (trex.af2_models)
+    assert f"++generation.reward_model.reward_models.af2folding.model_nums={drawn}" in beam
+    for value in ("0", "0,1,2,3,4"):
+        with pytest.raises(ValueError, match="reward_af2_model_nums is set by T-REX"):
+            build_complexa_overrides(config_delta={"reward_af2_model_nums": value},
+                                     **{**kwargs, "family": "complexa_beam"})
 
 
 def test_execution_config_requires_confidence_reward_for_the_recipe():
@@ -116,10 +117,10 @@ def test_execution_config_requires_confidence_reward_for_the_recipe():
 def test_containment_rejects_required_counts_narrow_domains_and_missing_officials():
     beam_ok = {"nsamples": _range(1, 8), "batch_size": _range(1, 16), "beam_width": _range(2, 16),
                "n_branch": _range(2, 8), "nsteps": _range(100, 500),
-               "reward_i_pae_weight": _range(-2.0, 0.0, False), "reward_af2_model_nums": {"enum": ["0", "0,1,2,3,4"]}}
+               "reward_i_pae_weight": _range(-2.0, 0.0, False)}
     assert od.containment_problems("complexa_beam", beam_ok) == []
-    assert od.containment_problems("complexa_beam", {k: v for k, v in beam_ok.items()
-                                                     if k != "reward_af2_model_nums"})  # official value unreachable
+    assert any("set by T-REX" in p for p in od.containment_problems(
+        "complexa_beam", {**beam_ok, "reward_af2_model_nums": {"enum": ["0", "0,1,2,3,4"]}}))
     required = {**beam_ok, "nsamples": {**_range(1, 8), "required": True}}
     assert any("required" in p for p in od.containment_problems("complexa_beam", required))
     narrow = {**beam_ok, "batch_size": _range(1, 4)}
@@ -133,8 +134,7 @@ def test_containment_rejects_required_counts_narrow_domains_and_missing_official
 
 def test_budget_decision_needs_identity_rationale_and_unchanged_evidence(tmp_path):
     narrow = {"nsamples": _range(1, 8), "batch_size": _range(1, 4), "beam_width": _range(2, 16),
-              "n_branch": _range(2, 8), "nsteps": _range(100, 500), "reward_i_pae_weight": _range(-2.0, 0.0, False),
-              "reward_af2_model_nums": {"enum": ["0", "0,1,2,3,4"]}}
+              "n_branch": _range(2, 8), "nsteps": _range(100, 500), "reward_i_pae_weight": _range(-2.0, 0.0, False)}
     evidence = _write(tmp_path / "oom.json", {"peak_gpu_memory_MiB": 80000, "oom": True})
     decision = {"parameter": "batch_size", "decision_id": "BD-1", "decided_by": "user", "rationale": "H100 OOM",
                 "evidence": [evidence]}
@@ -167,8 +167,7 @@ def test_prepare_selects_only_receipts_containing_official_and_initial_defaults(
     assert defn.campaign.llm.profile == "opus5_32k_medium"
     target = ce.build_target_profile(defn)
     official = {"nsamples": _range(1, 8), "batch_size": _range(1, 16), "beam_width": _range(2, 16),
-                "n_branch": _range(2, 8), "nsteps": _range(100, 500), "reward_i_pae_weight": _range(-2.0, 0.0, False),
-                "reward_af2_model_nums": {"enum": ["0", "0,1,2,3,4"]}}
+                "n_branch": _range(2, 8), "nsteps": _range(100, 500), "reward_i_pae_weight": _range(-2.0, 0.0, False)}
     smoke = {k: {"type": "integer", "minimum": n, "maximum": n, "required": True}
              for k, n in {"nsamples": 1, "batch_size": 1, "beam_width": 2, "n_branch": 2}.items()}
     registry = {"methods": {

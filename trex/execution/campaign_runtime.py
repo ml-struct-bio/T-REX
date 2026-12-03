@@ -1514,9 +1514,8 @@ def decision_focus(adapter, evidence, context, *, previous=None, scan=True):
             "initial_tranche_max_unique_sequences": tranche_size,
             "canonical_evaluation_initial_batch_reservation_gpu_h": tranche_size * attempt_reserve * MAX_ATTEMPTS,
             **({"complexa_inline_evaluation_reservation_gpu_h": 0.,
-                "complexa_inline_evaluation": "A Complexa launch whose own AF2 check uses the canonical settings "
-                                              "(reward_af2_model_nums 0) is judged by that check and reserves no "
-                                              "canonical L; another model pool is evaluated by canonical L"}
+                "complexa_inline_evaluation": "A Complexa launch is judged by its own AF2 check and reserves no "
+                                              "canonical L"}
                if complexa_inline_profile(getattr(adapter, "observation_profile", None)) else {}),
             **({"canonical_evaluation_reservation_basis": (
                 f"measured: {measured['quantile']:.0%} of {measured['measured_attempts']} finished evaluation attempts"

@@ -540,9 +540,19 @@ class TrancheController:
         from ..backends.af2 import canonical_l_seed
         return canonical_l_seed(obligation_id, self.campaign_seed)
 
-    def _verify_evaluator(self, report, *, qualification=False, expected_seed=0):
+    def canonical_model(self, obligation_id):
+        """AF2-Multimer model of this obligation's canonical L (model_1 outside the drawing rule)."""
+        from ..af2_models import CANDIDATE_HASH_MODEL_RULE, DEFAULT_MODEL, model_rule
+        if (getattr(self, "campaign_seed", None) is None
+                or model_rule(getattr(self, "observation_profile", None)) != CANDIDATE_HASH_MODEL_RULE):
+            return DEFAULT_MODEL
+        from ..backends.af2 import canonical_l_model
+        return canonical_l_model(obligation_id, self.campaign_seed)
+
+    def _verify_evaluator(self, report, *, qualification=False, expected_seed=0,
+                          expected_model="model_1_multimer_v3"):
         from ..af2_protocol import refilter_protocol
-        expected = refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"],
+        expected = refilter_protocol("af2_refold", model_names=[expected_model],
                                      num_recycles=3, use_initial_guess=True)
         if report.get("scoring_protocol") != expected:
             raise ValueError("Canonical L cannot use an advisory prediction protocol")
@@ -562,11 +572,9 @@ class TrancheController:
             raise ValueError("Not a canonical observation with its frozen seed")
 
     def inline_evaluated_launch(self, candidate) -> bool:
-        """A Complexa launch under the inline profile whose own AF2 check uses the canonical gate's settings."""
-        from ..af2_protocol import complexa_inline_settings
+        """A Complexa launch under the inline profile: judged by its own AF2 check (settings pinned at launch)."""
         from ..campaign_profiles import complexa_inline_profile
-        return (complexa_inline_profile(self.observation_profile) and candidate.method_family.startswith("complexa_")
-                and complexa_inline_settings(candidate.config_delta) is not None)
+        return complexa_inline_profile(self.observation_profile) and candidate.method_family.startswith("complexa_")
 
     def reserve_candidates(self, candidates: list[ActionCandidate], *, request_id: str):
         launches = []
@@ -1131,8 +1139,9 @@ class TrancheController:
             raise EvaluationFailure("receipt", f"AF2 receipt verification failed: {exc}") from exc
         seed = self.canonical_seed(candidate.config_delta["tranche_obligation_id"])
         try:
-            # Seed-zero campaigns keep the one-argument call (the default expected seed 0).
-            self._verify_evaluator(report, **({"expected_seed": seed}
+            # Seed-zero campaigns keep the one-argument call (the default expected seed 0, model_1).
+            self._verify_evaluator(report, **({"expected_seed": seed, "expected_model": self.canonical_model(
+                candidate.config_delta["tranche_obligation_id"])}
                                               if getattr(self, "campaign_seed", None) is not None else {}))
         except (ValueError, KeyError, TypeError) as exc:
             raise EvaluationFailure("evaluator_identity", str(exc)) from exc

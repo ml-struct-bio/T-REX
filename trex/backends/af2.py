@@ -78,6 +78,23 @@ def _canonical_seed(observation_profile: str, candidate_id: str, campaign_seed: 
     return canonical_l_seed(match.group(1), campaign_seed)
 
 
+def canonical_l_model(obligation_id: str, campaign_seed: int) -> str:
+    """The AF2-Multimer model of canonical L ``tranche_L_{obligation_id}``; a retry keeps it."""
+    from ..af2_models import drawn_model
+    return drawn_model(f"{L_PREFIX}{obligation_id}", campaign_seed)
+
+
+def _canonical_model(observation_profile: str, candidate_id: str, campaign_seed: int) -> str | None:
+    """The drawn model of a canonical L under the drawing rule; None for every other evaluation."""
+    from ..af2_models import CANDIDATE_HASH_MODEL_RULE, model_rule
+    if model_rule(observation_profile) != CANDIDATE_HASH_MODEL_RULE or not candidate_id.startswith(L_PREFIX):
+        return None
+    match = re.fullmatch(re.escape(L_PREFIX) + r"(.+)_a[1-9][0-9]*", candidate_id)
+    if match is None:
+        raise ValueError("Canonical L candidate lacks its attempt-stable obligation id")
+    return canonical_l_model(match.group(1), campaign_seed)
+
+
 def prepare_af2_refilter_launch(
     *,
     output_dir: Path,
@@ -102,6 +119,12 @@ def prepare_af2_refilter_launch(
     observation_profile = selected_observation_profile()
     delta = config_delta or {}
     expected = effective_refilter_protocol(profile, delta)
+    if observation_profile in CANONICAL_OBSERVATION_PROFILES:
+        drawn = _canonical_model(observation_profile, candidate_id, campaign_seed)
+        if drawn is not None:
+            from ..af2_protocol import refilter_protocol
+            expected = refilter_protocol(profile, model_names=[drawn], num_recycles=expected["num_recycles"],
+                                         use_initial_guess=expected["use_initial_guess"])
     model_names = ",".join(expected["model_names"])
     num_recycles = expected["num_recycles"]
     seed = (_canonical_seed(observation_profile, candidate_id, campaign_seed)

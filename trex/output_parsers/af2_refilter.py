@@ -144,6 +144,21 @@ def launch_expected_seed(report: dict, output_dir: Path) -> int | None:
     return seed if type(seed) is int and identity.get("observation_profile") == profile else None
 
 
+def launch_expected_model(report: dict, output_dir: Path, ctx) -> str | None:
+    """Model of a canonical evaluation: model_1, or the launch-recorded draw of a canonical L.
+
+    Under the drawing rule the controller verifies the drawn model itself against the frozen
+    campaign seed; here the launch-pinned expected protocol supplies it.
+    """
+    from ..af2_models import CANDIDATE_HASH_MODEL_RULE, DEFAULT_MODEL, MULTIMER_MODELS, model_rule
+    from ..backends.af2 import L_PREFIX
+    if (model_rule(report.get("observation_profile")) != CANDIDATE_HASH_MODEL_RULE
+            or not str(getattr(ctx, "candidate_id", "") or "").startswith(L_PREFIX)):
+        return DEFAULT_MODEL
+    names = (_read_identity(Path(output_dir) / "af2_expected_protocol.json") or {}).get("model_names")
+    return names[0] if isinstance(names, list) and len(names) == 1 and names[0] in MULTIMER_MODELS else None
+
+
 def _read_identity(path: Path) -> dict | None:
     try:
         value = json.loads(path.read_text())
@@ -210,9 +225,11 @@ def parse_af2_refilter_output(
         _is_advisory = True
     if audited_profile:
         from ..af2_protocol import refilter_protocol
-        canonical_protocol = refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"],
-                                              num_recycles=3, use_initial_guess=True)
-        if report.get("scoring_protocol") != canonical_protocol:
+        expected_model = launch_expected_model(report, output_dir, ctx)
+        canonical_protocol = (refilter_protocol("af2_refold", model_names=[expected_model],
+                                                num_recycles=3, use_initial_guess=True)
+                              if expected_model is not None else None)
+        if canonical_protocol is None or report.get("scoring_protocol") != canonical_protocol:
             _is_advisory = True
 
     metrics: dict[str, float] = {}
@@ -247,6 +264,10 @@ def parse_af2_refilter_output(
         # ensemble re-fold is advisory.
         "af2_strict_basis": "advisory_refold" if _is_advisory else "canonical",
     }
+    from ..af2_models import CANDIDATE_HASH_MODEL_RULE, model_rule
+    if (model_rule(report.get("observation_profile")) == CANDIDATE_HASH_MODEL_RULE
+            and _n_models == 1 and isinstance(_model_names, (list, tuple)) and _model_names):
+        bins.update(af2_model_name=str(_model_names[0]), af2_model_source="report")
     from ..af2_protocol import selected_protocol, protocol_hash
     expected_path = output_dir / "af2_expected_protocol.json"
     actual = report.get("scoring_protocol")
@@ -279,7 +300,8 @@ def parse_af2_refilter_output(
     bins["scoring_protocol_status"] = "verified" if verified else "legacy_unrecorded"
     if verified:
         bins["scoring_protocol_id"] = actual["id"]
-        bins["scoring_protocol_sha256"] = protocol_hash(actual)
+        from ..af2_models import scope_protocol
+        bins["scoring_protocol_sha256"] = protocol_hash(scope_protocol(actual, report.get("observation_profile")))
     elif (expected_path.exists() or expected_input.exists() or input_identity is not None
           or selected_protocol() == "af2_refold" or actual is not None):
         bins["scoring_protocol_status"] = "missing_or_mismatched"

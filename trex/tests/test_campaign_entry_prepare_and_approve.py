@@ -190,15 +190,16 @@ def test_evaluator_preflight_must_be_this_target_and_runner(tmp_path, definition
     with pytest.raises(ce.PrepareError, match='evaluator.preflight_report'):
         ce.check_evaluator(None, definition, source_root=ROOT, canonical_evaluation_attempt_cap_s=180.0)
     monkeypatch.setattr(af2_observation, 'verify_observation', lambda report, root: {})
-    monkeypatch.setattr(TrancheController, '_verify_evaluator', staticmethod(lambda self, report: None))
+    monkeypatch.setattr(TrancheController, '_verify_evaluator', staticmethod(lambda self, report, **kw: None))
     chains = _chain_residues(definition.target_pdb)
     runner = {name: file_sha256(ROOT / 'trex' / name) for name in ('af2_refilter_runner.py', 'af2_protocol.py')}
     report = {'evaluator_provenance': {'source_files': {}, 'runner_files': runner, 'weights': {}}, 'scoring_protocol': {'fixture': 1}, 'runtime_wall_seconds': 60.0, 'prediction_chains': {'target_chains': ['A'], 'binder_chain': 'B', 'sequence_sha256': {c: _sequence_hash(chains[c]) for c in 'A'}}}
-    ref = _write(tmp_path / 'report.json', report)
+    models = {f'model_{k}_multimer_v3': _write(tmp_path / f'model_{k}.json', report) for k in range(2, 6)}
+    ref = {**_write(tmp_path / 'report.json', report), 'model_reports': models}
     assert ce.check_evaluator(ref, definition, source_root=ROOT, canonical_evaluation_attempt_cap_s=180.0)['runtime_wall_seconds'] == 60.0
     # A structural target's input is bound separately, so the preflight's own chain set is not compared here.
     for (change, match) in [({'runtime_wall_seconds': 200.0}, 'canonical_evaluation_attempt_cap_s'), ({'evaluator_provenance': {**report['evaluator_provenance'], 'runner_files': {'af2_protocol.py': '0' * 64}}}, 'runner source')]:
-        ref = _write(tmp_path / 'report.json', {**report, **change})
+        ref = {**_write(tmp_path / 'report.json', {**report, **change}), 'model_reports': models}
         with pytest.raises(ce.PrepareError, match=match):
             ce.check_evaluator(ref, definition, source_root=ROOT, canonical_evaluation_attempt_cap_s=180.0)
 
@@ -485,8 +486,9 @@ def test_method_receipt_binds_campaign_identities_and_campaign_length(tmp_path, 
         run(reviewer='')
     with pytest.raises(ce.PrepareError, match='not a candidate'):
         run(family='boltzgen')
-    only = run(family='complexa_beam', status='qualification_only', evidence=[])
+    narrow = _write(tmp_path / 'narrow_beam.json', {'batch_size': _opt(1, 4)})['path']
+    only = run(family='complexa_beam', status='qualification_only', evidence=[], native_parameters=narrow)
     assert only['status'] == 'qualification_only' and only['evidence'] == []
     assert only['official_default_containment']['status'] == 'not_contained'
     with pytest.raises(ce.PrepareError, match="qualified receipt's domain must contain"):
-        run(family='complexa_beam')
+        run(family='complexa_beam', native_parameters=narrow)

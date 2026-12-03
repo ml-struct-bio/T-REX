@@ -7,10 +7,14 @@ from trex.execution.control_actions import ACTION_SCHEMA, action_schema, validat
 from trex import supervisor
 
 
-def test_model_pool_converts_hydra_containers_without_changing_evaluation_count():
-    overrides = canonical_af2_overrides('0,1,2,3,4')
-    assert '++generation.reward_model.reward_models.af2folding._convert_=all' in overrides
-    assert not any('.num_models=' in value for value in overrides)
+def test_one_model_index_needs_no_container_conversion_or_evaluation_count():
+    for index in range(5):
+        overrides = canonical_af2_overrides(index)
+        assert f'++generation.reward_model.reward_models.af2folding.model_nums={index}' in overrides
+        assert not any('_convert_' in value or '.num_models=' in value for value in overrides)
+    for value in ('0,1,2,3,4', 5, '0'):
+        with pytest.raises(ValueError, match='model index'):
+            canonical_af2_overrides(value)
 
 
 def test_single_model_default_is_byte_identical():

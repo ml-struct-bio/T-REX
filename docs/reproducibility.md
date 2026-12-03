@@ -48,13 +48,14 @@ A standalone AF2 rescore (`python -m trex.af2_refilter_runner`) defaults to
 `--protocol af2_refold`, `--observation-profile canonical_af2_binder_aligned` and
 `--seed 0`. To rescore a design of the CD45 example, whose `structural_campaign` profile
 evaluates with `canonical_af2_structural_target_aligned`, pass
-`--observation-profile canonical_af2_structural_target_aligned` and the evaluation's
-seed (`--seed`, `execution_input.seed` in its `af2_refilter_result.json`), with the design's target
+`--observation-profile canonical_af2_structural_target_aligned`, the evaluation's
+seed (`--seed`, `execution_input.seed` in its `af2_refilter_result.json`) and its model
+(`--model-names`, `scoring_protocol.model_names` in the same file), with the design's target
 and binder chains. A campaign with `execution.strict_thresholds` also passes its
 evaluation policy (`--evaluation-policy`, the `af2_evaluation_policy.json` written beside
-each evaluation). The model, recycle, initial-guess and multimer defaults
-(`model_1_multimer_v3`, 3, the designed complex, `--use-multimer`) are the campaign
-defaults; `--no-use-multimer` turns multimer off. The campaign command, built in
+each evaluation). The recycle, initial-guess and multimer defaults (3, the designed complex,
+`--use-multimer`) are the campaign defaults, and `--model-names` defaults to
+`model_1_multimer_v3`, the model of the other profiles; `--no-use-multimer` turns multimer off. The campaign command, built in
 [`trex/backends/af2.py`](../trex/backends/af2.py), passes every option explicitly.
 
 Run the rescore on a GPU node with the Complexa interpreter (`TREX_COMPLEXA_PYTHON`),

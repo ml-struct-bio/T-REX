@@ -90,12 +90,8 @@ def test_a_failed_inline_check_still_launches_no_L(inline):
     assert built.evaluation_candidates() == []
 
 
-def test_model_pool_launch_and_other_profiles_keep_canonical_L(tmp_path, monkeypatch):
-    (tmp_path / "pool").mkdir()
+def test_other_profiles_keep_canonical_L(tmp_path, monkeypatch):
     (tmp_path / "binder").mkdir()
-    built, candidate, pdb, _ = controller(tmp_path / "pool", monkeypatch, family="complexa_beam", candidate_id="cp",
-                                          config_delta={"reward_af2_model_nums": "0,1,2,3,4"})
-    assert "evaluation_source" not in built.ledger.read()["batches"]["cp"]
     binder, bcandidate, _, _ = controller(tmp_path / "binder", monkeypatch, STRUCTURAL_BINDER_PROFILE,
                                          family="complexa_beam", candidate_id="cb")
     assert "evaluation_source" not in binder.ledger.read()["batches"]["cb"]

@@ -132,30 +132,37 @@ def reward_filter_overrides(config_delta: Mapping[str, object]) -> list[str]:
     return overrides
 
 
-# The AF2 reward uses original T-REX's single model (as the canonical gate) by
-# default; the official Complexa model pool (alphafold2_reward.py:110, models 0-4) is
-# selectable. A model pool alone does not set ColabDesign's num_models; preserve
-# that upstream evaluation-count setting rather than silently multiplying work.
-REWARD_AF2_MODEL_NUMS = {"0": "0", "0,1,2,3,4": "[0,1,2,3,4]"}
+#: Launch settings T-REX sets itself; a launch that names one is refused.
+TREX_SET_PARAMETERS = frozenset({"reward_af2_model_nums"})
 
 
-def canonical_af2_overrides(model_nums: str = "0") -> list[str]:
-    """Force Complexa's AF2 reward settings to match the canonical gate."""
+def reward_model_index(candidate_id: str, campaign_seed: int, observation_profile) -> int:
+    """The one AF2-Multimer model (index) of Complexa's AF2 reward for this launch.
 
-    if model_nums not in REWARD_AF2_MODEL_NUMS:
-        raise ValueError(f"reward_af2_model_nums must be one of {sorted(REWARD_AF2_MODEL_NUMS)}")
-    overrides = [
-        f"++generation.reward_model.reward_models.af2folding.model_nums={REWARD_AF2_MODEL_NUMS[model_nums]}",
+    Under the drawing rule (``trex.af2_models``) it is the launch's draw; otherwise model_1 (0).
+    Complexa's reward otherwise evaluates its first pool model only (alphafold2_reward.py:279
+    sample_models=False; ColabDesign num_models=1), so one index states the effective model.
+    """
+    from ..af2_models import CANDIDATE_HASH_MODEL_RULE, drawn_model_index, model_rule
+    if model_rule(observation_profile) != CANDIDATE_HASH_MODEL_RULE:
+        return 0
+    return drawn_model_index(candidate_id, campaign_seed)
+
+
+def canonical_af2_overrides(model_index: int = 0) -> list[str]:
+    """Complexa's AF2 reward settings: one multimer model, 3 recycles, initial guess.
+
+    The model index is a scalar override: ColabDesign wraps a non-list ``models`` value in a
+    list (af/design.py ``_get_model_nums``), so the reward runs exactly that model.
+    """
+    if type(model_index) is not int or not 0 <= model_index < 5:
+        raise ValueError("Complexa AF2 reward model index must be 0-4")
+    return [
+        f"++generation.reward_model.reward_models.af2folding.model_nums={model_index}",
         "++generation.reward_model.reward_models.af2folding.num_recycles=3",
         "++generation.reward_model.reward_models.af2folding.use_initial_guess=True",
         "++generation.reward_model.reward_models.af2folding.use_multimer=True",
     ]
-    if model_nums != "0":
-        # Hydra otherwise passes ListConfig into ColabDesign, whose selector only
-        # recognizes Python list and treats the whole ListConfig as a model name.
-        # Convert this AF2 constructor's containers, not the entire native config.
-        overrides.append("++generation.reward_model.reward_models.af2folding._convert_=all")
-    return overrides
 
 
 def effective_complexa_config(family: str, config_delta: Mapping[str, object] | None) -> dict[str, object]:
@@ -280,7 +287,12 @@ def build_complexa_overrides(
         overrides.append("++generation.model.local_latents.simulation_step_params.sc_scale_noise="
                          f"{float(delta['latent_noise_scale'])}")
     overrides.extend(refinement_overrides(delta))
-    overrides.extend(canonical_af2_overrides(str(delta.get("reward_af2_model_nums", "0"))))
+    refused = TREX_SET_PARAMETERS & set(delta)
+    if refused:
+        raise ValueError(f"{sorted(refused)[0]} is set by T-REX, not by a launch")
+    from ..af2_protocol import selected_observation_profile
+    overrides.extend(canonical_af2_overrides(reward_model_index(candidate_id, campaign_seed,
+                                                                selected_observation_profile())))
     overrides.extend(reward_filter_overrides(delta))
 
     if namespace in {"beam_search", "fk_steering"}:

@@ -58,26 +58,18 @@ def _slot(config_delta):
 
 
 def test_launch_pinned_settings_keep_the_inline_axes(tmp_path, monkeypatch):
-    from trex.af2_protocol import annotate_native_result, complexa_inline_settings, protocol_hash
+    from trex.af2_models import drawn_model_index
+    from trex.af2_protocol import annotate_native_result, complexa_inline_scope, complexa_inline_settings, protocol_hash
     record = _parse(tmp_path, monkeypatch, NEW)
-    pinned = annotate_native_result(_slot({}), record)
+    pinned = annotate_native_result(_slot({}), record, campaign_seed=0)
     assert pinned.metrics["pLDDT"] == record.metrics["pLDDT"]
     assert pinned.bins["scoring_protocol_status"] == "complexa_inline_launch_pinned"
-    settings = complexa_inline_settings({"reward_af2_model_nums": "0"})
+    settings = complexa_inline_settings("cand", 0)
     assert pinned.bins["scoring_protocol_id"] == "complexa_af2folding_inline"
-    assert pinned.bins["scoring_protocol_sha256"] == protocol_hash(settings)
-    assert "++generation.reward_model.reward_models.af2folding.model_nums=0" in settings["overrides"]
-
-
-def test_another_af2_model_pool_is_not_an_inline_measurement(tmp_path, monkeypatch):
-    from trex.af2_protocol import annotate_native_result
-    record = _parse(tmp_path, monkeypatch, NEW)
-    pooled = annotate_native_result(_slot({"reward_af2_model_nums": "0,1,2,3,4"}), record)
-    assert not {"pLDDT", "iPAE", "binder_scRMSD", "ipTM"} & set(pooled.metrics)
-    assert pooled.metrics["complexa_native_pLDDT"] == pytest.approx(93.)
-    assert "strict_score_source" not in pooled.bins
-    assert pooled.bins["complexa_af2folding_status"] == "native_not_canonical_launch_settings"
-    assert pooled.bins["needs_canonical_score_conversion"] == "1"
+    assert pinned.bins["scoring_protocol_sha256"] == protocol_hash(complexa_inline_scope())
+    index = drawn_model_index("cand", 0)
+    assert f"++generation.reward_model.reward_models.af2folding.model_nums={index}" in settings["overrides"]
+    assert pinned.bins["af2_model_name"] == settings["model_names"][0] == f"model_{index + 1}_multimer_v3"
 
 
 def test_binder_aligned_native_rows_are_unchanged(tmp_path, monkeypatch):

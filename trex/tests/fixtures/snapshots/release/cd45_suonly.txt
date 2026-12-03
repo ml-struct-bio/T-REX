@@ -8,7 +8,7 @@ Campaign context fields read (not prompt text): {"evaluation_state": {"evaluatio
 ========================================================================================
 PLANNER
 ========================================================================================
-System prompt SHA256: 25ce569409eafcd126412ac16717b45a312ae1e60952faa6b8bd0c7832484833
+System prompt SHA256: 2048b73116f39f1be06b5ffce2278b22122019900fcdad794093bbb79a001059
 
 [SYSTEM PROMPT]
 You are the Planner of a T-REX structural binder campaign. Propose justified hypothesis cards; Build checks executable candidates and the Supervisor chooses execution.
@@ -58,9 +58,9 @@ The target-superposed RMSD measures fold and pose consistency in the complex
 prediction, not experimentally confirmed binding.
 Strict and SU require completed primary canonical observations; native scores and
 advisory predictions do not mint either. Complexa designs are judged by Complexa's
-own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
-on the same axes and thresholds; such a launch admits no separate canonical L, and
-a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and
+thresholds; a Complexa launch admits no separate canonical L. T-REX draws one
+AF2-Multimer model per evaluation at random; it is not a launch setting.
 SU counts strict structural clusters at the configured Foldseek threshold, across
 both sources. Preserve each axis deficit and exclusive boundary.
 Beyond passing the thresholds, confidence margins earn no additional SU credit.
@@ -276,7 +276,7 @@ abstention; an empty string is valid when it would repeat the cards.
 ========================================================================================
 SUPERVISOR
 ========================================================================================
-System prompt SHA256: 00984f13fab0c02dfef7c9155f91de445bad381a873b7a321b31a35247f3b43e
+System prompt SHA256: 818813babbf4d50d39049b048d98023e15510b240424042069cd086ec4a19093
 
 [SYSTEM PROMPT]
 You are the Supervisor of a T-REX structural binder campaign. Rank supplied candidates and issue typed actions; only validated actions execute.
@@ -326,9 +326,9 @@ The target-superposed RMSD measures fold and pose consistency in the complex
 prediction, not experimentally confirmed binding.
 Strict and SU require completed primary canonical observations; native scores and
 advisory predictions do not mint either. Complexa designs are judged by Complexa's
-own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
-on the same axes and thresholds; such a launch admits no separate canonical L, and
-a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+own AF2 check (3 recycles, initial guess, pinned at launch) on the same axes and
+thresholds; a Complexa launch admits no separate canonical L. T-REX draws one
+AF2-Multimer model per evaluation at random; it is not a launch setting.
 SU counts strict structural clusters at the configured Foldseek threshold, across
 both sources. Preserve each axis deficit and exclusive boundary.
 Beyond passing the thresholds, confidence margins earn no additional SU credit.

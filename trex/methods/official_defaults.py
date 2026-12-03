@@ -36,10 +36,16 @@ _COMPLEXA_COMMON = {
         "meaning": "i_con is ColabDesign's interface contact loss (lower = more contacts), passed raw in every "
                    "reward contract: the reward sums weight x loss, so a negative weight rewards more interface "
                    "contact and a positive weight fewer"},
+    # Set by T-REX, never a launch setting: one AF2-Multimer model per launch (the drawn model
+    # under canonical_af2_structural_target_aligned, model_1 otherwise; trex.af2_models).
     "reward_af2_model_nums": {
         "official": "0,1,2,3,4", "source": _CX + "src/proteinfoundation/rewards/alphafold2_reward.py:110",
-        "initial": "0", "decision": "original_trex_initial_default",
-        "initial_basis": "original T-REX canonical_af2_overrides (one AF2 model, as the canonical L gate)"},
+        "effective_official": "0 (model_1_multimer_v3)",
+        "effective_source": (_CX + "src/proteinfoundation/rewards/alphafold2_reward.py:279 (run() with "
+                             "sample_models=False); community_models/colabdesign/af/model.py:49 (num_models=1); "
+                             "af/design.py:73-77 (ns[:min(num_models, len)]); "
+                             "src/proteinfoundation/utils/colabdesign_utils.py:124-129 (final evaluation models=[0])"),
+        "fixed_by": "trex"},
 }
 
 
@@ -193,6 +199,8 @@ def parameters(family: str, *, mcts_default: str | None = None) -> dict:
     profile_initial = initial_overrides(family, mcts_default=mcts_default)
     profile = mcts_default if mcts_default is not None else (mcts_profile() if family == "complexa_mcts" else None)
     for name, row in entry["parameters"].items():
+        if row.get("fixed_by") == "trex":
+            continue  # set by T-REX (fixed_by_trex), not a launch parameter
         row = dict(row)
         row.setdefault("initial", row["official"])
         if name in profile_initial:
@@ -200,6 +208,12 @@ def parameters(family: str, *, mcts_default: str | None = None) -> dict:
                        initial_basis=PROFILE_SOURCES[profile]["source"])
         out[name] = row
     return out
+
+
+def fixed_by_trex(family: str) -> dict:
+    """Native settings T-REX sets itself ({name: row}); never launch parameters, never shown."""
+    entry = DEFAULTS.get(family) or {}
+    return {name: dict(row) for name, row in entry.get("parameters", {}).items() if row.get("fixed_by") == "trex"}
 
 
 def view(family: str, *, mcts_default: str | None = None) -> dict | None:
@@ -278,6 +292,9 @@ def containment_problems(family: str, native_parameters: Mapping, *, budget_deci
             default = repr(tabled[name]["initial"]) if name in tabled else "(pinned native default)"
             problems.append(f"{family}.{name} is required, which removes its initial default "
                             f"{default}; counts and settings must stay optional")
+    for name in fixed_by_trex(family):
+        if name in domain:
+            problems.append(f"{family}.{name} is set by T-REX and cannot be a qualified launch parameter")
     for name, row in tabled.items():
         if name in decisions:
             continue
@@ -304,5 +321,5 @@ def containment_problems(family: str, native_parameters: Mapping, *, budget_deci
 
 
 __all__ = ["DEFAULTS", "PROFILE_INITIAL", "PROFILE_SOURCES", "REFINEMENT_KEYS", "SCHEMA", "budget_decision_problems",
-           "containment_problems", "fill_initial", "initial_overrides", "mcts_profile", "omitted_refinement_value",
+           "containment_problems", "fill_initial", "fixed_by_trex", "initial_overrides", "mcts_profile", "omitted_refinement_value",
            "parameters", "refinement_explicitly_disabled", "view"]

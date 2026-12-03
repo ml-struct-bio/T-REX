@@ -21,6 +21,11 @@ def evaluator_profile(report: dict) -> dict:
         # The same prediction settings can produce different strict axes. Bind the
         # v2 metric contract into request/evaluation identity; other profiles hash the
         # prediction settings alone.
+        from ..af2_models import CANDIDATE_HASH_MODEL_RULE, model_rule
+        if model_rule(profile) == CANDIDATE_HASH_MODEL_RULE:
+            # The evaluator binds all five multimer weights and the draw rule; the model a
+            # report used is checked against its expected model separately.
+            settings = {**settings, "model_names": CANDIDATE_HASH_MODEL_RULE}
         settings = {"prediction": settings, "observation_profile": profile,
                     "rmsd_definition": rmsd_definition(profile)}
     result = {"revision_sha256": digest({"source_files": provenance["source_files"],

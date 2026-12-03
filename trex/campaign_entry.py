@@ -489,6 +489,13 @@ def load_registry(path: Path, defn: Definition, *, require_qualification=True) -
     evaluator = value.get("evaluator") or {}
     if require_qualification and "preflight_report" in evaluator:
         out["evaluator"] = _checked_ref(evaluator["preflight_report"], "evaluator.preflight_report")
+        # Preflights of models 2-5 (a strict judgement may draw any of the five multimer models).
+        reports = evaluator.get("model_reports", {})
+        if not isinstance(reports, dict):
+            raise PrepareError("evaluator.model_reports: expected {model name: {path, sha256}}")
+        if reports:
+            out["evaluator"]["model_reports"] = {name: _checked_ref(ref, f"evaluator.model_reports.{name}")
+                                                 for name, ref in reports.items()}
     if not require_qualification and "canary_input" in evaluator:
         canary = copy.deepcopy(evaluator["canary_input"])
         for path_key, hash_key in (("path", "file_sha256"), ("reference_path", "reference_sha256")):
@@ -546,7 +553,8 @@ def _reusable_target_input(defn: Definition) -> bool:
             and "resolved_parts" in defn.template)
 
 
-def check_evaluator(ref: dict | None, defn: Definition, *, source_root: Path, canonical_evaluation_attempt_cap_s: float) -> dict:
+def check_evaluator(ref: dict | None, defn: Definition, *, source_root: Path, canonical_evaluation_attempt_cap_s: float,
+                    all_models: bool = True) -> dict:
     """Verify predictor/source evidence; generic input binding is checked separately."""
     from .af2_chain_identity import _chain_residues, _sequence_hash
     from .af2_observation import verify_observation
@@ -580,6 +588,27 @@ def check_evaluator(ref: dict | None, defn: Definition, *, source_root: Path, ca
     if type(wall) not in (int, float) or not wall < canonical_evaluation_attempt_cap_s:
         problems.append(f"evaluator: canonical_evaluation_attempt_cap_s {canonical_evaluation_attempt_cap_s} does not exceed the preflight "
                         f"runtime_wall_seconds {wall}")
+    from .af2_models import CANDIDATE_HASH_MODEL_RULE, MULTIMER_MODELS, model_rule
+    if all_models and model_rule(defn.campaign.execution.canonical_observation_profile) == CANDIDATE_HASH_MODEL_RULE:
+        # Every model a strict judgement may draw has its own preflight on this source and target.
+        others = ref.get("model_reports") if isinstance(ref.get("model_reports"), dict) else {}
+        for name in MULTIMER_MODELS[1:]:
+            other = others.get(name)
+            try:
+                if not isinstance(other, dict):
+                    raise ValueError("missing")
+                other_report = _json(Path(other["path"]))
+                verify_observation(other_report, Path(other["path"]).parent)
+                if evaluator_profile(other_report) != profile:
+                    raise ValueError("another evaluator identity than the model_1 preflight")
+                TrancheController._verify_evaluator(SimpleNamespace(
+                    evaluator=profile, observation_profile=defn.campaign.execution.canonical_observation_profile),
+                    other_report, expected_model=name)
+                other_wall = other_report.get("runtime_wall_seconds")
+                if type(other_wall) not in (int, float) or not other_wall < canonical_evaluation_attempt_cap_s:
+                    raise ValueError(f"runtime_wall_seconds {other_wall} reaches the attempt cap")
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                problems.append(f"evaluator: {name} preflight (evaluator.model_reports) does not verify: {exc}")
     if problems:
         raise PrepareError(problems)
     return {"report": ref, "profile": profile, "runtime_wall_seconds": wall}
@@ -1726,7 +1755,9 @@ def prepare(args) -> int:
             from .campaign.runtime.paths import RuntimePaths
             paths = RuntimePaths.from_environment({**installation_env, **defn.campaign.backends.environment()})
             settings = effective_refilter_protocol(defn.campaign.execution.af2_protocol)
-            provenance = evaluator_provenance(paths.community_models_root, paths.af2_data_dir, settings["model_names"])
+            from .af2_models import evaluator_weight_models
+            provenance = evaluator_provenance(paths.community_models_root, paths.af2_data_dir, evaluator_weight_models(
+                defn.campaign.execution.canonical_observation_profile, settings["model_names"]))
             evaluator = {"report": None, "runtime_wall_seconds": None, "profile": evaluator_profile({
                 "evaluator_provenance": provenance, "scoring_protocol": settings,
                 "observation_profile": defn.campaign.execution.canonical_observation_profile})}
@@ -2649,8 +2680,10 @@ def method_receipt(args) -> int:
     check_target(defn)
     target_profile = build_target_profile(defn)
     report = Path(args.evaluator_report).expanduser().resolve()
+    # A method receipt binds the evaluator identity, which is the same for all five drawn models.
     evaluator = check_evaluator({"path": str(report), "sha256": file_sha256(report)}, defn, source_root=REPO_ROOT,
-                                canonical_evaluation_attempt_cap_s=float(_decision_value(defn.template["tranche_controller"]["canonical_evaluation_attempt_cap_s"])))
+                                canonical_evaluation_attempt_cap_s=float(_decision_value(defn.template["tranche_controller"]["canonical_evaluation_attempt_cap_s"])),
+                                all_models=False)
     parameters = _json(args.native_parameters)
     if not isinstance(parameters, dict) or not all(isinstance(r, dict) for r in parameters.values()):
         raise PrepareError("--native-parameters must be a JSON object of parameter rules")

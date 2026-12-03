@@ -1,0 +1,51 @@
+"""Which AF2-Multimer model judges a design.
+
+Under ``canonical_af2_structural_target_aligned`` T-REX draws one of the five AlphaFold-Multimer
+v3 models for every strict judgement: a canonical L uses the draw of its attempt-stable id
+``tranche_L_{obligation_id}`` (a retry keeps it), a Complexa launch the draw of its candidate id;
+both use the frozen campaign seed. The draw is not a launch setting and is never offered to the
+LLMs. Every other evaluation (other profiles, observations, evaluator canaries, Proton controls
+and calibration repeats) uses ``model_1_multimer_v3``.
+"""
+from __future__ import annotations
+
+import hashlib
+
+from .campaign_profiles import STRUCTURAL_TARGET_PROFILE
+
+MULTIMER_MODELS = tuple(f"model_{k}_multimer_v3" for k in range(1, 6))
+DEFAULT_MODEL = MULTIMER_MODELS[0]
+#: Model rule of a strict judgement under the structural target-aligned profile.
+CANDIDATE_HASH_MODEL_RULE = "candidate_hash_af2_model_v1"
+#: Model rule of every other evaluation.
+MODEL_1_RULE = "model_1_multimer_v3"
+
+
+def model_rule(observation_profile) -> str:
+    return CANDIDATE_HASH_MODEL_RULE if observation_profile == STRUCTURAL_TARGET_PROFILE else MODEL_1_RULE
+
+
+def drawn_model_index(stable_id: str, campaign_seed: int) -> int:
+    """Uniform draw over the five models from the stable id and the frozen campaign seed."""
+    if type(campaign_seed) is not int or campaign_seed < 0:
+        raise ValueError("The AF2 model draw requires the frozen nonnegative campaign seed")
+    material = f"{stable_id}|af2_model|s{campaign_seed}".encode()
+    return int(hashlib.sha256(material).hexdigest(), 16) % len(MULTIMER_MODELS)
+
+
+def drawn_model(stable_id: str, campaign_seed: int) -> str:
+    return MULTIMER_MODELS[drawn_model_index(stable_id, campaign_seed)]
+
+
+def evaluator_weight_models(observation_profile, model_names) -> list[str]:
+    """Weights an evaluator identity binds: all five under the drawing profile, else the named ones."""
+    return list(MULTIMER_MODELS) if model_rule(observation_profile) == CANDIDATE_HASH_MODEL_RULE else list(model_names)
+
+
+def scope_protocol(protocol: dict, observation_profile) -> dict:
+    """The protocol identity rows carry (scoring_protocol_sha256): under the drawing rule the model
+    is replaced by the rule, so rows of all five models share one evaluation scope; the model
+    itself is recorded separately (``af2_model_name``)."""
+    if model_rule(observation_profile) != CANDIDATE_HASH_MODEL_RULE or not isinstance(protocol, dict):
+        return protocol
+    return {**protocol, "model_names": CANDIDATE_HASH_MODEL_RULE}
