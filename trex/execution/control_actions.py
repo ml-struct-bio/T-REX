@@ -781,21 +781,6 @@ def apply_actions(adapter, context, actions, selected_candidates, *, decision_id
         rejected = errors + problems
         if rejected and not (responses or replays or startup_offers or not_dispatched):
             raise ActionRejected.group(rejected)
-        # Every action above was admitted or refused exactly as asked. Then a new launch of a family without a
-        # strict success in this run gets a short first lease (first_lease); shortening only lowers its
-        # reservation, which later decisions can use.
-        from .first_lease import clamp as first_lease_clamp, strict_families
-        proven = None
-        for request_id, response in list(responses.items()):
-            if response.get('initial_quota') is None or response.get('batch_id') not in state['batches']:
-                continue
-            if proven is None:
-                proven = strict_families(adapter, state)
-            clamped = first_lease_clamp(state['batches'][response['batch_id']], state, proven)
-            if clamped:
-                response = {**response, 'native_gpu_h': clamped['cap_gpu_h'], 'first_lease_clamp': clamped}
-                responses[request_id] = response
-                state['scientific_request_ids'][request_id]['response'] = response
         receipts = rejection_rows(adapter, context, rejected, role='supervisor', stage='transaction',
                                   decision_id=decision_id, attempt=attempt)
         if receipts:

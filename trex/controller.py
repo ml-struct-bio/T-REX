@@ -2517,8 +2517,6 @@ class _TrancheLoop:
         from .execution.capacity import DECISION_CYCLE_WINDOW
         self.decision_starts: collections.deque = collections.deque(maxlen=DECISION_CYCLE_WINDOW + 1)
         self.planning_started_at: float | None = None
-        # Launches whose first-lease extension was decided (``first_lease.extend_without_finals``).
-        self.first_lease_checked: set[str] = set()
 
     # ------------------------------------------------------------------ loop
     def run(self) -> None:
@@ -2687,7 +2685,6 @@ class _TrancheLoop:
             self._refill_before_settlement()
         self._settle()
         self._supervise_running(running)
-        self._extend_first_leases()
         self._stop_on_settlement_error()
         # 2. Wall-clock progress checkpoint (no evidence recomputation).
         self._checkpoint(elapsed_h)
@@ -2752,23 +2749,6 @@ class _TrancheLoop:
                         family, collections.deque(maxlen=RUNTIME_ESTIMATE_WINDOW)).append(time.time() - slot.launched_at)
                 self.unsettled.append(dc_replace(slot, archived_result_ids=set(slot.archived_result_ids)))
                 slot.free()
-
-    def _extend_first_leases(self) -> None:
-        """A clamped first lease whose launch has no final shortly before its cap gets the GPU-h the
-        Supervisor approved (``first_lease``), after this pass parsed the running outputs."""
-        if not self.tranches.adaptive:
-            return
-        from .execution.first_lease import extend_without_finals
-        running = [slot for slot in self.pool if slot.busy and not slot.is_done()]
-        try:
-            records = extend_without_finals(self.tranches.ledger, running, self.first_lease_checked)
-        except Exception as exc:  # noqa: BLE001 - an extension is optional; the run continues
-            # The launch that failed is already in first_lease_checked, so it keeps its shortened
-            # cap and is not retried; the other launches are checked on the next pass.
-            print(f"  [first_lease_error] {type(exc).__name__}: {exc}"[:400], flush=True)
-            return
-        for record in records:
-            print(f"  [first_lease] {record}"[:400], flush=True)
 
     def _refill_before_settlement(self) -> None:
         # Newly published finals may not have reached the in-memory dispatch queue.
