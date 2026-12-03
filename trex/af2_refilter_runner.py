@@ -241,9 +241,10 @@ def _synchronize(value):
 
 
 def _parser() -> argparse.ArgumentParser:
-    # Standalone defaults are the campaign's: protocol af2_refold (af2_protocol.selected_protocol)
-    # and the structural_campaign observation profile. Campaign workers pass every argument
-    # explicitly (backends/af2.py prepare_af2_refilter_launch), so these defaults never score them.
+    # Standalone defaults: protocol af2_refold (af2_protocol.selected_protocol), the
+    # canonical_af2_binder_aligned observation profile and seed 0. Campaign workers pass every
+    # argument explicitly (backends/af2.py prepare_af2_refilter_launch), so these defaults
+    # never score them.
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--protocol", choices=("af2_legacy_refold", "af2_refold"), default="af2_refold")
     parser.add_argument("--input-pdb", type=Path, required=True)

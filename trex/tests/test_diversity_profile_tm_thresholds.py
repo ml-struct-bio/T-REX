@@ -187,6 +187,7 @@ def test_campaign_file_selecting_su_tm08_is_refused(tmp_path):
 
 # --------------------------------------------------------------------------- label conflicts
 
+@pytest.mark.usefixtures('structural_campaign_profile')
 def test_a_conflicting_row_gets_no_su_or_near_miss_credit(tmp_path, monkeypatch):
     _profile(monkeypatch, "structural_campaign", "tm_score_0_6")
     from trex.evidence.attribution import (is_canonical_su_record, is_near_miss_credit,

@@ -1,7 +1,7 @@
-"""The explicit structural evaluator ``canonical_af2_structural_target_aligned``.
+"""The structural evaluator ``canonical_af2_structural_target_aligned`` (the structural default).
 
 Strict binder scRMSD is the binder CA RMSD after superposing the target CA atoms.
-The structural campaign default and the existing profiles keep their behaviour.
+The existing profiles keep their behaviour.
 """
 import numpy as np
 import pytest
@@ -14,11 +14,11 @@ from trex.tests.fixtures.target_neutral_campaign import target_campaign  # noqa:
 NEW = STRUCTURAL_TARGET_PROFILE
 
 
-def test_profile_is_registered_but_not_the_default(monkeypatch):
+def test_profile_is_registered_and_is_the_structural_default(monkeypatch):
     assert NEW == "canonical_af2_structural_target_aligned"
     assert NEW in CANONICAL_OBSERVATION_PROFILES and STRUCTURAL_PROFILES == {STRUCTURAL_BINDER_PROFILE, NEW}
     monkeypatch.delenv("TREX_CANONICAL_OBSERVATION_PROFILE", raising=False)
-    assert observation_for_goal(STRUCTURAL_GOAL_PROFILE) == STRUCTURAL_BINDER_PROFILE
+    assert observation_for_goal(STRUCTURAL_GOAL_PROFILE) == NEW
     assert observation_for_goal(STRUCTURAL_GOAL_PROFILE, NEW) == NEW
     assert observation_for_goal(STRUCTURAL_GOAL_PROFILE, STRUCTURAL_BINDER_PROFILE) == STRUCTURAL_BINDER_PROFILE
     with pytest.raises(ValueError):
@@ -105,4 +105,4 @@ def test_structural_success_hierarchy_and_prompt_name_the_bound_profile(target_c
     assert progress_legend(STRUCTURAL_GOAL_PROFILE, observation_profile=NEW)["axes"]["binder_scRMSD"][
         "definition"] == "target_aligned_binder_CA_RMSD_A"
     assert progress_legend(STRUCTURAL_GOAL_PROFILE)["axes"]["binder_scRMSD"][
-        "definition"] == "binder_cofold_self_aligned_CA_RMSD_A"
+        "definition"] == "target_aligned_binder_CA_RMSD_A"

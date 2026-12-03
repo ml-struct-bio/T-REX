@@ -161,6 +161,7 @@ def test_the_ladder_compacts_the_static_block_before_it_reduces_a_row(modern, ro
 
 # --------------------------------------------------------------------------- row priority
 
+@pytest.mark.usefixtures('structural_campaign_profile')
 def test_priority_order_is_protected_strict_near_miss_family_newest_with_stable_ties(modern):
     rows = [_row("dep", 60.0, 0.9, 9.0, family="complexa_beam"),
             _row("s2", 95.0, 0.1, 0.5), _row("s1", 92.0, 0.2, 1.0, family="complexa_mcts"),
@@ -182,6 +183,7 @@ def test_priority_order_is_protected_strict_near_miss_family_newest_with_stable_
     assert len({local for local, _ in classes}) == len(rows) == len(classes)  # each row exactly once
 
 
+@pytest.mark.usefixtures('structural_campaign_profile')
 def test_closeness_compares_the_worst_normalised_axis_first_and_never_sums(modern):
     # One large miss (normalised gaps 0, 0, 1.9; sum 1.9) vs. three moderate ones (0.7 each; sum 2.1):
     # a sum would rank `one_large` first; the worst-axis-first comparison ranks `three` first.
@@ -191,6 +193,7 @@ def test_closeness_compares_the_worst_normalised_axis_first_and_never_sums(moder
     assert prio.closeness_key(_native("n")) is None
 
 
+@pytest.mark.usefixtures('structural_campaign_profile')
 def test_index_entries_are_exact_and_carry_canonical_metrics_only(modern):
     entry = prio.index_entry(_row("x", 88.123456789, 0.2345678, 1.6789), "near_miss")
     assert entry == ["x", digest("x"), "pxdesign", "near_miss", 88.123456789, 0.2345678, 1.6789, None]

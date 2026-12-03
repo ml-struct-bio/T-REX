@@ -321,11 +321,11 @@ def test_export_and_panel_resolve_the_profile_from_the_archive_not_the_shell(tmp
     (root / 'tranche_controller_config.json').unlink()
     monkeypatch.setenv('TREX_CANONICAL_OBSERVATION_PROFILE', 'canonical_af2_target_aligned')
     assert archive_observation_profile(root) == _observation_profile(root.parent)
-    assert archive_observation_profile(root)[0] == CAMPAIGN_PROFILE
+    assert archive_observation_profile(root)[0] == 'canonical_af2_structural_target_aligned'
     diag = export_best_n(arch, target_id='02_PDL1', out_dir=tmp_path / 'out', copy_pdbs=False, annotate_dedup=False)
-    assert diag['settings']['observation_profile'] == CAMPAIGN_PROFILE and diag['n_strict_with_structure'] == 2
+    assert diag['settings']['observation_profile'] == 'canonical_af2_structural_target_aligned' and diag['n_strict_with_structure'] == 2
     (_, diagnostics) = finalize_panel(arch, target_id='02_PDL1', run_dedup=False)
-    assert diagnostics['settings']['observation_profile'] == CAMPAIGN_PROFILE and diagnostics['n_strict'] == 2
+    assert diagnostics['settings']['observation_profile'] == 'canonical_af2_structural_target_aligned' and diagnostics['n_strict'] == 2
     assert os.environ['TREX_CANONICAL_OBSERVATION_PROFILE'] == 'canonical_af2_target_aligned'
 
 
@@ -353,4 +353,4 @@ def test_unselected_export_observation_mode_remains_current_common(monkeypatch):
     from trex.af2_protocol import selected_observation_profile
     from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE
     monkeypatch.delenv('TREX_CANONICAL_OBSERVATION_PROFILE', raising=False)
-    assert selected_observation_profile() == STRUCTURAL_BINDER_PROFILE
+    assert selected_observation_profile() == 'canonical_af2_structural_target_aligned'

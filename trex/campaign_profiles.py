@@ -46,7 +46,7 @@ def observation_for_goal(value, observation_profile=None):
     Without an allowed opt-in, each goal profile maps to its default evaluator.
     """
     default = {"target_frame_campaign": "canonical_af2_target_aligned",
-               STRUCTURAL_GOAL_PROFILE: STRUCTURAL_BINDER_PROFILE}[value]
+               STRUCTURAL_GOAL_PROFILE: STRUCTURAL_TARGET_PROFILE}[value]
     allowed = set(STRUCTURAL_PROFILES) if value == STRUCTURAL_GOAL_PROFILE else {default}
     if observation_profile is not None:
         if observation_profile not in allowed:
@@ -86,7 +86,7 @@ def complexa_inline_profile(profile) -> bool:
 def structural_observation_profile(policy=None):
     """The structural evaluator a bound policy names; the structural default without one."""
     profile = getattr(policy, "observation_profile", policy)
-    return profile if profile in STRUCTURAL_PROFILES else STRUCTURAL_BINDER_PROFILE
+    return profile if profile in STRUCTURAL_PROFILES else STRUCTURAL_TARGET_PROFILE
 
 
 def implemented_rmsd_definition(profile):

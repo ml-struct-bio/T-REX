@@ -86,6 +86,7 @@ def test_comparison_baseline_is_explicit_or_unambiguous(campaign):
     explicit_candidate = campaign_contract.build_with_rejections([explicit_primary],evidence)[0][0]
     assert implicit.candidate_id != explicit_candidate.candidate_id
 
+@pytest.mark.usefixtures('structural_campaign_profile')
 def test_strict_rows_and_admissible_parents_go_newest_first(modern):
     """Strict rows and admissible parents go newest first; the ref sha256 never decides which rows are shown."""
     from trex.identity import digest

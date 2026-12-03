@@ -18,7 +18,7 @@ memory:
 Relative paths resolve next to the YAML file. Keep the `execution` profile values
 of the example (`campaign_goal_profile: structural_campaign`,
 `information_profile: structural_task_aware`,
-`canonical_observation_profile: canonical_af2_binder_aligned`,
+`canonical_observation_profile: canonical_af2_structural_target_aligned`,
 `planner_card_profile: hypothesis_cards`, `controller_policy: llm_adaptive`,
 `evaluation_policy: sequence_evaluation_batches`,
 `structural_diversity_profile: tm_score_0_6`, `context_preset: goals`). Choose

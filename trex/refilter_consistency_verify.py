@@ -117,8 +117,8 @@ def refold(pdb: str, out_dir: Path, target_res_count: int | None,
         return None
     tgt, bnd = ch
     out_dir.mkdir(parents=True, exist_ok=True)
-    # The protocol and profile this comparison has always used, now that the runner's own
-    # defaults are the campaign's (af2_refold, canonical_af2_binder_aligned).
+    # The protocol and profile this comparison has always used; the runner's own defaults
+    # are af2_refold and canonical_af2_binder_aligned.
     cmd = [
         P2_PYTHON, "-m", "trex.af2_refilter_runner",
         "--protocol", "af2_legacy_refold", "--observation-profile", "native_af2",

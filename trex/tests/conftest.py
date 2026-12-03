@@ -76,13 +76,13 @@ def _set_pair(monkeypatch, goal, observation):
 
 @pytest.fixture
 def structural_campaign_profile(monkeypatch):
-    """structural_campaign <-> canonical_af2_binder_aligned (the default campaign pair)."""
+    """structural_campaign <-> canonical_af2_binder_aligned (the binder-aligned campaign pair)."""
     return _set_pair(monkeypatch, "structural_campaign", "canonical_af2_binder_aligned")
 
 
 @pytest.fixture
 def structural_target_aligned_profile(monkeypatch):
-    """structural_campaign <-> canonical_af2_structural_target_aligned (explicit structural evaluator)."""
+    """structural_campaign <-> canonical_af2_structural_target_aligned (the default campaign pair)."""
     return _set_pair(monkeypatch, "structural_campaign", "canonical_af2_structural_target_aligned")
 
 

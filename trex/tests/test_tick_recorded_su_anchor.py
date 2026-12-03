@@ -429,7 +429,7 @@ def test_native_accounting_fixture_restores_the_current_common_default(tmp_path,
     from trex.af2_protocol import selected_observation_profile
     from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE
     monkeypatch.delenv('TREX_CANONICAL_OBSERVATION_PROFILE', raising=False)
-    assert selected_observation_profile() == STRUCTURAL_BINDER_PROFILE
+    assert selected_observation_profile() == 'canonical_af2_structural_target_aligned'
     run = _Run(tmp_path)
     run.tick(1)
-    assert selected_observation_profile() == STRUCTURAL_BINDER_PROFILE
+    assert selected_observation_profile() == 'canonical_af2_structural_target_aligned'

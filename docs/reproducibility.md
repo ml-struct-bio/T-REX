@@ -44,14 +44,16 @@ checks the installed backend revisions against the reviewed pins.
 Output binder and target chain roles are verified before clustering, export and
 panel selection; results with unresolved roles are excluded.
 
-A standalone AF2 rescore (`python -m trex.af2_refilter_runner`) defaults to the campaign
-protocol: `--protocol af2_refold` and `--observation-profile canonical_af2_binder_aligned`
-(the `structural_campaign` profile of the CD45 example). For a campaign with another
-`execution.canonical_observation_profile`, pass that profile, with the design's target
+A standalone AF2 rescore (`python -m trex.af2_refilter_runner`) defaults to
+`--protocol af2_refold`, `--observation-profile canonical_af2_binder_aligned` and
+`--seed 0`. To rescore a design of the CD45 example, whose `structural_campaign` profile
+evaluates with `canonical_af2_structural_target_aligned`, pass
+`--observation-profile canonical_af2_structural_target_aligned` and the evaluation's
+seed (`--seed`, `execution_input.seed` in its `af2_refilter_result.json`), with the design's target
 and binder chains. A campaign with `execution.strict_thresholds` also passes its
 evaluation policy (`--evaluation-policy`, the `af2_evaluation_policy.json` written beside
-each evaluation). The model, recycle, initial-guess, multimer and seed defaults
-(`model_1_multimer_v3`, 3, the designed complex, `--use-multimer`, 0) are the campaign
+each evaluation). The model, recycle, initial-guess and multimer defaults
+(`model_1_multimer_v3`, 3, the designed complex, `--use-multimer`) are the campaign
 defaults; `--no-use-multimer` turns multimer off. The campaign command, built in
 [`trex/backends/af2.py`](../trex/backends/af2.py), passes every option explicitly.
 

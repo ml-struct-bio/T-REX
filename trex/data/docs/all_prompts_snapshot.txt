@@ -9,7 +9,7 @@ PLANNER
 Usage scope: campaign_llm
 Runtime source: trex/planner.py
 Runtime source SHA256: 90d36ce5b726558512244ba35e01bc6c25af4eeb7c89db2db5f6867aeacff0bc
-System prompt SHA256: 24c4a2624aa78c6f494958b5f29c8b721bc9bd5939dfc3dff93b40891515c734
+System prompt SHA256: ba6b692d238cf21f722aa9c91ab98ae5f717a8e49d93f1b453f7231f07db1062
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "prompt_variant": "default", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> compact decision evidence view -> shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows page every member) -> active hypothesis stubs (full cards are snapshot rows) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -48,22 +48,28 @@ use the existing question and outcome branches to explain what decision changes.
 Only task_context.goal.secondary_goals defines active secondary priorities; an empty list means SU-only.
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
-Canonical evaluation: canonical_af2_binder_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by31 A <= 0.225806451613, and binder-aligned
-CA scRMSD < 1.5 A against the frozen design binder. The exact boundaries and units
-are in task_context.success_hierarchy; RMSD equality fails. Target scope/chains and
-hotspots come from task_context.target, the single view of the frozen campaign
-target configuration and physical identity. Use its chain_ids and hotspots; a
-historical target_id label is not a hotspot identifier. Method-specific settings
-may select a documented subset; do not infer missing conditioning.
-Binder alignment measures fold consistency in the complex prediction, not pose
-retention or experimentally confirmed binding. Target-aligned RMSD is diagnostic.
+Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
+symmetric mean target/binder iPAE normalized by31 A <= 0.225806451613, and binder CA
+scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
+pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
+equality fails. Target scope/chains and hotspots come from task_context.target,
+the single view of the frozen campaign target configuration and physical
+identity. Use its chain_ids and hotspots; a historical target_id label is not a
+hotspot identifier. Method-specific settings may select a documented subset; do
+not infer missing conditioning.
+The target-superposed RMSD measures fold and pose consistency in the complex
+prediction, not experimentally confirmed binding.
 Strict and SU require completed primary canonical observations; native scores and
-advisory predictions do not mint either. SU counts strict structural clusters at
-the configured Foldseek threshold. Preserve each axis deficit and exclusive boundary.
+advisory predictions do not mint either. Complexa designs are judged by Complexa's
+own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
+on the same axes and thresholds; such a launch admits no separate canonical L, and
+a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+SU counts strict structural clusters at the configured Foldseek threshold, across
+both sources. Preserve each axis deficit and exclusive boundary.
 Beyond passing the thresholds, confidence margins earn no additional SU credit.
+Near miss: at most one axis beyond its near-pass margin, by at most 10 margins.
 Planning is asynchronous; other launches' pending evaluations do not hold planning.
-Each launch initially admits up to 16 unique sequences for mandatory
+Each other launch initially admits up to 16 unique sequences for mandatory
 canonical evaluation. When the launch closes, the controller admits its remaining
 unique finals automatically once that first round has drained, within the budget;
 until then they are unmeasured, not failed. State labels do not dictate actions.
@@ -241,8 +247,8 @@ requested_observations: list (nonempty for observation/mechanism intents) of
 {request_id, kind, protocol_id} plus exactly one input form from
 that protocol's input_forms (input_role="generated_descendants" or an exact typed input_ref), with
 kind/protocol_id from task_context.observation_protocols only (generator families are not observation
-kinds). Only entries with executable:true can be requested; unavailable measurements belong in description. For new designs with canonical_af2_binder_aligned:
-"requested_observations":[{"request_id":"af2_refold_request_1","kind":"af2_refold","protocol_id":"canonical_af2_binder_aligned","input_role":"generated_descendants"}].
+kinds). Only entries with executable:true can be requested; unavailable measurements belong in description. For new designs with canonical_af2_structural_target_aligned:
+"requested_observations":[{"request_id":"af2_refold_request_1","kind":"af2_refold","protocol_id":"canonical_af2_structural_target_aligned","input_role":"generated_descendants"}].
 Unavailable measurements and future work belong in description, not placeholder cards. Supervisor
 controls such as stop are execution controls, not measurement/control experiments.
 
@@ -280,7 +286,7 @@ SUPERVISOR
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
 Runtime source SHA256: d266b0619b157e03f501fa62d48ba07706c6aa0136577584c9443bc552219b08
-System prompt SHA256: 4d9aff0120d143ed69010b6cc30c100ab7b3d9a8b41d0b95e95eb443bdf11209
+System prompt SHA256: 8ebfbe15ac2e2bde8fc12f23eaee1310560973d1db0c79cd122a95b23c750a6c
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -319,22 +325,28 @@ use the existing question and outcome branches to explain what decision changes.
 Only task_context.goal.secondary_goals defines active secondary priorities; an empty list means SU-only.
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
-Canonical evaluation: canonical_af2_binder_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by31 A <= 0.225806451613, and binder-aligned
-CA scRMSD < 1.5 A against the frozen design binder. The exact boundaries and units
-are in task_context.success_hierarchy; RMSD equality fails. Target scope/chains and
-hotspots come from task_context.target, the single view of the frozen campaign
-target configuration and physical identity. Use its chain_ids and hotspots; a
-historical target_id label is not a hotspot identifier. Method-specific settings
-may select a documented subset; do not infer missing conditioning.
-Binder alignment measures fold consistency in the complex prediction, not pose
-retention or experimentally confirmed binding. Target-aligned RMSD is diagnostic.
+Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
+symmetric mean target/binder iPAE normalized by31 A <= 0.225806451613, and binder CA
+scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
+pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
+equality fails. Target scope/chains and hotspots come from task_context.target,
+the single view of the frozen campaign target configuration and physical
+identity. Use its chain_ids and hotspots; a historical target_id label is not a
+hotspot identifier. Method-specific settings may select a documented subset; do
+not infer missing conditioning.
+The target-superposed RMSD measures fold and pose consistency in the complex
+prediction, not experimentally confirmed binding.
 Strict and SU require completed primary canonical observations; native scores and
-advisory predictions do not mint either. SU counts strict structural clusters at
-the configured Foldseek threshold. Preserve each axis deficit and exclusive boundary.
+advisory predictions do not mint either. Complexa designs are judged by Complexa's
+own AF2 check (AF2-Multimer model_1, 3 recycles, initial guess, pinned at launch)
+on the same axes and thresholds; such a launch admits no separate canonical L, and
+a Complexa launch with another AF2 model pool is evaluated by canonical L instead.
+SU counts strict structural clusters at the configured Foldseek threshold, across
+both sources. Preserve each axis deficit and exclusive boundary.
 Beyond passing the thresholds, confidence margins earn no additional SU credit.
+Near miss: at most one axis beyond its near-pass margin, by at most 10 margins.
 Planning is asynchronous; other launches' pending evaluations do not hold planning.
-Each launch initially admits up to 16 unique sequences for mandatory
+Each other launch initially admits up to 16 unique sequences for mandatory
 canonical evaluation. When the launch closes, the controller admits its remaining
 unique finals automatically once that first round has drained, within the budget;
 until then they are unmeasured, not failed. State labels do not dictate actions.

@@ -425,7 +425,7 @@ resolve next to the YAML file. Fields you normally change:
 
 Keep the other `execution` and `policy` values of the example: they select the
 current campaign profile (`structural_campaign`), the canonical evaluation
-(`canonical_af2_binder_aligned`, `af2_refold`) and the structural-diversity profile
+(`canonical_af2_structural_target_aligned`, `af2_refold`) and the structural-diversity profile
 (`tm_score_0_6`), which fixes the SU and collapse Foldseek thresholds
 (`policy.foldseek_su_tm_score`, `policy.foldseek_collapse_tm_score`) at TM-score 0.6. After a run is prepared, its inputs are frozen; to change
 anything, prepare a new run.
@@ -571,11 +571,19 @@ cutoffs ([`structural_baseline.yaml`](trex/data/config/evaluation/structural_bas
 |---|---|---|
 | `pLDDT` | ≥ 90 | Mean pLDDT (0–100) over binder residues |
 | `iPAE` | ≤ 7/31 (≈ 0.226) | Mean of the target→binder and binder→target PAE blocks, divided by 31 Å |
-| `binder_scRMSD` | < 1.5 Å | Cα RMSD between the predicted and the designed binder after superposing the binder onto itself |
+| `binder_scRMSD` | < 1.5 Å | Cα RMSD between the predicted and the designed binder after superposing the target |
 
-A missing or out-of-range metric never passes. Near misses (not strict, but every
-metric passes or misses by at most 5 pLDDT, 0.05 iPAE or 0.3 Å) are reported to the
-LLMs as evidence but earn no credit. A
+The default evaluation profile, `canonical_af2_structural_target_aligned`, measures
+`binder_scRMSD` after superposing the target. A campaign that sets
+`execution.canonical_observation_profile: canonical_af2_binder_aligned` measures it
+after superposing the binder onto itself.
+
+A missing or out-of-range metric never passes. Near misses are reported to the
+LLMs as evidence but earn no credit. Under the default profile, a near miss is a
+complete result that is not strict and has at most one metric beyond its near-pass
+margin (5 pLDDT, 0.05 iPAE or 0.3 Å), by at most ten margins; every other metric
+passes or misses by at most its margin. Under `canonical_af2_binder_aligned`, every
+metric passes or misses by at most its margin. A
 campaign may set other cutoffs in `execution.strict_thresholds`; the run records
 them and results are comparable only under the same thresholds. Native scores of
 the design methods never count.
@@ -587,9 +595,18 @@ Designs admitted for canonical evaluation are re-predicted by the `structure_ref
 ColabDesign's AF2 binder protocol with AlphaFold-Multimer `model_1_multimer_v3`,
 3 recycles, bfloat16, a single sequence per chain (no MSA), dropout off, and the
 designed complex as the initial guess (the designed binder as a template with
-inter-chain template information removed). Designs from every method, Complexa
-included, are evaluated this way; the methods' own scores are kept only as
-diagnostics. Only completed canonical evaluations can earn strict-success credit.
+inter-chain template information removed). Designs from every method are evaluated
+this way, with one exception under the default profile: a Complexa design is judged by
+Complexa's own AF2 check, which Complexa runs on each design with AlphaFold-Multimer
+`model_1_multimer_v3`, 3 recycles and the designed complex as the initial guess
+(settings pinned at launch), on the same three metrics and cutoffs. Such a launch
+reserves no separate canonical evaluation. A Complexa launch whose AF2 reward uses
+another model set (`reward_af2_model_nums` other than `0`) is evaluated canonically.
+Under the default profile, each canonical evaluation uses an AF2 seed derived from
+its evaluation ID and the campaign seed ([`trex/backends/af2.py`](trex/backends/af2.py)),
+and a retry keeps that seed; optional observations use seed 0. The methods' other
+scores are kept only as diagnostics. Only completed canonical evaluations and, for
+Complexa designs, Complexa's own AF2 check can earn strict-success credit.
 Each evaluation attempt is limited by
 `canonical_evaluation_attempt_cap_s` in `common.template.json` (180 s;
 `trex prepare --l-attempt-cap-s` overrides it and the override is recorded). An
@@ -664,12 +681,10 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
   PXDesign, ESMFold2, RFdiffusion3, GuideFlip and Protenix are optional plugins under
   `plugins/`; `trex-backend init --package` starts a new one
   ([adding methods](docs/adding_methods.md)).
-- **One evaluation protocol.** Designs admitted for evaluation, from every method
-  (Complexa included), are re-predicted with one canonical AF2 protocol, and only
-  that evaluation counts toward strict success. `binder_scRMSD` is now measured after
-  superposing the binder onto itself; v1.0.0 used ColabDesign's RMSD after
-  superposing the target, which is never smaller for the same prediction. SU counts
-  from v1.1 are therefore not directly comparable with those reported for v1.0.0.
+- **Evaluation.** Strict success comes from one AF2 evaluation per design: the
+  canonical AF2 protocol for designs admitted for evaluation, or Complexa's own AF2
+  check for Complexa designs under the default profile
+  ([canonical AF2 evaluation](#canonical-af2-evaluation)).
 - **Results.** `trex readout` reclusters all strict successes after a run and writes
   `final_su.json` (SU, SU per worker GPU-hour, a TM-score sweep and a final or
   provisional status). `trex report` writes an HTML/JSON snapshot of a run, and the

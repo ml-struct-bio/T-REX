@@ -340,6 +340,7 @@ def test_pae_chain_order_is_verified_even_when_matrix_size_matches():
     with pytest.raises(ValueError, match='token/chain order'):
         verify_token_order(value, 'AHH', 'KG')
 
+@pytest.mark.usefixtures('structural_campaign_profile')
 def test_independent_measurements_reach_both_models_with_valid_references(completed, monkeypatch):
     from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE
     from trex.evaluation_policy import record_binding, resolve

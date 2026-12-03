@@ -363,7 +363,7 @@ def test_prepare_writes_a_frozen_draft_run_and_records_unavailable_methods(prepa
     assert config['campaign']['provider_limits'] == {'max_attempts': 400, 'max_output_tokens_per_call': 32768, 'max_prompt_bytes': 270000}
     assert set(config['campaign']['capabilities']) == {'complexa_beam'}
     assert 'no method qualification receipt' in config['campaign']['disabled_methods']['proteinmpnn_redesign']
-    assert config['campaign']['observation_protocols'] == {L: {'kind': 'af2_refold', 'qualified': True}}
+    assert config['campaign']['observation_protocols'] == {'canonical_af2_structural_target_aligned': {'kind': 'af2_refold', 'qualified': True}}
     assert config['target_profile']['target_id'] == TARGET_ID
     activation = json.loads((run / 'activation.draft.json').read_text())
     assert activation['status'] == 'draft' and activation['acceptance'] == {}

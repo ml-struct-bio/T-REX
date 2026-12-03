@@ -52,7 +52,7 @@ Current campaign examples and LLM inputs use descriptive names:
 
 | Field | Examples | Meaning |
 | --- | --- | --- |
-| Observation `protocol_id` | `canonical_af2_binder_aligned`, `mouse_af2_refold`, `protenix_target_comparison` | The frozen measurement contract |
+| Observation `protocol_id` | `canonical_af2_structural_target_aligned`, `mouse_af2_refold`, `protenix_target_comparison` | The frozen measurement contract |
 | Observation `kind` | `af2_refold`, `mouse_refold`, `complex_prediction`, `energy_decomposition` | The requested operation |
 | Campaign profile | `structural_campaign`, `llm_adaptive`, `sequence_evaluation_batches` | The existing campaign policy |
 
@@ -164,7 +164,9 @@ its lock, including earlier approvals in the same decision. A campaign ceiling
 rejection reports the required, available and missing GPU-h at that check.
 
 By default each canonical evaluation attempt reserves its configured cap. The
-worker releases the balance at settlement. With the experimental
+worker releases the balance at settlement. A Complexa launch judged by Complexa's own
+AF2 check (the default `canonical_af2_structural_target_aligned` profile) reserves no
+canonical evaluation. With the experimental
 `execution.evaluation_reservation: measured`, a new core evaluation initially
 reserves zero. After eight completed attempts the ledger prices new core work at
 the 95th percentile of its recorded attempt costs, bounded by the cap. Attempts
