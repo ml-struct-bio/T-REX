@@ -5,7 +5,7 @@ from dataclasses import replace
 from unittest.mock import MagicMock
 import pytest
 from trex import assessment_memory as memory, campaign_contract, planner
-from trex.context_profiles import SHARED_EVIDENCE, REFERENCE_ALIASES
+from trex.context_profiles import SHARED_EVIDENCE
 from trex.execution import campaign_runtime as runtime
 from trex.identity import digest, RecordRef
 from trex.schemas import HypothesisCard, LLMCallRecord, to_jsonable
@@ -54,16 +54,11 @@ def test_real_planner_multitick_revision_contrary_refs_and_restart(campaign, mon
     assert history[-1]['supersedes_assessment_id'] == history[-2]['assessment_id']
 
 @pytest.mark.parametrize('malformed', [37, {'input_ref': 'not-an-alias'}, [7], [{'question_id': []}], [{'question_id': 'absent', 'assessment': 'supported'}]])
-@pytest.mark.parametrize('aliases', [False, True])
-def test_bad_optional_updates_never_discard_valid_actions(campaign, monkeypatch, malformed, aliases):
+def test_bad_optional_updates_never_discard_valid_actions(campaign, monkeypatch, malformed):
     (adapter, evidence, hypothesis) = setup_question(campaign, monkeypatch)
-    if aliases:
-        ctx = {**evidence.task_context, 'reference_profile': REFERENCE_ALIASES}
-        ctx['context_sha256'] = digest({k: v for (k, v) in ctx.items() if k != 'context_sha256'})
-        evidence = replace(evidence, task_context=ctx)
-    (out, _) = invoke(evidence, malformed, monkeypatch, aliases=aliases)
+    (out, _) = invoke(evidence, malformed, monkeypatch)
     assert out.assessment_updates == []
-    assert out.usage.get('assessment_rejections') or out.usage.get('reference_restoration', {}).get('rejections')
+    assert out.usage.get('assessment_rejections')
 
 def test_stale_missing_unshown_references_and_model_provenance_are_local(campaign, monkeypatch):
     (_, evidence, hypothesis) = setup_question(campaign, monkeypatch)
@@ -101,33 +96,6 @@ def test_older_interpretation_stays_discoverable_without_mutating_question(campa
     q = next(q for q in context['active_question_memory'] if q['hypothesis_id'] == hypothesis.hypothesis_id)
     assert q['scientific_assessment']['latest']['assessment'] == 'unresolved'
     assert 'recorded_lifecycle_status' not in q and 'recorded_question_status' not in q
-
-def test_alias_prose_keeps_original_binding_in_next_packed_context(campaign, monkeypatch):
-    from trex.llm.context_packing import pack_request
-    from trex.reference_transport import AliasDialogue
-    (adapter, evidence, hypothesis) = setup_question(campaign, monkeypatch)
-    ctx = {**evidence.task_context, 'reference_profile': REFERENCE_ALIASES}
-    ctx['context_sha256'] = digest({k: v for (k, v) in ctx.items() if k != 'context_sha256'})
-    evidence = replace(evidence, task_context=ctx)
-    (out, _) = invoke(evidence, [update_for(evidence, hypothesis)], monkeypatch, aliases=True)
-    saved = save_assessments(adapter, out.assessment_updates, 'alias-call', 1)[0]
-    origin = saved['reference_origin']
-    assert origin['bindings'] and out.assessment_updates[0]['evidence_refs'][0] in origin['bindings'].values()
-    ctx = runtime.project(adapter, evidence, slots=2)
-    ctx['context_efficiency_profile'] = SHARED_EVIDENCE
-    ref = out.assessment_updates[0]['evidence_refs'][0]
-    ctx['detail_refs'].append({**ref, 'kind': 'evidence', 'local_id': '00-new'})
-    ctx['context_sha256'] = digest({k: v for (k, v) in ctx.items() if k != 'context_sha256'})
-    body = json.loads(planner.build_user_prompt(replace(evidence, task_context=ctx), [], []))
-    packed = pack_request(body, 'Review scientific interpretations.', max_bytes=2000000)
-    new = AliasDialogue(ctx, 'planner')
-    sent = json.loads(new.encode(packed)['payload'])
-    latest = sent['task_context']['active_question_memory'][0]['scientific_assessment']['latest']
-    assert latest['reference_origin'] == origin
-    assert latest['reason'] == saved['reason']
-    for (alias, old_ref) in origin['bindings'].items():
-        assert new.aliases[alias] != old_ref
-    assert not packed['receipt'].get('unclassified_paths')
 
 def test_proposal_phase_persists_revision_with_real_call_record(campaign, monkeypatch):
     from trex import live_tick

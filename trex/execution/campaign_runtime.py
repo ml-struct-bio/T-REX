@@ -592,7 +592,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     adapter.archive.bind_target(adapter.target.target_id)
     context_profile = configured_profile(adapter.config)
     output_profile = configured_output_profile(adapter.config)
-    reference_profile = configured_reference_profile(adapter.config)
+    configured_reference_profile(adapter.config)  # rejects a removed reference profile
     check_planning_work()
     from ..phase_timing import PhaseTiming
     timing = PhaseTiming()
@@ -925,8 +925,6 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         context['parent_history_coverage'] = history_coverage
         context['context_efficiency_profile'] = context_profile
         context['output_profile'] = output_profile
-        if reference_profile != 'full_refs':
-            context['reference_profile'] = reference_profile
     if lane is not None:
         context['proton_plans'] = proton_plans
     if lane is not None:

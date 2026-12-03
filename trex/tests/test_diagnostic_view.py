@@ -6,7 +6,6 @@ from trex.context_profiles import SHARED_EVIDENCE, GOAL_CONTEXT
 from trex.diagnostic_view import PROFILE, refresh, resolve
 from trex.identity import digest
 from trex.llm import context_packing as packing
-from trex.reference_transport import AliasDialogue, PROFILE as ALIASES
 from trex.tests.fixtures import prompt_growth as growth
 
 def assert_references(body):
@@ -66,7 +65,7 @@ from trex.tests.fixtures.diagnostic_view import make_body  # noqa: F401
 
 
 @pytest.mark.parametrize('role', ['planner', 'supervisor'])
-def test_each_packing_tier_and_alias_transport_keep_only_real_fact_paths(role, monkeypatch):
+def test_each_packing_tier_keeps_only_real_fact_paths(role, monkeypatch):
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign')
     monkeypatch.delenv('TREX_CROSS_CAMPAIGN_MEMORY', raising=False)
     (context, body, system) = make_body(role)
@@ -82,9 +81,6 @@ def test_each_packing_tier_and_alias_transport_keep_only_real_fact_paths(role, m
     assert not packing.retention_policy.unclassified(out)
     request = packing.pack_request(body, system, max_bytes=2000000)
     assert_references(json.loads(request['validation_payload']))
-    aliased = AliasDialogue(context, role).encode(request)
-    assert_references(json.loads(aliased['wire_validation_payload']))
-    assert_references(json.loads(aliased['validation_payload']))
     assert not request['receipt'].get('unclassified_paths')
 
 @pytest.mark.parametrize('role', ['planner', 'supervisor'])

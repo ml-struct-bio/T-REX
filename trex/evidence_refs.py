@@ -90,14 +90,12 @@ def normalize_input_references(
     context_profile = (context.get("profile")) if isinstance(context, dict) else None
     typed_refs = ({digest(ref): ref for ref in context.get("detail_refs", []) if isinstance(ref, dict)}
                   if isinstance(context, dict) and context_profile in GOAL_PROFILES else {})
-    if (isinstance(context, dict) and context_profile in GOAL_PROFILES
-            and "reference_transport" not in payload):
+    if isinstance(context, dict) and context_profile in GOAL_PROFILES:
         # Packing may shorten the redundant catalog while preserving the row,
         # metric index or dependency evidence. Reuse the dependency reader's actual
         # transmitted record locations; do not fetch hidden archive contents.
         # The response still has to match the complete shown ref AND the
         # current snapshot's allowed key below. This adds no action authority.
-        # Alias wire views have already been checked/restored by their codec.
         from .decision_dependencies import _visible_rows
         for ref, _ in _visible_rows(payload):
             try:
@@ -163,7 +161,6 @@ def normalize_input_references(
             for key, child in value.items():
                 if (key == "evidence_refs" and isinstance(child, str)
                         and isinstance(context, dict) and context_profile in GOAL_PROFILES
-                        and "reference_transport" not in payload
                         and ((child in shown_ref_keys and child in allowed_refs)
                              or (child in paths and evidence_ref_allowed(child, allowed_refs)))):
                     # One explicit, known citation has exactly one list meaning.

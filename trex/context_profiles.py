@@ -1,7 +1,8 @@
 """Presentation choices named by behavior, independent of scientific/execution profiles.
 
 Each authored behavior has one current spelling. Research presentation choices
-and optional exact-reference transport remain independently selectable.
+remain independently selectable. Records always carry full typed references
+(``reference_profile: full_refs``).
 """
 
 LEGACY = "legacy"
@@ -11,7 +12,6 @@ GOAL_CONTEXT = "goal_context"
 SUPERVISOR_EXPLANATION = "supervisor_explanation"
 EXPLICIT_EXPLANATION = "explicit_explanation"
 ADVISORY_ASSESSMENT = "advisory"
-REFERENCE_ALIASES = "aliases"
 FULL_REFS = "full_refs"
 GOAL_RETURNS_TABLE = "goal_returns_table"
 
@@ -109,9 +109,10 @@ def configured_output_profile(config):
 
 
 def configured_reference_profile(config):
+    """``full_refs`` is the only reference profile; the key stays accepted for existing files."""
     value = (config.get("campaign") or {}).get("reference_profile", FULL_REFS)
-    if reference_profile_name(value) not in {FULL_REFS, REFERENCE_ALIASES}:
-        raise ValueError(f"Unknown campaign.reference_profile: {value!r}")
+    if reference_profile_name(value) != FULL_REFS:
+        raise ValueError(f"campaign.reference_profile {value!r} is not available; use {FULL_REFS!r} or omit the key")
     return value
 
 

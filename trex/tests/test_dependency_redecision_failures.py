@@ -1,17 +1,17 @@
 """A dependency re-decision that fails after it was attempted keeps the first answer's supported proposals."""
 import json
+import subprocess
 from unittest.mock import MagicMock
 
 import pytest
 from trex import campaign_contract, planner
-from trex.llm import role_dialogue
-from trex.llm.claude_cli_client import ClaudeCLIError
+from trex.llm.claude_cli_client import ClaudeCLIClient, ClaudeCLIError
 from trex.llm.context_guard import ContextWindowError
 from trex.llm.openai_client import OpenAIResponseError
 from trex.tests.fixtures.campaign_control import bridge, campaign  # noqa: F401
+from trex.tests.fixtures.claude_cli_client import envelope, metadata  # noqa: F401
 from trex.tests.fixtures.dependency_local_failure import two_parents
 from trex.tests.fixtures.output_contract_v2 import response
-from trex.tests.fixtures.reference_transport_runtime import wire_reply
 from trex.tests.test_dependency_redecision import final
 
 #: Real provider errors of the sent re-decision, with the failure kind its attempt record keeps.
@@ -29,21 +29,19 @@ CASES = {
     "refusal": "redecision_refusal",
     "truncation": "redecision_truncation",
     "context_window_repack": "redecision_context_ceiling",
-    "alias_header": "redecision_alias_header_overflow",
 }
 
 
 @pytest.mark.parametrize("case", list(CASES))
 def test_failed_redecision_keeps_the_supported_proposal_with_a_typed_reason(campaign, monkeypatch, case):
-    aliases = case == "alias_header"
-    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, planner, aliases)
+    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, planner, False)
     obj = final(blocked)
     obj["cards"].append(good)
     client = MagicMock()
 
     def reply(messages, **kwargs):
         if client.chat.call_count == 1:
-            return wire_reply(obj, messages, evidence.task_context, "planner") if aliases else response(obj)
+            return response(obj)
         if case in PROVIDER_ERRORS:
             raise PROVIDER_ERRORS[case][0]()
         if case == "context_window_repack":
@@ -61,16 +59,6 @@ def test_failed_redecision_keeps_the_supported_proposal_with_a_typed_reason(camp
         retries.append(kwargs.get("max_retries"))
         return client
     monkeypatch.setattr(planner, "create_client", create)
-    if aliases:
-        real, checks = role_dialogue.context_limits, []
-
-        def limits(profile):
-            checks.append(profile)
-            value = dict(real(profile))
-            if len(checks) > 1:  # the re-decision's encoded request
-                value["max_request_bytes"] = 1
-            return value
-        monkeypatch.setattr(role_dialogue, "context_limits", limits)
     out = planner.call_planner(evidence, [], [], tick_id_int=1)
     assert out.valid and len(out.cards) == 1, out.fail_reason
     kept = campaign_contract.build_candidates(out.cards, evidence)
@@ -80,9 +68,26 @@ def test_failed_redecision_keeps_the_supported_proposal_with_a_typed_reason(camp
     calls = out.usage["context_calls"]
     assert out.raw_text == calls[0]["raw_response"]
     assert out.usage["input_artifact"] == calls[0]["input_artifact"]
-    attempts = 1 if case == "alias_header" else 2  # the alias overflow is never sent
-    assert client.chat.call_count == len(retries) == attempts
-    assert retries[1:] == [0] * (attempts - 1)  # the re-decision runs with max_retries=0
+    assert client.chat.call_count == len(retries) == 2
+    assert retries[1:] == [0]  # the re-decision runs with max_retries=0
     if case in {*PROVIDER_ERRORS, "refusal", "truncation"}:
         assert len(calls) == 2
         assert calls[1]["failure_kind"] == (PROVIDER_ERRORS[case][1] if case in PROVIDER_ERRORS else case)
+
+
+def test_unverified_identity_on_the_redecision_fails_the_call(campaign, monkeypatch, metadata):
+    """The CLI's ambiguous-identity error is not a transient provider error: no prior is kept."""
+    cli = ClaudeCLIClient(binary="/usr/bin/true", capture_thinking=True, enable_thinking=True, max_retries=0)
+    data = envelope(stop_reason="end_turn")
+    data["usage"]["iterations"] = [{"type": "fallback_message", "model": "claude-opus-4-8"}]
+    monkeypatch.setattr(cli, "_run", lambda *a, **k: subprocess.CompletedProcess([], 0, json.dumps(data), ""))
+    _, evidence, blocked, good = two_parents(campaign, monkeypatch, planner, False)
+    obj = final(blocked)
+    obj["cards"].append(good)
+    client = MagicMock()
+    client.chat.side_effect = lambda messages, **kw: (response(obj) if client.chat.call_count == 1
+                                                     else cli.chat(messages))
+    monkeypatch.setattr(planner, "create_client", lambda *a, **kw: client)
+    out = planner.call_planner(evidence, [], [], tick_id_int=1)
+    assert not out.valid and not out.cards
+    assert "dependency_deferrals" not in out.usage

@@ -26,27 +26,12 @@ def update_for(evidence, hypothesis, state='unresolved', **changes):
     return {'question_id': hypothesis.hypothesis_id, 'assessment': state, 'reason': 'The observations have limited scope; an independent comparison is needed.', 'evidence_refs': [evidence.task_context['input_rows'][0]['ref']], **({'supersedes_assessment_id': previous} if previous else {}), **changes}
 
 
-def invoke(evidence, updates, monkeypatch, *, aliases=False):
+def invoke(evidence, updates, monkeypatch):
     client = MagicMock()
     raw = {'abstain': False, 'confidence': 0.4, 'cards': [card(evidence)], 'rationale': 'Test the alternative.', 'assessment_updates': updates}
 
     def reply(messages, **kwargs):
         obj = copy.deepcopy(raw)
-        if aliases:
-            body = json.loads(messages[0]['content'])
-            alias = body['task_context']['input_rows'][0]['ref']
-            obj['reference_view_id'] = body['reference_transport']['reference_view_id']
-            obj['cards'][0]['comparison_refs'] = [{'ref': alias, 'primary': True}]
-            for proposal in obj['cards'][0]['proposals']:
-                if 'execution_parent_ref' in proposal:
-                    proposal['execution_parent_ref'] = alias
-            if isinstance(obj['assessment_updates'], list):
-                for update in obj['assessment_updates']:
-                    if isinstance(update, dict) and isinstance(update.get('evidence_refs'), list):
-                        update['evidence_refs'] = [alias]
-                        if 'contrary_evidence_refs' in update:
-                            update['contrary_evidence_refs'] = [alias]
-                        update['reason'] = f'{alias} remains a limited observation, not a guarantee.'
         return response(obj)
     client.chat.side_effect = reply
     monkeypatch.setattr(planner, 'create_client', lambda *a, **kw: client)

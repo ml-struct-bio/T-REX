@@ -14,7 +14,6 @@ from trex.execution import campaign_runtime
 from trex.identity import digest
 from trex.llm.context_packing import _hypotheses, _core_hypotheses
 from trex.record_reconstruction import _reconstruct
-from trex.reference_transport import AliasDialogue, restore, origin
 from trex.reporting.decisions import decision_view
 from trex.schemas import HypothesisCard, to_jsonable
 from trex.supervisor import _hypothesis_for_prompt
@@ -90,25 +89,6 @@ def test_retired_card_shapes_are_rejected_and_current_signature_uses_parent_set(
     assert assessment_memory.evidence_signature(replace(modern,proposals=list(reversed(changed))),{})==signature
     changed[2]["execution_parent_ref"]=ref("other")
     assert assessment_memory.evidence_signature(replace(modern,proposals=changed),{})!=signature
-
-
-def test_alias_restore_and_origin_traverse_per_proposal_parents():
-    refs=[ref("a"),ref("b")]
-    body={"task_context":{"input_rows":[{"ref":r} for r in refs]}}
-    dialogue=AliasDialogue({"snapshot_id":"snapshot","detail_refs":refs},"planner",call_id="call")
-    encoded=dialogue.encode({"payload":json.dumps(body),"validation_payload":json.dumps(body),"system":"Review"})
-    receipt=encoded["reference_transport"]
-    aliases=[dialogue.by_ref[digest(r)] for r in refs]
-    raw={"reference_view_id":receipt["reference_view_id"],"cards":[{
-        "description":"Compare parents. Their measured states differ.",
-        "proposals":[{"method_family":"proteinmpnn_redesign","config_delta":{},
-                      "execution_parent_ref":alias} for alias in aliases]}]}
-    restored,usage=restore(raw,receipt,role="planner")
-    assert [p["execution_parent_ref"] for p in restored["cards"][0]["proposals"]]==refs
-    recorded=origin(raw,receipt)
-    assert recorded["bindings"]==dict(zip(aliases,refs))
-    assert not recorded["unresolved_mentions"]
-    assert not usage["rejections"]
 
 
 def test_runtime_protects_all_proposal_parents_and_question_views(campaign):

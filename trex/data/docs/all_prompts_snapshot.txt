@@ -8,7 +8,7 @@ PLANNER
 ========================================================================================
 Usage scope: campaign_llm
 Runtime source: trex/planner.py
-Runtime source SHA256: 7adc5b3adeaef44ff1c5ce8afbeb3f55ebe7cfa0097fdcea1070624763873c2a
+Runtime source SHA256: e5698010043154173ee6e4beba8f61a86fbf81d372128de12e226fb780bb82e2
 System prompt SHA256: b2b468bf42d05650a4f45d0e0b2b85bbf05589d781648d4d0d7ea8222522ec6b
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "prompt_variant": "default", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> compact decision evidence view -> shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows name every member) -> active hypothesis stubs (full cards are snapshot rows) -> optional advisory_prior -> tiered packing within 270000 bytes, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> at most one dependency re-decision when a decision cites a shown row whose required components were omitted

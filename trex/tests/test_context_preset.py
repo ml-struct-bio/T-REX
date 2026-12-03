@@ -89,13 +89,12 @@ def test_actual_prepare_binds_preset_consumers_and_manifest(prepared_fixture,def
 
 
 @pytest.mark.parametrize('name', ['core', 'goals'])
-def test_new_presets_use_full_refs_with_explicit_alias_transport_available(name):
+def test_new_presets_use_full_refs_and_aliases_are_rejected(name):
     path = str(Path(__file__).resolve().parents[2] / 'config/campaigns/structural.template.json')
     cfg = ExecutionConfig.parse({'context_preset': name, 'tranche_config_path': path})
     assert cfg.reference_profile == 'full_refs'
     assert preset_record(cfg)['resolved']['reference_profile'] == 'full_refs'
     explicit = {**dict(zip(PRESENTATION_FIELDS, PRESETS[name])), 'reference_profile': 'aliases',
                 'tranche_config_path': path}
-    aliases = ExecutionConfig.parse(explicit)
-    assert aliases.reference_profile == 'aliases' and aliases.context_preset is None
-    assert ExecutionConfig.parse(aliases.authored()) == aliases
+    with pytest.raises(ValueError, match='is not available'):
+        ExecutionConfig.parse(explicit)

@@ -76,16 +76,13 @@ def test_failed_auto_lookup_preserves_already_supported_card(campaign, monkeypat
 
 
 @pytest.mark.parametrize('role', ['planner', 'supervisor'])
-@pytest.mark.parametrize("aliases", [False, True])
 @pytest.mark.parametrize("transport", ["builtin", "claude"])
-def test_timeout_retains_only_supported_choice_and_original_view(campaign, monkeypatch, role, aliases,
-                                                                 transport):
+def test_timeout_retains_only_supported_choice_and_original_view(campaign, monkeypatch, role, transport):
     from trex.tests.fixtures.campaign_control import action
     from trex.tests.fixtures.output_compaction import compact_output
-    from trex.tests.fixtures.reference_transport_runtime import wire_reply
     from trex.execution.control_actions import apply_actions
     module = planner if role == "planner" else supervisor
-    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, module, aliases)
+    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, module, False)
     obj = final(blocked)
     obj["cards"].append(good)
     hypotheses = planner._materialize_cards(obj, target_id=evidence.target_id, tick_id=1)
@@ -104,7 +101,7 @@ def test_timeout_retains_only_supported_choice_and_original_view(campaign, monke
     def reply(messages, **kw):
         if client.chat.call_count > 1:
             raise failure
-        result = wire_reply(obj, messages, evidence.task_context, role) if aliases else response(obj)
+        result = response(obj)
         result.usage.update(cost_usd=.1, input_tokens=10, output_tokens=2, attempt_count=1)
         return result
     client.chat.side_effect = reply
@@ -143,10 +140,6 @@ def test_timeout_retains_only_supported_choice_and_original_view(campaign, monke
         assert out.usage["cost_usd"] == pytest.approx(.15)
     else:
         assert out.usage["cost_usd"] is None
-    if aliases:
-        assert out.usage["reference_transport"] == calls[0]["reference_transport"]
-        assert (calls[0]["reference_transport"]["reference_view_id"] !=
-                calls[1]["reference_transport"]["reference_view_id"])
 
 
 @pytest.mark.parametrize("failure", [

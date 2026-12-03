@@ -36,8 +36,8 @@ def compact(body):
     """Mutate a final presentation only; keep the literal source for each link.
 
 Never inspect dependency evidence rows or replace raw archive records. Call after all packing
-reductions, so the source cannot subsequently be trimmed. Unbound
-aliases are left untouched for the existing origin annotation path.
+reductions, so the source cannot subsequently be trimmed. Text with R<n>-style labels
+and no recorded reference_origin is left inline.
 """
     if not uses_evidence_links(body.get("task_context") or {}):
         return []

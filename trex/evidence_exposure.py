@@ -118,7 +118,4 @@ def inventory(request):
             "source": "context_packing.decision_value_sharing",
             "changes_sha256": digest(sharing.get("changes")),
             "representation": "Owning-field paths reconstructed from exact values shared in the same transmitted input."}
-    if request.get("reference_transport"):
-        receipt["reference_view_id"] = request["reference_transport"]["reference_view_id"]
-        receipt["effective_view_representation"] = "shown facts with controller-restored canonical reference identities"
     return {**receipt, "manifest_sha256": digest(receipt)}

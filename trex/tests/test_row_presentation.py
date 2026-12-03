@@ -10,7 +10,6 @@ from trex.evidence_refs import normalize_input_references
 from trex.execution import campaign_runtime as runtime
 from trex.identity import digest
 from trex.llm import context_packing as packing
-from trex.reference_transport import AliasDialogue
 from trex.schemas import ResultRecord
 from trex.tests.fixtures.campaign_control import bridge, campaign, card
 from trex.tests.test_dependency_redecision import gated, final
@@ -85,7 +84,7 @@ def test_legacy_and_single_rows_and_short_groups_do_not_gain_overhead():
 
 @pytest.mark.parametrize('role', ['planner', 'supervisor'])
 @pytest.mark.parametrize('ceiling', [2000000, 270000, 167600])
-def test_actual_pack_scope_exposure_aliases_and_byte_accounting(role, ceiling, monkeypatch):
+def test_actual_pack_scope_exposure_and_byte_accounting(role, ceiling, monkeypatch):
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign')
     monkeypatch.delenv('TREX_CROSS_CAMPAIGN_MEMORY', raising=False)
     (context, body, system) = make_body(role)
@@ -111,8 +110,6 @@ def test_actual_pack_scope_exposure_aliases_and_byte_accounting(role, ceiling, m
         assert all((p['shared_bins_source']['sha256'] == digest(common) for p in projections))
     if ceiling == 2000000:
         assert change
-    aliases = AliasDialogue(context, role).encode(current)
-    assert list(_visible_rows(json.loads(aliases['validation_payload']))) == list(_visible_rows(after))
     assert not current['receipt'].get('unclassified_paths')
 
 def test_raw_lookup_and_index_are_not_in_the_common_scope():

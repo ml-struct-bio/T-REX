@@ -1507,10 +1507,6 @@ def pack_request(body, system_prompt, *, max_bytes=None, role=None) -> dict:
             out, expand_goal_tables=False, expand_decision_values=False)
     from ..context_profiles import efficient, uses_explicit_explanation
     context = body.get("task_context") or {}
-    from ..reference_transport import enabled as aliases_enabled
-    if aliases_enabled(context) and getattr(out, "static", None):
-        request["static_components"] = {"base_system": out.base_system,
-            "static": copy.deepcopy(out.static), "form": out.static_form}
     if efficient(context) or uses_explicit_explanation(context.get("output_profile")):
         from ..evidence_exposure import inventory
         request["evidence_exposure"] = inventory(request)

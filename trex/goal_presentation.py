@@ -68,10 +68,6 @@ def compact(body):
     context = body.get("task_context") or {}
     if not uses_goal_context(context):
         return []
-    # Aliases have their own wire-path codec. Keep that independently tested
-    # representation rather than stacking two coordinate systems for references.
-    if context.get("reference_profile", "full_refs") != "full_refs":
-        return []
     changes = []
     routes = (body.get("evidence") or {}).get("route_values")
     if isinstance(routes, dict) and isinstance(routes.get("items"), list):

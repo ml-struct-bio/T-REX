@@ -175,7 +175,6 @@ POLICY = (
          recover="existing evidence and task_context source fields; diagnostic_view.SOURCES",
          recomputed=True),
     _keep("context_dependency_evidence", "Bounded contract components from the frozen context; a new role decision is required."),
-    _keep("task_context.reference_profile", "Optional independently versioned reference transport."),
     _keep("available_families_this_cluster", "Executable families on this cluster; an action naming any other "
                                              "family is rejected.", roles=("planner",)),
     _keep("question", "The role instruction of a fixed qualification probe."),

@@ -7,7 +7,6 @@ from trex.evidence_refs import normalize_input_references
 from trex.identity import digest
 from trex.llm import context_packing as packing
 from trex.memory_presentation import LINK, TEXT, compact, questions
-from trex.reference_transport import AliasDialogue
 from trex.tests.fixtures.diagnostic_view import make_body
 LONG = 'Is the earlier incomplete observation sufficient to distinguish the proposed explanations? ' * 4
 
@@ -93,7 +92,7 @@ def test_legacy_is_unchanged(profile):
 
 @pytest.mark.parametrize('role', ['planner', 'supervisor'])
 @pytest.mark.parametrize('ceiling', [2000000, 270000, 167600])
-def test_final_packing_aliases_exposure_and_exact_byte_receipt(role, ceiling, monkeypatch):
+def test_final_packing_exposure_and_exact_byte_receipt(role, ceiling, monkeypatch):
     monkeypatch.setattr('trex.row_presentation.compact', lambda body: None)
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign')
     monkeypatch.delenv('TREX_CROSS_CAMPAIGN_MEMORY', raising=False)
@@ -119,11 +118,5 @@ def test_final_packing_aliases_exposure_and_exact_byte_receipt(role, ceiling, mo
         assert request['receipt']['transmitted_sha256'] == digest(json.loads(request['payload']))
     if ceiling == 2000000:
         assert sharing
-    aliased = AliasDialogue(context, role).encode(request)
-    for key in ('wire_validation_payload', 'validation_payload'):
-        wire = json.loads(aliased[key])
-        for (row, _) in questions(wire):
-            if LINK in row:
-                assert resolve(wire, row[LINK]) == resolve(shown, row[LINK])
     assert request['evidence_exposure']['effective_view_sha256'] == digest(shown)
     assert not request['receipt'].get('unclassified_paths')

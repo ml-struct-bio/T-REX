@@ -47,7 +47,8 @@ FAILURE_SUMMARY_MEANING = (
     "default setting, same if refined; null = not computed] (advisory, never enforced). recent: up to the newest failed, stopped or "
     "no-result launches among the selected work records, latest per family first; outcome = failure category "
     "or no-result dispatch state (running or queued work excluded); reason = first line of the recorded excerpt or system reason (clipped); route_id = "
-    "route_ledger route; native_gpu_h = that launch's recorded native GPU-h; ref = its result or receipt ref.")
+    "route_ledger route (a launch that is not a design method, such as a structure refilter or an observation, "
+    "may have a route_id with no route_ledger row); native_gpu_h = that launch's recorded native GPU-h; ref = its result or receipt ref.")
 
 
 def _reason(text):

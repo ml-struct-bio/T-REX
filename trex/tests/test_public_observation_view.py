@@ -296,34 +296,6 @@ def test_protocol_tool_lists_are_public_only_in_their_declared_context():
 
 
 
-@pytest.mark.parametrize("role", ["planner", "supervisor"])
-def test_alias_rebuilt_static_hash_binds_the_actual_public_static_bytes(monkeypatch, role):
-    from trex.context_profiles import REFERENCE_ALIASES
-    from trex.reference_transport import AliasDialogue, INSTRUCTION
-    from trex.tests.fixtures import prompt_growth as growth
-    from trex.tests.fixtures.context_restructure import role_body, SMALL
-    monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", "structural_campaign")
-    monkeypatch.delenv("TREX_CROSS_CAMPAIGN_MEMORY", raising=False)
-    body, system = role_body(role, SMALL)
-    context = growth.build_context(**SMALL)
-    context["reference_profile"] = REFERENCE_ALIASES
-    body["task_context"]["reference_profile"] = REFERENCE_ALIASES
-    request = packing.pack_request(body, system, max_bytes=10 ** 7, role=role)
-    assert "static_components" in request
-    encoded = AliasDialogue(context, role, call_id="static-display-hash").encode(request)
-    base = request["static_components"]["base_system"]
-    added = encoded["system"][len(base):].removesuffix("\n\n" + INSTRUCTION)
-    header, text = added.rsplit("\n", 1)
-    static_sha = digest(json.loads(text))
-    marker = json.loads(encoded["payload"])["task_context"]["static_context"]
-    assert marker["sha256"] == static_sha and "sha256 " + static_sha in header
-    canonical = json.loads(encoded["validation_payload"])
-    assert canonical["task_context"]["static_context"]["sha256"] == static_sha
-    assert encoded["reference_transport"]["manifest"]["canonical_effective_view_sha256"] == digest(canonical)
-    assert all(ref["row_sha256"] for ref in encoded["reference_transport"]["manifest"]["aliases"].values())
-
-
-
 def test_generated_dependency_evidence_root_projects_names_without_rebinding_sources():
     source = {"context_dependency_evidence": {"source_context_sha256": "f" * 64,
         "rows": [{"ref": exact_ref(), "facts": {"canonical_evaluation_class": "strict",

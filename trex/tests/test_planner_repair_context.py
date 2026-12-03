@@ -88,12 +88,10 @@ def test_malformed_prior_is_only_quoted(raw):
     assert json.loads(request["payload"]) == {"x": 1}
 
 
-def test_build_failures_empty_output_and_aliases_not_rebound():
+def test_build_failures_and_empty_output_are_not_repaired():
     out = SimpleNamespace(raw_text='{"cards":[]}')
     assert repair_context(out, [{"stage": "build"}], {}) is None
     assert repair_context(SimpleNamespace(raw_text=""), [{"stage": "schema"}], {}) is None
-    assert repair_context(out, [{"stage": "schema"}],
-                          {"reference_profile": "aliases"}) is None
 
 
 def test_real_planner_path_still_checks_schema_and_keeps_good_sibling(campaign, monkeypatch):

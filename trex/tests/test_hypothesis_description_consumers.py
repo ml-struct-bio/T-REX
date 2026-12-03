@@ -11,7 +11,6 @@ from trex.decision_dependencies import _refs
 from trex.execution import campaign_runtime as runtime
 from trex.identity import RecordRef, digest
 from trex.llm.context_packing import _hypotheses, _core_hypotheses, _core_minimum, _core_emergency
-from trex.reference_transport import AliasDialogue, restore, origin
 from trex.schemas import HypothesisCard, to_jsonable
 from trex.supervisor import _hypothesis_for_prompt, _contract_for_prompt
 from trex.tests.fixtures.campaign_control import campaign
@@ -56,29 +55,6 @@ def test_full_stub_core_and_minimum_keep_one_complete_description_and_comparison
     assert to_jsonable(h) == before
     contract = _contract_for_prompt({'description': DESCRIPTION, 'execution_parent_ref': None})
     assert contract['description'] == DESCRIPTION and 'execution_parent_ref' in contract
-
-def test_wrapped_aliases_restore_identity_order_and_primary_without_rewriting_prose():
-    refs = [ref('a'), ref('b')]
-    dialogue = AliasDialogue({'snapshot_id': 'snapshot', 'detail_refs': refs}, 'planner', call_id='call')
-    body = {'task_context': {'input_rows': [{'ref': r, 'metrics': {'iPAE': 5.0}} for r in refs]}}
-    request = dialogue.encode({'payload': json.dumps(body), 'validation_payload': json.dumps(body), 'system': 'Review'})
-    receipt = request['reference_transport']
-    aliases = [dialogue.by_ref[digest(r)] for r in refs]
-    card = {'description': DESCRIPTION, 'comparison_refs': [{'ref': aliases[0], 'primary': False}, {'ref': aliases[1], 'primary': True}]}
-    response = {'reference_view_id': receipt['reference_view_id'], 'cards': [card]}
-    before = deepcopy(response)
-    (restored, usage) = restore(response, receipt, role='planner')
-    result = restored['cards'][0]
-    assert result['description'] == DESCRIPTION
-    assert result['comparison_refs'] == [{'ref': refs[0], 'primary': False}, {'ref': refs[1], 'primary': True}]
-    assert not usage['rejections'] and response == before
-    saved = origin(card, receipt)
-    assert saved['bindings'] == dict(zip(aliases, refs))
-    assert not any(('primary' in value for value in saved['bindings'].values()))
-    bad = deepcopy(response)
-    bad['cards'][0]['comparison_refs'][0]['ref'] = 'R9999'
-    (rejected, audit) = restore(bad, receipt, role='planner')
-    assert rejected['cards'] == [] and audit['rejections']
 
 @pytest.mark.parametrize('malformed', [None, 7, {}, [None], [{'primary': True}], [{'ref': 7}]])
 def test_prevalidation_discovery_does_not_repair_or_crash_on_bad_wrappers(malformed):

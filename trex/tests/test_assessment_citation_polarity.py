@@ -40,19 +40,6 @@ def test_invalid_polarity_is_advisory_local(campaign, monkeypatch, invalid):
     assert out.assessment_updates == [] and out.usage['assessment_rejections']
 
 
-@pytest.mark.parametrize('damage', ['tampered_manifest'])
-def test_advisory_preparation_error_keeps_action_raw_and_usage(campaign, monkeypatch, damage):
-    _, evidence, hypothesis = setup_question(campaign, monkeypatch)
-    real = memory.prepare
-    def damaged(value, *, context, user_payload, usage):
-        usage = {**usage, 'reference_transport': {'manifest': {}, 'reference_view_id': 'forged'}}
-        return real(value, context=context, user_payload=user_payload, usage=usage)
-    monkeypatch.setattr(memory, 'prepare', damaged)
-    out, _ = invoke(evidence, [update_for(evidence, hypothesis)], monkeypatch)
-    assert not out.assessment_updates and out.usage['assessment_rejections']
-    assert out.raw_text and out.usage['input_artifact']
-
-
 def test_active_and_pending_dependencies_and_explicit_contrary_stay_protected():
     active, pending, archived, contrary = ({'id': value} for value in ('active', 'pending', 'archived', 'contrary'))
     questions = [

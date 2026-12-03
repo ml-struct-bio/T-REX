@@ -41,7 +41,7 @@ def outer_objects(text):
         objects.append(obj)
 
 
-def select(text, *, role, validate, restore=None):
+def select(text, *, role, validate):
     """A single proposal can proceed to unit-local validation. Competing whole
     proposals require exactly one complete valid object, checked on private copies.
     """
@@ -63,8 +63,6 @@ def select(text, *, role, validate, restore=None):
         for i in decisions:
             candidate = deepcopy(objects[i])
             try:
-                if restore is not None:
-                    candidate = restore(candidate)
                 valid = validate(candidate)
                 accepted = valid[0] if isinstance(valid, tuple) else valid
                 checked.append({"index": i, "valid": bool(accepted),
@@ -95,8 +93,6 @@ def validate_in_input(obj, payload, allowed, validate):
 
 
 def selected_output(text, usage, fallback):
-    if "reference_restored_output" in usage:
-        return usage["reference_restored_output"]
     receipt = usage.get("output_object_selection")
     if receipt is None:
         return fallback(text)

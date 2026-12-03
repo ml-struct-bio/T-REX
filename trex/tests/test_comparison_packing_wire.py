@@ -11,7 +11,6 @@ import pytest
 from trex.candidate_comparisons import local_baseline_id
 from trex.identity import digest
 from trex.llm.context_packing import pack_request, request_bytes
-from trex.reference_transport import AliasDialogue, PROFILE, restore_input
 
 
 ORIGIN = "11111111-1111-4111-8111-111111111111"
@@ -54,8 +53,7 @@ def _request_body(form):
                "row_sha256": "f" * 64}
     body = {"task_context": {"profile": "structural_campaign", "summary_ref": summary},
             "candidates": rows}
-    context = {"snapshot_id": "9" * 64, "reference_profile": PROFILE,
-               "detail_refs": [parent, *selected, summary]}
+    context = {"snapshot_id": "9" * 64, "detail_refs": [parent, *selected, summary]}
     return body, context, parent, selected
 
 
@@ -82,7 +80,7 @@ def _assert_comparison_meaning(view, parent, selected):
 
 
 @pytest.mark.parametrize("form", ["full", "compact", "core"])
-def test_actual_comparison_wire_and_alias_roundtrip_preserve_selected_identity(monkeypatch, form):
+def test_actual_comparison_wire_preserves_selected_identity(monkeypatch, form):
     monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", "structural_campaign")
     body, context, parent, selected = _request_body(form)
     before = deepcopy(body)
@@ -107,23 +105,5 @@ def test_actual_comparison_wire_and_alias_roundtrip_preserve_selected_identity(m
                    for row in payload["candidates"])
     _assert_comparison_meaning(payload, parent, selected)
     _assert_comparison_meaning(json.loads(packed["validation_payload"]), parent, selected)
-
-    dialogue = AliasDialogue(context, "supervisor", call_id="comparison-scope-fixture")
-    aliased = dialogue.encode(packed)
-    assert request_bytes(aliased["system"], aliased["payload"]) <= MAX_BYTES
-    wire = json.loads(aliased["payload"])
-    aliases = [wire["candidates"][i]["intent_contract"]["primary_comparison_ref"]
-               for i in range(3)]
-    assert len(set(aliases)) == 3, "Equal local IDs must not merge archive or revision identity"
-    manifest = aliased["reference_transport"]["manifest"]
-    for alias, exact in zip(aliases, selected):
-        assert isinstance(alias, str) and alias in manifest["exposed"]
-        assert manifest["aliases"][alias] == exact
-    # Existing input restoration uses encoded positions, preserving all four ref
-    # components without reinterpreting historical prose or selecting a comparator.
-    restored = json.loads(restore_input(aliased["wire_validation_payload"],
-                                        aliased["reference_transport"]))
-    assert restored == json.loads(aliased["validation_payload"])
-    _assert_comparison_meaning(restored, parent, selected)
     assert body == before and digest(body) == source_hash
     assert context == context_before

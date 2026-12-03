@@ -20,7 +20,7 @@ Current presentation settings use names that describe their behavior:
 | `context_preset` | `core`, `goals`, `legacy` |
 | `context_profile` | `compact`, `shared_evidence`, `goal_context`, `legacy` |
 | `output_profile` | `supervisor_explanation`, `explicit_explanation`, `legacy` |
-| `reference_profile` | `full_refs`, `aliases` |
+| `reference_profile` | `full_refs` |
 | `assessment_profile` | `advisory`, `legacy` |
 | `execution_example_counts` | `{recent, failure, su}`, each an integer >= 0; default 4 each |
 

@@ -354,15 +354,6 @@ def _role_rejections(adapter, evidence, sup, *, decision_id, attempt, apply, con
     from .execution import control_actions as ca
     context = evidence.task_context
     verified = sup.usage.get("resolved_model_status") == "verified"
-    alias_rejections = (sup.usage.get("reference_restoration") or {}).get("rejections") or []
-    if sup.valid and verified and alias_rejections:
-        ca.record_rejections(adapter, ca.rejection_rows(adapter, context, [ca.ActionRejected(
-            "invalid_alias_reference",
-            f"{row['proposal']}: {row['reason']}. Use shown R aliases in typed record-reference "
-            "fields, including reason_refs; keep hashless action subject_ref unchanged.",
-            subject_ref={"archive_id": adapter.origin, "kind": "supervisor_output", "local_id": decision_id},
-            decision_id=decision_id, details=row) for row in alias_rejections],
-            role="supervisor", stage="schema", decision_id=decision_id, attempt=attempt))
     dropped = [*(sup.usage.get("evidence_reference_drops") or []), *(sup.usage.get("decision_citation_rejections") or [])]
     if sup.valid and verified and dropped:
         # The dropped citation strings and rejected decisions, as one receipt for the
@@ -957,8 +948,8 @@ def run_live_tick(
             decision_id = f"control:{tick_id}" + (f":r{attempt}" if attempt else "")
             rows = _role_rejections(adapter, evidence, sup, decision_id=decision_id, attempt=attempt,
                                     apply=lambda: rejections.apply_actions(adapter, evidence.task_context,
-                                        sup.actions, [], decision_id=decision_id, source_hypotheses=active_hyps, attempt=attempt,
-                                        reference_origin=(sup.usage.get("reference_restoration") or {}).get("reference_origin")), control_only=True)
+                                        sup.actions, [], decision_id=decision_id, source_hypotheses=active_hyps, attempt=attempt),
+                                    control_only=True)
             if isinstance(rows, rejections.ActionResult):
                 applied_action_count, responses = len(rows.responses), rows.responses
                 rejected = rejections.partial_summary(rows) if rows.rejected else {}
@@ -1178,8 +1169,7 @@ def run_live_tick(
         def ready_offers(result):
             return rejections.standby_launches(
                 result, sup_out, selector_pool, context=evidence.task_context, tick_id=tick_id,
-                decision_id=decision_id, limit=int(standby_slots), source_hypotheses=hyps, adaptive=adaptive_pool,
-                reference_origin=(sup_out.usage.get("reference_restoration") or {}).get("reference_origin"))
+                decision_id=decision_id, limit=int(standby_slots), source_hypotheses=hyps, adaptive=adaptive_pool)
 
         def stage_ready(result):
             from .execution.ready_pool import ReadyPool
@@ -1190,7 +1180,7 @@ def run_live_tick(
         rows = _role_rejections(adapter, evidence, sup_out, decision_id=decision_id, attempt=supervisor_attempt,
             apply=lambda: rejections.apply_actions(adapter, evidence.task_context, sup_out.actions,
                 [c for c in selector_pool if c.candidate_id in selected_ids], decision_id=decision_id,
-                source_hypotheses=hyps, reference_origin=(sup_out.usage.get("reference_restoration") or {}).get("reference_origin"),
+                source_hypotheses=hyps,
                 selected_launches=launches, candidate_decisions=sup_out.candidate_decisions,
                 dispatch_slots=cfg.selector.available_slots, attempt=supervisor_attempt,
                 stage_ready=stage_ready if adaptive_pool else None,

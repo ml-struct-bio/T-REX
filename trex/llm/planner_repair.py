@@ -11,11 +11,6 @@ from .context_packing import pack_request, request_bytes
 
 def repair_context(output, rows, context):
     """Bind the exact rejected response to its old view; no scientific edits."""
-    from ..reference_transport import enabled
-
-    if enabled(context):
-        # Free-text aliases cannot safely be rebound in the refreshed view.
-        return None
     errors = [{key: row.get(key) for key in
                ("code", "reason", "subject_ref", "source_snapshot_id")}
               for row in rows if row.get("stage") == "schema"]

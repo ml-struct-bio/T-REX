@@ -11,7 +11,6 @@ from trex import campaign_contract, planner, supervisor
 from trex.decision_context import compact_row, core_view
 from trex.execution import campaign_runtime as runtime
 from trex.identity import EvidenceSnapshot, RecordRef, digest
-from trex.reference_transport import AliasDialogue, PROFILE
 from trex.proton.adapter import independent_diagnostics
 from trex.schemas import ResultRecord, to_jsonable
 from trex.tests.fixtures.role_dialogue import reply
@@ -84,9 +83,8 @@ def test_canonical_L_compact_row_points_to_exact_native_diagnostics(tmp_path):
 # frozen snapshot row and the role sees the compact bins and the exact pointer.
 @pytest.mark.parametrize("role", ["planner", "supervisor"])
 @pytest.mark.parametrize("source_path", ["native", "evaluation"])
-@pytest.mark.parametrize("aliases", [False, True])
 def test_native_diagnostics_bins_and_pointer_reach_both_roles(
-        campaign, target_campaign, monkeypatch, role, source_path, aliases):
+        campaign, target_campaign, monkeypatch, role, source_path):
     adapter, evidence = campaign
     target_campaign(adapter.target.target_id)
     details = {"canonical_edit_count": 1, "token_sequence": ["ALA"]}
@@ -100,15 +98,8 @@ def test_native_diagnostics_bins_and_pointer_reach_both_roles(
                               {"proton_native_diagnostics_ref": json.dumps(native_ref.to_dict())})
     adapter.archive.append(evaluation)
     evidence = replace(evidence, task_context=runtime.project(adapter, evidence))
-    if aliases:
-        context = dict(evidence.task_context, reference_profile=PROFILE)
-        context["context_sha256"] = digest({k: v for k, v in context.items() if k != "context_sha256"})
-        evidence = replace(evidence, task_context=context)
     context = evidence.task_context
-    mapping = AliasDialogue(context, role).by_ref if aliases else {}
     evaluation_ref = RecordRef(adapter.origin, "result", evaluation.result_id, digest(to_jsonable(evaluation)))
-    def wire_ref(ref):
-        return mapping[digest(ref.to_dict())] if aliases else ref.to_dict()
     result_path = adapter.archive.root / "result_records.jsonl"
     original_archive = result_path.read_bytes()
     assert "proton_diagnostics_lookup" not in campaign_contract.prompt_context(evidence)["presentation"]
@@ -126,8 +117,7 @@ def test_native_diagnostics_bins_and_pointer_reach_both_roles(
     def respond(messages, **kwargs):
         sent = json.loads(messages[0]["content"])
         seen.append(sent)
-        return reply({**decision, **({"reference_view_id": sent["reference_transport"]["reference_view_id"]}
-                                     if aliases else {})})
+        return reply(decision)
     client = Mock()
     client.chat.side_effect = respond
     monkeypatch.setattr(planner if role == "planner" else supervisor, "create_client",
@@ -141,12 +131,12 @@ def test_native_diagnostics_bins_and_pointer_reach_both_roles(
     sent, = seen
     assert "proton_diagnostics_lookup" not in json.dumps(sent)
     wanted = native_ref if source_path == "native" else evaluation_ref
-    selected = next(row for row in sent["task_context"]["input_rows"] if row["ref"] == wire_ref(wanted))
+    selected = next(row for row in sent["task_context"]["input_rows"] if row["ref"] == wanted.to_dict())
     if source_path == "native":
         assert selected["bins"]["proton_canonical_edit_count"] == "1"
     else:
         pointer = selected["bins"]["proton_native_diagnostics_ref"]
-        assert (pointer if aliases else json.loads(pointer)) == wire_ref(native_ref)
+        assert json.loads(pointer) == native_ref.to_dict()
     assert "proton_native_diagnostics" not in selected["bins"]
     assert "token_sequence" not in json.dumps(sent)
     assert result_path.read_bytes() == original_archive

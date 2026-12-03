@@ -8,19 +8,15 @@ from trex import planner, supervisor, campaign_contract
 from trex.llm.response_objects import select
 from trex.tests.fixtures.campaign_control import campaign, bridge, card, action
 from trex.tests.fixtures.output_contract_v2 import response
-from trex.tests.fixtures.reference_transport_runtime import aliased, wire_reply
 from trex.tests.test_dependency_redecision import final
 from trex.tests.fixtures.output_compaction import compact_output
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("alias", [False, True])
-def test_one_complete_whole_planner_response_is_selected(campaign, monkeypatch, reverse, alias):
+def test_one_complete_whole_planner_response_is_selected(campaign, monkeypatch, reverse):
     _, evidence = campaign
-    evidence = aliased(evidence) if alias else evidence
     good = final(card(evidence))
-    if not alias:
-        good["cards"][0]["evidence_refs"].append("input:task_context.input_rows")
+    good["cards"][0]["evidence_refs"].append("input:task_context.input_rows")
     good["cards"].append(copy.deepcopy(good["cards"][0]))
     bad = copy.deepcopy(good)
     del bad["cards"][1]["description"]
@@ -28,8 +24,7 @@ def test_one_complete_whole_planner_response_is_selected(campaign, monkeypatch, 
     client = MagicMock()
     def provider(messages, **kwargs):
         values = [good, bad] if reverse else [bad, good]
-        raw = [wire_reply(obj, messages, evidence.task_context, "planner").text if alias
-               else json.dumps(obj) for obj in values]
+        raw = [json.dumps(obj) for obj in values]
         out = response({})
         out.text = "\n".join(raw)
         return out
@@ -132,41 +127,3 @@ def test_control_cycle_owns_one_semantic_rewrite(campaign, monkeypatch, second_v
     assert [row.provider_usage["rejection_reinvocation"] for row in calls] == [0, 1]
 
 
-@pytest.mark.parametrize("role", ["planner", "supervisor"])
-@pytest.mark.parametrize("verified", [False, True])
-def test_rejected_alias_actions_reach_next_role_without_changing_authority(campaign, role, verified):
-    from trex import live_tick
-    from trex.execution import campaign_runtime as runtime
-    from trex.execution.control_actions import load_rejections
-    from trex.schemas import SupervisorOutput
-    adapter, evidence = campaign
-    rejected = [{"proposal": "actions:0", "reason": "unknown_unshown_or_nonalias_reference"},
-                {"proposal": "actions:1", "reason": "unknown_unshown_or_nonalias_reference"}]
-    output = SupervisorOutput(True, False, None, {}, [], "Ranked choices retained.", "{}",
-        {"resolved_model_status": "verified" if verified else "unknown",
-         "reference_restoration": {"rejections": copy.deepcopy(rejected)}}, [])
-    before = copy.deepcopy(output)
-    applied = []
-    ledger_before = adapter.ledger.read()
-    def apply_empty():
-        applied.append(list(output.actions))
-        return []
-    for _ in range(2):
-        assert live_tick._role_rejections(adapter, evidence, output, decision_id="alias-rejection",
-            attempt=0, apply=apply_empty) == []
-    rows = load_rejections(adapter)
-    assert len(rows) == (2 if verified else 0)
-    assert applied == ([[], []] if verified else [])
-    assert output == before and adapter.ledger.read() == ledger_before
-    if not verified:
-        return
-    assert [row["details"] for row in rows] == rejected
-    assert all(row["code"] == "invalid_alias_reference" and not row["dispatch_authorized"] for row in rows)
-    refreshed = runtime.project_evidence(adapter, evidence)
-    module = planner if role == "planner" else supervisor
-    body = json.loads(module.build_user_prompt(refreshed, [], []))
-    shown = body["task_context"]["previous_rejections"]
-    assert len(shown) == 1 and shown[0]["count"] == 2
-    assert shown[0]["code"] == "invalid_alias_reference"
-    assert "reason_refs" in shown[0]["reason"]
-    assert "shown R aliases" in shown[0]["reason"]

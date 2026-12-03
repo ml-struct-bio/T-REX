@@ -228,36 +228,6 @@ def test_snapshot_exposure_inventory_counts_design_index_refs(modern):
     assert receipt["inventory_valid"]
 
 
-def test_reference_aliases_name_design_index_lines_and_restore_exactly(modern):
-    from trex.decision_context import evidence_view
-    from trex.evidence_exposure import inventory
-    from trex.reference_transport import AliasDialogue, restore_input
-    view = json.loads(json.dumps(evidence_view(_windowed(design_examples=_designs()))))
-    body = _payload(view)
-    body["task_context"]["detail_refs"] = [_ref("best1").to_dict(), _ref("near1").to_dict()]
-    raw = json.dumps(body)
-    dialogue = AliasDialogue({"snapshot_id": "snap", "detail_refs": body["task_context"]["detail_refs"]}, "planner")
-    sent = dialogue.encode({"payload": raw, "validation_payload": raw, "system": "s"})
-    alias = {digest(ref): name for name, ref in dialogue.aliases.items()}
-    shown = json.loads(sent["payload"])["evidence"]["design_example_index"]
-    assert shown["legend"]["columns"][0] == "ref" and "archive_id" not in shown["legend"]
-    assert shown["groups"]["lifetime_best"][0][:2] == [alias[digest(_ref("best1").to_dict())], "bindcraft2"]
-    assert [line[0] for line in shown["groups"]["lifetime_near_miss"]] == [alias[digest(_ref("near1").to_dict())],
-                                                                          "unbound"]
-    # A ref without an alias is sent whole, still exact.
-    assert shown["groups"]["recent_pattern"][0][0] == _ref("recent1").to_dict()
-    canonical = json.loads(sent["validation_payload"])["evidence"]["design_example_index"]
-    assert canonical["groups"]["lifetime_best"][0][0] == _ref("best1").to_dict()
-    assert json.loads(restore_input(sent["payload"], sent["reference_transport"])) == json.loads(
-        sent["validation_payload"])
-    exposed = sent["reference_transport"]["manifest"]["exposed"]
-    assert set(exposed) == {alias[digest(_ref("best1").to_dict())], alias[digest(_ref("near1").to_dict())]}
-    receipt = inventory({"validation_payload": sent["validation_payload"], "payload": sent["payload"], "system": "s"})
-    assert {digest(_ref(i).to_dict()) for i in ("best1", "near1", "recent1")} <= {digest(r["ref"])
-                                                                                  for r in receipt["records"]}
-    assert receipt["inventory_valid"]
-
-
 def test_unchanged_target_frame_view_has_no_compact_forms(target_frame):
     from trex.decision_context import evidence_view
     view = evidence_view(_windowed(diagnostic_metric_stats=_stats(), design_examples=_designs()))

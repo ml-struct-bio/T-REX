@@ -33,16 +33,3 @@ def test_actual_prepare_goal_profile_and_frozen_identity(prepared_fixture, defin
     frozen.write_text(frozen.read_text() + ' ')
     assert ce._manifest_files_unchanged(run, manifest)
 
-def test_custom_alias_profile_does_not_break_goal_view():
-    from trex.tests.fixtures.goal_presentation import sample
-    from trex.llm.context_packing import pack_request
-    from trex.reference_transport import AliasDialogue, PROFILE
-    body = sample()
-    context = body['task_context']
-    context.update(reference_profile=PROFILE, snapshot_id='s' * 64)
-    context['detail_refs'] = [item['detail_ref'] for item in context['lineage_return_summaries']['items'].values()]
-    for ref in context['detail_refs']:
-        ref['archive_id'] = '12345678-1234-1234-1234-123456789abc'
-    request = pack_request(body, 'system', max_bytes=2000000)
-    transported = AliasDialogue(context, 'planner').encode(request)
-    assert transported['reference_transport']['reference_view_id']

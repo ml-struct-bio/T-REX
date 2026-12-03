@@ -7,12 +7,11 @@ import socket
 import pytest
 
 from trex import decision_dependencies as dep, planner, supervisor
-from trex.context_profiles import FULL_REFS, GOAL_CONTEXT, REFERENCE_ALIASES
+from trex.context_profiles import FULL_REFS, GOAL_CONTEXT
 from trex.evidence_refs import normalize_input_references
 from trex.execution_examples import SEMANTICS
 from trex.identity import digest
 from trex.llm import context_packing as packing, decision_sharing
-from trex.reference_transport import AliasDialogue, restore_input
 from trex.tests.fixtures.campaign_control import campaign, bridge
 from trex.tests.fixtures.execution_examples_delivery import FAMILY, _evidence
 from trex.tests.fixtures.parent_advisory_retention import advisory
@@ -27,11 +26,11 @@ def offline(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", deny)
 
 
-def prepared(campaign, target_campaign, *, aliases=False):
+def prepared(campaign, target_campaign):
     evidence = _evidence(campaign, target_campaign, families=(FAMILY, "complexa_beam"))
     context = deepcopy(evidence.task_context)
     context.update(context_efficiency_profile=GOAL_CONTEXT,
-                   reference_profile=REFERENCE_ALIASES if aliases else FULL_REFS)
+                   reference_profile=FULL_REFS)
     execution = deepcopy(evidence.execution_realization)
     for value in execution["work_records"]["selection_by_family"].values():
         value["semantics"] = SEMANTICS
@@ -140,38 +139,6 @@ def test_candidate_history_outside_top24_survives_every_retention_stage(campaign
         assert "off-top24-route" not in restored["evidence"]["route_ledger"]["routes"], name
     assert body == original
 
-@pytest.mark.parametrize("role", ["planner", "supervisor"])
-def test_alias_transport_of_shared_refs_preserves_both_views(campaign, target_campaign, role):
-    evidence = prepared(campaign, target_campaign, aliases=True)
-    context = evidence.task_context
-    body = body_for(evidence, role)
-    expected, parent = add_offscreen_candidate_history(body)
-    original = deepcopy(body)
-    expected_public = deepcopy(expected)
-    request = packing.pack_request(body, "Fixture system", max_bytes=270000, role=role)
-    assert "decision_shared" in json.loads(request["payload"])
-    encoded = AliasDialogue(context, role, call_id="sharing-fixture").encode(request)
-    wire = json.loads(encoded["payload"])
-    canonical = json.loads(encoded["validation_payload"])
-    actual = json.loads(encoded["wire_validation_payload"])
-    assert "decision_shared" in wire and "decision_shared" in actual
-    for row in canonical["candidates"]:
-        assert row["recorded_setup_history"] == expected_public
-        assert row["intent_contract"]["execution_parent_ref"] == parent
-    assert encoded["reference_transport"]["manifest"]["canonical_effective_view_sha256"] == digest(canonical)
-    # Actual shared paths remain valid citations. Controller restoration must not
-    # remove the wire representation used for response citation validation.
-    response = {"evidence_refs": ["input:decision_shared.route_rows.r1.row"]}
-    fixed, _, invalid = normalize_input_references(
-        response, encoded["wire_validation_payload"], {"decision_shared", "input", "evidence"})
-    assert not invalid
-    assert fixed["evidence_refs"] == ["decision_shared.route_rows.r1.row"]
-    restored_wire = decision_sharing.expand(actual)
-    alias = AliasDialogue(context, role, call_id="unused").by_ref[digest(parent)]
-    assert restored_wire["candidates"][0]["intent_contract"]["execution_parent_ref"] == alias
-    assert body == original
-
-
 def test_exact_sharing_counts_before_mandatory_byte_rejection(campaign, target_campaign):
     evidence = prepared(campaign, target_campaign)
     body = body_for(evidence, "planner")
@@ -191,40 +158,3 @@ def test_exact_sharing_counts_before_mandatory_byte_rejection(campaign, target_c
     restored = json.loads(request["validation_payload"])
     assert [c["recorded_setup_history"] for c in restored["candidates"]] == [expected, expected]
     assert request["receipt"]["request_bytes"] <= ceiling
-
-
-@pytest.mark.parametrize("route_source", ["offscreen", "ledger"])
-def test_shared_alias_input_restores_against_canonical_hash(campaign, target_campaign, route_source):
-    evidence = prepared(campaign, target_campaign, aliases=True)
-    context = evidence.task_context
-    body = body_for(evidence, "supervisor")
-    add_offscreen_candidate_history(body)
-    if route_source == "ledger":
-        ledger = body["evidence"]["route_ledger"]
-        route_id = next(iter(ledger["routes"]))
-        route = dict(zip(ledger["columns"], ledger["routes"][route_id]))
-        for candidate in body["candidates"]:
-            candidate["recorded_setup_history"].update(route_id=route_id, row=deepcopy(route))
-    original = deepcopy(body)
-    wire, metadata = decision_sharing.present(body)
-    assert metadata["changed"]
-    canonical = decision_sharing.expand(wire)
-    request = {"payload": packing.encode(wire), "validation_payload": packing.encode(canonical),
-               "wire_validation_payload": packing.encode(wire), "system": "Fixture without static split"}
-    encoded = AliasDialogue(context, "supervisor", call_id="restore-sharing").encode(request)
-    restored = restore_input(encoded["payload"], encoded["reference_transport"])
-    assert json.loads(restored) == json.loads(encoded["validation_payload"])
-    shown = json.loads(restored)
-    assert shown["candidates"][0]["recorded_setup_history"]["row"]["canonical_evaluation_gpu_h"] == .123456789
-    assert shown["candidates"][0]["recorded_setup_history"]["row"]["execution_scope"]["frozen_parent"]["sha256"] == "d" * 64
-    # Keep the exact canonical-content guard: altered displayed facts must fail.
-    tampered = json.loads(encoded["payload"])
-    if route_source == "offscreen":
-        row = next(iter(tampered["decision_shared"]["route_rows"].values()))["row"]
-        row["native_gpu_h"] += 1
-    else:
-        ledger = tampered["evidence"]["route_ledger"]
-        ledger["routes"][route_id][ledger["columns"].index("native_gpu_h")] += 1
-    with pytest.raises(ValueError, match="reference_input_content_mismatch"):
-        restore_input(json.dumps(tampered), encoded["reference_transport"])
-    assert body == original

@@ -131,7 +131,7 @@ def test_actual_prepare_freezes_resolved_context_and_launch(prepared_fixture,def
     assert resolved['template']['tranche_controller']['evaluation_tranche_size']==1
     assert tc['campaign']['context_profile']=='shared_evidence'
     assert tc['campaign']['output_profile']=='explicit_explanation'
-    assert tc['campaign']['reference_profile']=='aliases'
+    assert tc['campaign']['reference_profile']=='full_refs'
     assert resolved['template']['tranche_controller']['observation_profile']==tc['observation_profile']
     assert manifest['configuration_resolution']['launch_sources']['max_wall_h']=='campaign.run.max_wall_hours'
     assert ce._manifest_files_unchanged(run,manifest)==[]

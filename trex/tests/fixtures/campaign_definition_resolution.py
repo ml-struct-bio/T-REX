@@ -23,7 +23,7 @@ def changed(tmp_path, *, hours=48, profile=L, families=None, context=False, opti
     if context:
         raw['execution'].pop('context_preset', None)  # this fixture intentionally authors custom switches
         raw['execution'].update(context_profile='shared_evidence',output_profile='explicit_explanation',
-            reference_profile='aliases')
+            reference_profile='full_refs')
     if optional:
         template=config.parent/raw['execution']['tranche_config_path']
         common=json.loads(template.read_text())

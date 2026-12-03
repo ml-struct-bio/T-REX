@@ -516,6 +516,8 @@ class ClaudeCLIClient(LLMClient):
                     usage["resolved_models"] = resolved
                     if any(not re.fullmatch(re.escape(self.model) + r"(?:-\d{8})?", name) for name in resolved):
                         usage["resolved_model_status"] = "mismatch" if len(resolved) == 1 else "unknown"
+                        if len(resolved) != 1:
+                            usage["failure_kind"] = "identity_unverified"  # never a transient provider error
                         detail = "Model substitution" if len(resolved) == 1 else "Resolved model ambiguous"
                         raise ClaudeCLIError(f"{detail}: requested {self.model}, observed {resolved}")
                     if (
@@ -548,6 +550,7 @@ class ClaudeCLIClient(LLMClient):
                         raise ClaudeCLIError(detail, retryable=retryable)
                     if len(resolved) != 1:
                         usage["resolved_model_status"] = "unknown"
+                        usage["failure_kind"] = "identity_unverified"  # never a transient provider error
                         raise ClaudeCLIError("Resolved model unknown or ambiguous; action dispatch is not qualified")
                     usage["resolved_model_status"] = "verified"
                     usage["resolved_model"] = resolved[0]

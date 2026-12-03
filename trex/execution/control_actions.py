@@ -870,9 +870,6 @@ def ranked_startup_offers(supervisor, candidates, context):
     explicit = {a['subject_ref']['local_id'] for a in supervisor.actions
                 if isinstance(a, dict) and isinstance(a.get('subject_ref'), dict)
                 and isinstance(a['subject_ref'].get('local_id'), str)}
-    # An explicit action that failed alias restoration cannot become a ranked start.
-    explicit.update(r.get('continue_candidate_id') for r in
-                    (supervisor.usage.get('reference_restoration') or {}).get('rejections', ()))
     by_id = {c.candidate_id: c for c in candidates}
     offers = {}
     for d in supervisor.candidate_decisions:
@@ -1139,13 +1136,6 @@ def rejection_view(ref, row):
     view = {"detail_ref": ref.to_dict(), **{k: row.get(k) for k in (
         "role", "stage", "code", "reason", "subject_ref", "decision_id", "attempt", "source_snapshot_id",
         "recorded_at", "next_step")}}
-    if row.get("code") == "invalid_alias_reference":
-        # Array position identifies the original action, not the correction to apply.
-        proposal = (row.get("details") or {}).get("proposal")
-        if isinstance(proposal, str) and isinstance(view["reason"], str):
-            field, _, index = proposal.rpartition(":")
-            if field and index.isdecimal() and view["reason"].startswith(proposal + ": "):
-                view["reason"] = field + ": " + view["reason"][len(proposal) + 2:]
     return view
 
 

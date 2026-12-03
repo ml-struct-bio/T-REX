@@ -829,7 +829,7 @@ def call_planner(
         user_payload=user_payload, usage=resp.usage)
     if assessment_rejections:
         resp.usage["assessment_rejections"] = assessment_rejections
-    if "reference_restored_output" not in resp.usage and isinstance(obj.get("cards"), list):
+    if isinstance(obj.get("cards"), list):
         owned = [i for i, c in enumerate(obj["cards"]) if isinstance(c, dict) and "reference_origin" in c]
         if owned:
             resp.usage["controller_owned_field_rejections"] = owned

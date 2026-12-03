@@ -27,7 +27,6 @@ import time
 from ..execution.deadline import remaining_call_seconds
 from .claude_cli_client import merge_usage
 from .input_audit import record_input
-from .context_limits import context_limits
 from .context_guard import ContextWindowError
 from .context_packing import pack, pack_request, request_bytes
 
@@ -49,10 +48,6 @@ def _repack_target(overflow, sent_bytes):
     return target, {"reason": "serving_tokenizer_context_window", "context_budget": dict(budget),
                     "sent_request_bytes": sent_bytes, "repack_max_request_bytes": target,
                     "margin": REPACK_MARGIN}
-
-
-class _AliasHeaderOverflow(ValueError):
-    """The alias-encoded request exceeds the request byte limit (it is never sent)."""
 
 
 class ContextRequestError(ValueError):
@@ -131,9 +126,15 @@ def _transient_provider_failure(exc):
     return None
 
 
+#: A kept prior takes these from its own response; a failed re-ask keeps its own on its call record.
+_OUTCOME_FIELDS = ("failure_kind", "stop_reason", "timeout_scope", "provider_timeout_scope")
+
+
 def _supported_prior(pending, usage, calls, reason):
     """Return the old response/view; downstream validators remove its blocked choices."""
     previous, payload, assessment, audit_fields = pending
+    for key in _OUTCOME_FIELDS:
+        usage.pop(key, None)
     usage.update(audit_fields, context_calls=calls,
                  dependency_deferrals={**assessment, "reason": reason})
     previous.usage = usage
@@ -189,8 +190,6 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
     body = json.loads(user_payload)
     context = evidence.task_context
     pending_decision = None
-    from .. import reference_transport
-    alias_dialogue = reference_transport.AliasDialogue(context, role) if reference_transport.enabled(context) else None
     if recover:
         # Own per-call timeout; the dialogue as a whole is bounded explicitly.
         dialogue_s = DIALOGUE_CALLS * cfg.timeout_s
@@ -221,28 +220,18 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
         for _packing_attempt in range(2):
             original_audit = record_input(system_prompt, [{"role": "user", "content": unpacked_payload}])
             try:
-                if repair_context is not None and role == "planner" and alias_dialogue is None:
+                if repair_context is not None and role == "planner":
                     from .planner_repair import pack_with_repair
                     request = pack_with_repair(body, system_prompt, repair_context, max_bytes=repack_bytes, role=role)
                 else:
                     request = pack_request(body, system_prompt, role=role, max_bytes=repack_bytes)
-                if alias_dialogue is not None:
-                    request = alias_dialogue.encode(request)
-                    from ..evidence_exposure import inventory
-                    request["evidence_exposure"] = inventory(request)
-                    wire_bytes = request_bytes(request["system"], request["payload"])
-                    if wire_bytes > context_limits(context.get("profile"))["max_request_bytes"]:
-                        raise _AliasHeaderOverflow("Alias header exceeds request byte limit")
-                    request["receipt"] = {**request["receipt"], "wire_profile": reference_transport.PROFILE,
-                                          "wire_system_user_bytes": wire_bytes}
             except ValueError as exc:
                 # The request could not be packed, so it was never sent.
-                if pending_decision is not None:
-                    # A re-decision input that no longer fits (a serving-window re-pack, or the
-                    # alias header) keeps the earlier response's supported proposals.
-                    return _supported_prior(pending_decision, usage, calls,
-                        "redecision_alias_header_overflow" if isinstance(exc, _AliasHeaderOverflow)
-                        else "redecision_context_ceiling")
+                if pending_decision is not None and repack_bytes is not None:
+                    # The one serving-window re-pack of the re-decision still does not fit: the
+                    # earlier response keeps its supported proposals. Any other packing error
+                    # fails the call.
+                    return _supported_prior(pending_decision, usage, calls, "redecision_context_ceiling")
                 usage.update(unsent_input_artifact=original_audit, context_calls=calls)
                 raise ContextRequestError(("context_ceiling: " if recover else "") + str(exc), usage,
                                           failure_kind="context_ceiling" if recover else None) from exc
@@ -269,8 +258,6 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                 usage.update(unpacked_input_artifact=original_audit, context_packing=packing)
                 if exposure is not None:
                     usage["evidence_exposure"] = exposure
-                if alias_dialogue is not None:
-                    usage["reference_transport"] = request["reference_transport"]
                 called = True
                 from .. import decision_phase
                 in_decision = decision_phase.current() is not None
@@ -308,7 +295,6 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                         "usage": failed_usage, "snapshot_id": context["snapshot_id"],
                         "unpacked_input_artifact": original_audit, "context_packing": packing,
                         "failure_kind": failure_kind, "error": f"{type(exc).__name__}: {exc}"[:_REASON_CHARS],
-                        **({"reference_transport": request["reference_transport"]} if alias_dialogue else {}),
                         **({"evidence_exposure": exposure} if exposure is not None else {})})
                 if pending_decision is not None and denial is not None:
                     # Do not promote the blocked proposal or bind the re-decision to the enriched view.
@@ -328,8 +314,10 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                     # A transport/provider failure of the re-decision (it runs with max_retries=0)
                     # keeps the earlier response's supported proposals; every other error still
                     # fails the call.
-                    # The attempt record keeps the observed failure kind (e.g. cli_turn_contract).
-                    keep_attempt((getattr(exc, "usage", None) or {}).get("failure_kind") or transient)
+                    # The attempt record keeps the observed failure kind (e.g. cli_turn_contract);
+                    # a failure that reports no attempt (attempt_count 0) adds no attempt record.
+                    if attempts != 0:
+                        keep_attempt((getattr(exc, "usage", None) or {}).get("failure_kind") or transient)
                     return _supported_prior(pending_decision, usage, calls, f"redecision_{transient}")
                 usage = merge_usage(usage, getattr(exc, "usage", {}))
                 if denial is not None and attempts == 0:
@@ -354,8 +342,6 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
         calls.append({"input_artifact": audit, "raw_response": response.text,
                       "usage": response.usage, "snapshot_id": context["snapshot_id"],
                       "unpacked_input_artifact": original_audit, "context_packing": packing})
-        if alias_dialogue is not None:
-            calls[-1]["reference_transport"] = request["reference_transport"]
         if exposure is not None:
             calls[-1]["evidence_exposure"] = exposure
             usage["evidence_exposure"] = exposure
@@ -378,28 +364,12 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
             raise ContextRequestError("Provider identity is unverified; cannot authorize a decision", usage)
         if validate_response is not None:
             from .response_objects import select
-            def restore_candidate(candidate):
-                restored_candidate, receipt = reference_transport.restore(
-                    candidate, request["reference_transport"], role=role)
-                if receipt.get("rejections"):
-                    raise ValueError("incomplete_reference_bindings")
-                return restored_candidate
             validation_payload = request.get("wire_validation_payload", request["validation_payload"])
             obj, selection = select(response.text or "", role=role,
-                validate=lambda candidate: validate_response(candidate, validation_payload),
-                restore=restore_candidate if alias_dialogue is not None else None)
+                validate=lambda candidate: validate_response(candidate, validation_payload))
             usage["output_object_selection"] = calls[-1]["output_object_selection"] = selection
         else:
             obj = parse_json(response.text or "")
-        usage.pop("reference_restored_output", None)
-        usage.pop("reference_restoration", None)
-        if alias_dialogue is not None and obj is not None:
-            try:
-                obj, restored = reference_transport.restore(obj, request["reference_transport"], role=role)
-            except ValueError as exc:
-                raise ContextRequestError(str(exc), usage) from exc
-            calls[-1]["reference_restoration"] = restored
-            usage.update(reference_restored_output=obj, reference_restoration=restored)
         from .. import decision_dependencies as dependencies
         if dependencies.enabled(context) and role in {"planner", "supervisor"} and isinstance(obj, dict):
             assessment = dependencies.assess(obj, role=role, context=context,
@@ -435,9 +405,8 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                     calls[-1]["dependency_redecision_required"] = True
                     pending_decision = (response, request.get("wire_validation_payload", request["validation_payload"]), assessment,
                         {**{k: usage[k] for k in ("input_artifact", "unpacked_input_artifact", "context_packing",
-                              "evidence_exposure", "decision_dependencies", "reference_transport",
-                              "reference_restoration", "reference_restored_output", "output_object_selection", "resolved_model_status",
-                              "resolved_model", "execution") if k in usage},
+                              "evidence_exposure", "decision_dependencies", "output_object_selection", "resolved_model_status",
+                              "resolved_model", "execution", *_OUTCOME_FIELDS) if k in usage},
                          "decision_response_call_index": len(calls) - 1})
                     body = enriched
                     user_payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
@@ -449,8 +418,7 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
 
 
 #: Call-level fields describing the last input actually transmitted (one per context_calls entry).
-_WIRE_FIELDS = ("input_artifact", "unpacked_input_artifact", "context_packing", "evidence_exposure",
-                "reference_transport")
+_WIRE_FIELDS = ("input_artifact", "unpacked_input_artifact", "context_packing", "evidence_exposure")
 
 
 def _keep_last_wire(usage, calls):

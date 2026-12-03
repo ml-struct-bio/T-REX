@@ -13,9 +13,7 @@ from trex.schemas import EvidenceSummary,ResultRecord,to_jsonable
 from trex.tests.fixtures.campaign_control import campaign,bridge
 from trex.tests.fixtures.route_snapshot_consistency import _record_settled_parent_route
 from trex.tests.fixtures.role_dialogue import reply
-from trex.tests.fixtures.reference_transport_runtime import wire_reply
 from trex.tests.fixtures.unified_target_delivery import _force_stage
-from trex.reference_transport import PROFILE
 from trex.tests.fixtures.planner_reply import planner_reply
 
 @pytest.fixture
@@ -114,11 +112,9 @@ def test_failed_observations_are_not_zero_and_do_not_block_projection(observed,d
 
 
 @pytest.mark.parametrize('role',['planner','supervisor'])
-@pytest.mark.parametrize('transport',['full_refs',PROFILE])
 @pytest.mark.parametrize('packing',['full','emergency'])
-def test_role_packing_reuses_frozen_observation(observed,monkeypatch,role,transport,packing):
+def test_role_packing_reuses_frozen_observation(observed,monkeypatch,role,packing):
  adapter,*_=observed;evidence=prepare(observed);context=evidence.task_context
- context['reference_profile']=transport;context['context_sha256']=digest({k:v for k,v in context.items() if k!='context_sha256'})
  evidence=replace(evidence,task_context=context);views=goals_from(context,evidence);assert views
  ref=views[0]['detail_ref']
  original=frozen(adapter,context,ref)
@@ -133,7 +129,7 @@ def test_role_packing_reuses_frozen_observation(observed,monkeypatch,role,transp
   assert 'objective_diagnostics' not in json.dumps(body) and 'target_diagnostics' not in body['evidence']
   assert 'axis_stats' not in body['evidence']
   obj=planner_reply(rationale='Use the recorded observation.') if role=='planner' else {'abstain':True,'mode_mixture':{},'candidate_decisions':[],'actions':[],'rationale':'Use the recorded observation.'}
-  return wire_reply(obj,messages,context,role) if transport==PROFILE else reply(obj)
+  return reply(obj)
  client.chat.side_effect=provider;monkeypatch.setattr(module,'create_client',lambda *a,**kw:client)
  out=module.call_planner(evidence,[],[],tick_id_int=1) if role=='planner' else module.call_supervisor(evidence,[],[])
  assert out.valid and (len(out.cards)==1 if role=='planner' else out.abstain) and client.chat.call_count==1,out.fail_reason

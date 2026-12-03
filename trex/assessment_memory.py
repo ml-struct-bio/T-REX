@@ -150,13 +150,6 @@ def prepare(value, *, context, user_payload, usage):
 
 
 def _prepare(value, *, context, user_payload, usage):
-    if usage.get('reference_transport'):
-        from .reference_transport import restore_input
-        receipt = usage['reference_transport']
-        if (receipt['manifest']['snapshot_id'] != context['snapshot_id']
-                or receipt['manifest']['role'] != 'planner'):
-            raise ValueError('assessment_input_scope_mismatch')
-        user_payload = restore_input(user_payload, receipt)
     body = json.loads(user_payload)
     visible = {q.get('hypothesis_id'): q for q in (body.get('task_context') or {}).get('active_question_memory', [])}
     questions = {q['hypothesis_id']: q for q in context.get('active_question_memory', [])}
@@ -202,8 +195,7 @@ def _prepare(value, *, context, user_payload, usage):
                 raise ValueError('contrary_evidence_refs_must_be_list')
             if any(not isinstance(ref, dict) or digest(ref) not in refs for ref in contrary):
                 raise ValueError('contrary_evidence_refs_must_be_cited')
-            origin = raw.get('reference_origin')
-            if origin and not usage.get('reference_restoration'):
+            if raw.get('reference_origin'):
                 raise ValueError('reference_origin_is_controller_derived')
             row = {**deepcopy(raw), 'evidence_refs': [refs[k] for k in sorted(refs)],
                    'snapshot_id': context['snapshot_id'], 'scope_ref': question['detail_ref'],

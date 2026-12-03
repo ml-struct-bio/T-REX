@@ -26,9 +26,6 @@ def two_parents(campaign, monkeypatch, module, aliases):
     original = next(adapter.archive.iter_records(ResultRecord))
     adapter.archive.append(replace(original, result_id="independent_parent"))
     evidence = gated(modern_view(replace(evidence, task_context=runtime.project(adapter, evidence)), monkeypatch))
-    if aliases:
-        from trex.tests.fixtures.reference_transport_runtime import aliased
-        evidence = aliased(evidence)
     prompt = module.build_user_prompt
     def visible(*args, **kwargs):
         body = json.loads(prompt(*args, **kwargs))

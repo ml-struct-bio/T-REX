@@ -13,7 +13,6 @@ _COMMON_EXECUTION = {"tranche_config_path": str(Path(__file__).resolve().parents
     ('context_profile',profiles.configured_profile,'goal_context'),
     ('output_profile',profiles.configured_output_profile,'supervisor_explanation'),
     ('output_profile',profiles.configured_output_profile,'explicit_explanation'),
-    ('reference_profile',profiles.configured_reference_profile,'aliases'),
     ('reference_profile',profiles.configured_reference_profile,'full_refs'),
 ])
 def test_current_spellings_are_preserved_by_their_real_validators(field,validator,value):

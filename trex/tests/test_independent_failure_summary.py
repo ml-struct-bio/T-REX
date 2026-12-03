@@ -78,21 +78,17 @@ def test_exact_binding_never_substitutes_a_newer_or_other_failure(damage):
 
 # REWRITE alternative of (4)-35: the same failure facts, now in the role's single sent input.
 @pytest.mark.parametrize("role", ["planner","supervisor"])
-@pytest.mark.parametrize("reference_profile", ["full_refs", "aliases"])
 @pytest.mark.parametrize("bridge", ["canonical_af2_binder_aligned"], indirect=True)
-def test_both_roles_receive_failure_facts_in_the_first_input(campaign, monkeypatch, role, reference_profile):
+def test_both_roles_receive_failure_facts_in_the_first_input(campaign, monkeypatch, role):
     from unittest.mock import MagicMock
     from trex import planner, supervisor
     from trex.context_profiles import SHARED_EVIDENCE
     from trex.execution import campaign_runtime as runtime
-    from trex.reference_transport import AliasDialogue
     from trex.schemas import ResultRecord
     from trex.tests.fixtures.planner_reply import planner_reply
-    from trex.tests.fixtures.reference_transport_runtime import wire_reply
     from trex.tests.fixtures.role_dialogue import reply
     adapter, evidence = campaign
     adapter.config["campaign"]["context_profile"] = SHARED_EVIDENCE
-    adapter.config["campaign"]["reference_profile"] = reference_profile
     original = next(adapter.archive.iter_records(ResultRecord))
     rows = [replace(failed("R"+str(i), config={"effective_config":{"num_recycles":i+1}}),
                     result_id="esmfold2_fast_"+digest(str(i))[:24], target_id=original.target_id)
@@ -104,22 +100,13 @@ def test_both_roles_receive_failure_facts_in_the_first_input(campaign, monkeypat
     bound = bind_failure_refs(block, [(RecordRef(adapter.origin,"result",r.result_id,digest(to_jsonable(r))),to_jsonable(r)) for r in rows])
     evidence = replace(evidence, task_context=context, independent_evaluations=bound)
     observed=[]
-    aliases = AliasDialogue(context, role).aliases
-    def canonical_refs(value, key=None):
-        if key == "ref" and isinstance(value, str) and value in aliases:
-            return aliases[value]
-        if isinstance(value, dict):
-            return {k: canonical_refs(v, k) for k, v in value.items()}
-        if isinstance(value, list):
-            return [canonical_refs(v) for v in value]
-        return value
     def chat(messages,**kw):
-        body = expand(canonical_refs(json.loads(messages[0]["content"])))
+        body = expand(json.loads(messages[0]["content"]))
         observed.append(body)
         final={"abstain":True,"rationale":"CPU summary facts are sufficient for this synthetic review."}
         if role=="planner":final=planner_reply(**final)
         else:final.update(mode_mixture={},candidate_decisions=[],actions=[])
-        return wire_reply(final, messages, context, role) if reference_profile == "aliases" else reply(final)
+        return reply(final)
     client=MagicMock();client.chat.side_effect=chat
     module=planner if role=="planner" else supervisor
     monkeypatch.setattr(module,"create_client",lambda *a,**kw:client)
