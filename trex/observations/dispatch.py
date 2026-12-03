@@ -15,8 +15,9 @@ PAYLOAD_KEYS = ("path", "file_sha256", "reference_path", "reference_sha256", "ta
                 # Campaign chain -> positional R input label map.
                 "chain_labels", "target_panel",
                 "axes_profile", "sequence_input", "sample_seeds", "sample_models", "r_evaluator", "predictor_runtime",
-                # Advisory evaluator-seed repeats of the tau calibration panel.
-                "evaluator_seed")
+                # Advisory evaluator-seed repeats of the tau calibration panel (and the model of the
+                # member's canonical L under the drawing rule).
+                "evaluator_seed", "af2_model")
 
 
 def candidate_id(observation_id: str, attempt: int) -> str:

@@ -605,8 +605,10 @@ Under the default profile, each canonical evaluation uses an AF2 seed and one of
 AlphaFold-Multimer models (`model_1_multimer_v3` to `model_5_multimer_v3`), both derived
 from its evaluation ID and the campaign seed ([`trex/backends/af2.py`](trex/backends/af2.py),
 [`trex/af2_models.py`](trex/af2_models.py)); a retry keeps both. A Complexa launch uses the
-model derived from its launch ID and the campaign seed. The model is drawn uniformly and is
-not a launch setting. Each result records its model (`af2_model_name`), and `final_su.json`
+model derived from its launch ID and the campaign seed. The canonical evaluation of a Proton
+paired arm, and its evaluator-seed calibration repeats, use the model of the parent's canonical
+evaluation, so a paired comparison holds the model fixed. The model is drawn uniformly, is
+not a launch setting and is not shown to the LLMs. Each result records its model (`af2_model_name`), and `final_su.json`
 counts strict results per model. A Complexa result whose AF2 receipt names another model
 than the launch requested keeps the model that ran and is flagged (`af2_model_mismatch`,
 also counted in `final_su.json`). Other profiles and optional observations use

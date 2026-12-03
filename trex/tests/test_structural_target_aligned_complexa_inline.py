@@ -100,8 +100,8 @@ def test_annotate_verifies_the_structure_and_labels_the_strict_class(inline):
     assert bins["molecule_key"] == built._row(complexa_record(candidate, "r1", pdb), 0)["molecule_key"]
     assert record_policy(row) == resolve(NEW).values
     assert is_complexa_inline_record(row) and is_canonical_su_record(row)
-    # Eligibility does not require the canonical primary claim; Foldseek deduplicates SU.
-    assert is_canonical_su_record(replace(row, bins={**bins, "canonical_primary": "false"}))
+    # Only the molecule's canonical primary inline judgement is SU-eligible.
+    assert not is_canonical_su_record(replace(row, bins={**bins, "canonical_primary": "false"}))
 
 
 def test_valid_nonstrict_and_near_miss_inline_rows(inline):
@@ -151,21 +151,13 @@ def test_binder_aligned_controller_never_annotates_inline(tmp_path, monkeypatch)
 
 
 def test_canonical_L_over_an_inline_judged_source_is_rejected(tmp_path, monkeypatch):
-    """A design already judged by Complexa's own AF2 check never also mints a canonical L."""
+    """A design already judged by Complexa's own AF2 check never also mints a canonical L:
+    a launch that is not inline-evaluated cannot admit it."""
     from trex.schemas import ResultRecord
     built, candidate, pdb, _ = controller(tmp_path, monkeypatch)
     source = ResultRecord("src", [candidate.candidate_id], built.target.target_id, candidate.method_family, {},
                           0.001, "ok", {"final_emission_ordinal": "0", "inline_evaluation_status": "complete"},
                           {"pdb_path": str(pdb)})
     built.archive.append(source)
-    built.observe_generation(candidate, cumulative_gpu_h=0.01, final=True)
-    (L,) = built.evaluation_candidates()
-    monkeypatch.setattr(built, "_verified_evaluation",
-                        lambda *a, **k: ("key", {"plddt": .93, "i_pae": .1, "binder_scrmsd_ca": 1.}))
-    record = ResultRecord("L1", [L.candidate_id, "src"], built.target.target_id, "structure_refilter",
-                          {"pLDDT": 93., "iPAE": .1, "binder_scRMSD": 1.}, 0.01, "ok",
-                          {"evaluation_status": "complete"}, {})
-    row = built.annotate_result(record, L, None)
-    assert row.bins["evaluation_status"] == "incomplete"
-    assert "already judged by Complexa's own AF2 check" in row.bins["evaluation_identity_error"]
-    assert "pLDDT" not in row.metrics
+    with pytest.raises(ValueError, match="needs an inline-evaluated launch"):
+        built.observe_generation(candidate, cumulative_gpu_h=0.01, final=True)

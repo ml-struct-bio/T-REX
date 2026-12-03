@@ -75,8 +75,11 @@ def _af2(adapter, record, attempt, row):
         raise ValueError("AF2 observation used another evaluator seed than its frozen request")
     # Same evaluator profile, AF2 scoring protocol and axes profile; only a frozen calibration
     # repeat may differ from the canonical seed 0, and only in the seed.
+    # A tau calibration repeat under the drawing rule ran the model of its member's canonical L.
+    model = frozen.get("af2_model")
     adapter._verify_evaluator(report if seed == 0 else
-                              {**report, "execution_input": {**report["execution_input"], "seed": 0}})
+                              {**report, "execution_input": {**report["execution_input"], "seed": 0}},
+                              **({"expected_model": model} if model is not None else {}))
     audit = report["metric_audit"]
     with storage_write("frozen input read"):
         if (report["execution_input"]["input_sha256"] != frozen["file_sha256"]

@@ -233,20 +233,34 @@ def _request(adapter, state, obligation, seed):
     # An obligation references its final row; the full frozen input
     # (pose identities, chain map) is resolved and verified from that row.
     frozen = obligation_frozen_input(state, obligation)
+    model = _member_model(adapter, state, obligation)
     identity = request_identity(
         kind=KIND, protocol_id=PROTOCOL_ID, protocol_spec_sha256=SPEC_SHA256, molecule_key=obligation["molecule_key"],
         target=adapter.target_profile, input_pose=pose_view(frozen["identity"]),
         metric_reference=pose_view(frozen["reference_identity"]), evaluator=adapter.evaluator, seeds=[seed],
         preparation="af2_refold_input_pdb_wildtype",
         extra={"canonical_seed0_request_key": obligation["request_key"],
-               "observation_profile": getattr(adapter, "observation_profile", "canonical_af2_target_aligned")})
+               "observation_profile": getattr(adapter, "observation_profile", "canonical_af2_target_aligned"),
+               **({"af2_model": model} if model is not None else {})})
     payload = {k: frozen[k] for k in ("path", "file_sha256", "reference_path", "reference_sha256", "pose_sha256",
                                       "identity", "reference_identity", "chain_map")}
     payload.update(target_chains=list(frozen["chain_map"]["target_chains"]),
                    binder_chain=frozen["chain_map"]["binder_chain"],
                    axes_profile=getattr(adapter, "observation_profile", "canonical_af2_target_aligned"),
                    target_profile=adapter.target_profile, evaluator_seed=seed, source_ref=obligation["source_ref"])
+    if model is not None:
+        # The repeats run the model of the member's canonical L (the parent's L model).
+        payload["af2_model"] = model
     return identity, request_key(identity), payload
+
+
+def _member_model(adapter, state, obligation):
+    """Model of the member's canonical L under the drawing rule (``l_model``), else None (model_1)."""
+    from ..af2_models import CANDIDATE_HASH_MODEL_RULE, model_rule
+    l_model = getattr(adapter, "l_model", None)
+    if l_model is None or model_rule(getattr(adapter, "observation_profile", None)) != CANDIDATE_HASH_MODEL_RULE:
+        return None
+    return l_model(obligation["obligation_id"], state)
 
 
 def _admit_member(adapter, member, seeds):
@@ -355,6 +369,10 @@ def _observations(adapter, state, member, rows):
     from .calibration import load_af2_observation
     obligation = state["obligations"][member["obligation_id"]]
     repeats = _by_member(state).get(member["obligation_id"], {})
+    # The member's canonical L ran its own canonical seed (0 under seed zero) and the member's L
+    # model; the repeats ran their panel seeds on that model.
+    canonical_seed = adapter.canonical_seed(member["obligation_id"]) if hasattr(adapter, "canonical_seed") else 0
+    model = _member_model(adapter, state, obligation) or "model_1_multimer_v3"
     sources = [(0, RecordRef(**obligation["receipt_ref"]))]
     for seed in sorted(repeats):
         sources.append((seed, RecordRef(**repeats[seed][1]["receipt"]["result_ref"])))
@@ -370,9 +388,11 @@ def _observations(adapter, state, member, rows):
         value = load_af2_observation(path, sha, molecule_key=obligation["molecule_key"],
                                      evaluator_profile=adapter.evaluator,
                                      target_profile_sha256=digest(adapter.target_profile),
-                                     observation_profile=getattr(adapter, "observation_profile", "canonical_af2_target_aligned"))
-        if value["seed"] != seed:
-            raise ValueError(f"Calibration receipt seed {value['seed']} is not the requested seed {seed}")
+                                     observation_profile=getattr(adapter, "observation_profile", "canonical_af2_target_aligned"),
+                                     af2_model=model)
+        requested = canonical_seed if seed == 0 else seed
+        if value["seed"] != requested:
+            raise ValueError(f"Calibration receipt seed {value['seed']} is not the requested seed {requested}")
         out.append(value)
     return out
 

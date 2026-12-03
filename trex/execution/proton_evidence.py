@@ -214,7 +214,9 @@ def _group(adapter, state, batch, results, by_design_key, tau, index=None, blind
                         raise ValueError("Paired L receipt reference mismatch")
                     path = Path(result.artifacts["af2_report_path"])
                     report, raw = cache.verified_observation(path, result.artifacts.get("af2_report_sha256"))
-                    adapter._verify_evaluator(report)
+                    # The arm's L: its own seed, its parent's L model (seed 0, model_1 under seed zero).
+                    expectation = getattr(adapter, "l_report_expectation", None)
+                    adapter._verify_evaluator(report, **(expectation(oid, state) if expectation else {}))
                     frozen = row["frozen_input"]
                     if (report["execution_input"]["input_sha256"] != frozen["file_sha256"] or
                         report["metric_audit"]["metric_reference_sha256"] != frozen["reference_sha256"]):

@@ -132,8 +132,13 @@ def reward_filter_overrides(config_delta: Mapping[str, object]) -> list[str]:
     return overrides
 
 
-#: Launch settings T-REX sets itself; a launch that names one is refused.
+#: Launch settings T-REX sets itself under the drawing rule (``trex.af2_models``); a launch there
+#: that names one is refused.
 TREX_SET_PARAMETERS = frozenset({"reward_af2_model_nums"})
+#: Every other profile: the launch selects the AF2 reward model(s), model_1 (index 0) unless it
+#: names the official Complexa pool (alphafold2_reward.py:110, models 0-4). A model pool alone
+#: does not set ColabDesign's num_models; that upstream evaluation-count setting is kept.
+REWARD_AF2_MODEL_NUMS = {"0": "0", "0,1,2,3,4": "[0,1,2,3,4]"}
 
 
 def reward_model_index(candidate_id: str, campaign_seed: int, observation_profile) -> int:
@@ -163,6 +168,21 @@ def canonical_af2_overrides(model_index: int = 0) -> list[str]:
         "++generation.reward_model.reward_models.af2folding.use_initial_guess=True",
         "++generation.reward_model.reward_models.af2folding.use_multimer=True",
     ]
+
+
+def selected_af2_overrides(model_nums: str = "0") -> list[str]:
+    """Complexa's AF2 reward settings of a launch that selects its reward model(s) (every profile
+    without the drawing rule): ``reward_af2_model_nums``, 3 recycles, initial guess."""
+    if model_nums not in REWARD_AF2_MODEL_NUMS:
+        raise ValueError(f"reward_af2_model_nums must be one of {sorted(REWARD_AF2_MODEL_NUMS)}")
+    overrides = [f"++generation.reward_model.reward_models.af2folding.model_nums={REWARD_AF2_MODEL_NUMS[model_nums]}",
+                 *canonical_af2_overrides(0)[1:]]
+    if model_nums != "0":
+        # Hydra otherwise passes ListConfig into ColabDesign, whose selector only
+        # recognizes Python list and treats the whole ListConfig as a model name.
+        # Convert this AF2 constructor's containers, not the entire native config.
+        overrides.append("++generation.reward_model.reward_models.af2folding._convert_=all")
+    return overrides
 
 
 def effective_complexa_config(family: str, config_delta: Mapping[str, object] | None) -> dict[str, object]:
@@ -287,12 +307,17 @@ def build_complexa_overrides(
         overrides.append("++generation.model.local_latents.simulation_step_params.sc_scale_noise="
                          f"{float(delta['latent_noise_scale'])}")
     overrides.extend(refinement_overrides(delta))
-    refused = TREX_SET_PARAMETERS & set(delta)
-    if refused:
-        raise ValueError(f"{sorted(refused)[0]} is set by T-REX, not by a launch")
+    from ..af2_models import CANDIDATE_HASH_MODEL_RULE, model_rule
     from ..af2_protocol import selected_observation_profile
-    overrides.extend(canonical_af2_overrides(reward_model_index(candidate_id, campaign_seed,
-                                                                selected_observation_profile())))
+    observation_profile = selected_observation_profile()
+    if model_rule(observation_profile) == CANDIDATE_HASH_MODEL_RULE:
+        refused = TREX_SET_PARAMETERS & set(delta)
+        if refused:
+            raise ValueError(f"{sorted(refused)[0]} is set by T-REX, not by a launch")
+        overrides.extend(canonical_af2_overrides(reward_model_index(candidate_id, campaign_seed,
+                                                                    observation_profile)))
+    else:
+        overrides.extend(selected_af2_overrides(str(delta.get("reward_af2_model_nums", "0"))))
     overrides.extend(reward_filter_overrides(delta))
 
     if namespace in {"beam_search", "fk_steering"}:

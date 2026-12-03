@@ -52,6 +52,9 @@ def _generation_headroom(candidate, evidence):
     options = focus.get("affordable_options", {})
     bound = capability.get("output_bound_semantics")
     unit = options.get("canonical_evaluation_reservation_per_unique_sequence_gpu_h")
+    if candidate.method_family.startswith("complexa_") and "complexa_inline_evaluation_reservation_gpu_h" in options:
+        # Judged by Complexa's own AF2 check: the launch reserves no canonical L.
+        unit = options["complexa_inline_evaluation_reservation_gpu_h"]
     size = options.get("initial_tranche_max_unique_sequences")
     if remaining is None or unit is None or size is None or not bound:
         return None

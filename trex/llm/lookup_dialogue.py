@@ -641,6 +641,9 @@ def _lookup(obj, lookup_key, refs, *, index, context, body, seen, response, reso
             raise ValueError("Context resolver returned mismatched refs")
         if any(digest(entry["row"]) != entry["ref"]["row_sha256"] for entry in details):
             raise ValueError("Expanded context row does not match its frozen hash")
+    # Verified against the frozen rows above; the drawn AF2 model stays with the controller.
+    from ..af2_models import redact_drawn_model
+    details = [redact_drawn_model(entry) for entry in details]
     destination = (context_discovery.KEY if scoped else "context_pages" if paged
                    else STRUCTURE_RESULTS if structural else "context_expansions")
     expanded = [*body.get(destination, []), *details]

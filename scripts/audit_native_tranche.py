@@ -17,7 +17,9 @@ from trex.schemas import ResultRecord, to_jsonable
 from trex.output_identity import chain_sequences
 from trex.af2_protocol import refilter_protocol
 from trex.observation_binding import verify_completed_binding
-from trex.backends.af2 import canonical_l_seed, frozen_campaign_seed
+from trex.backends.af2 import canonical_l_model, canonical_l_seed, frozen_campaign_seed
+from trex.af2_models import CANDIDATE_HASH_MODEL_RULE, DEFAULT_MODEL, model_rule
+from trex.campaign_profiles import COMPLEXA_INLINE_SOURCE
 from trex.execution.tranches import drain_complete, resolved_obligation, evaluation_tranche_size
 
 
@@ -65,23 +67,44 @@ def main():
     assert batch["incomplete"] == 0 and result["ledger"]["reserved_gpu_h"] == 0
     records = list(Archive(root / "archive").iter_records(ResultRecord))
     config = json.loads((root / "archive/tranche_controller_config.json").read_text())
-    bindings = {}
+    bindings, expected_runs = {}, {}
     by_ref = {digest(RecordRef(ledger["archive_id"], "result", r.result_id,
                              digest(to_jsonable(r))).to_dict()): r for r in records}
+    campaign_seed = frozen_campaign_seed(config)
+    drawing = model_rule(config["observation_profile"]) == CANDIDATE_HASH_MODEL_RULE and campaign_seed is not None
+    inline = [o for o in ledger["obligations"].values() if o.get("evaluation_source") == COMPLEXA_INLINE_SOURCE]
+    for obs in inline:
+        # Judged by Complexa's own launch-pinned AF2 check: the final row is the receipt (no AF2 report).
+        assert obs["status"] == "complete" and obs["receipt_ref"] == obs["source_ref"] and not obs["attempts"]
+        row = by_ref[digest(obs["receipt_ref"])]
+        assert row.method_family.startswith("complexa_")
+        assert row.bins.get("inline_evaluation_status") == obs["inline_evaluation_status"]
+        if obs["inline_evaluation_status"] == "complete" and drawing:
+            from trex.af2_protocol import complexa_inline_settings
+            launched = complexa_inline_settings(obs["batch_id"], campaign_seed,
+                                                config["observation_profile"])["model_names"][0]
+            assert row.bins.get("af2_model_source") in {"receipt", "requested"}
+            assert (row.bins.get("af2_model_requested") if row.bins.get("af2_model_mismatch") == "1"
+                    else row.bins.get("af2_model_name")) == launched, "Complexa inline model is not the launch's draw"
     for obs in ledger["obligations"].values():
+        if obs.get("evaluation_source") == COMPLEXA_INLINE_SOURCE:
+            continue
         assert obs["status"] == "complete"
         row = by_ref[digest(obs["receipt_ref"])]
         assert row.bins["evaluation_key"] == obs["evaluation_key"]
         report_path = Path(row.artifacts["af2_report_path"])
         assert file_sha256(report_path) == row.artifacts["af2_report_sha256"]
         # Storage-v2 obligations reference their final row; resolve before binding.
-        campaign_seed = frozen_campaign_seed(config)
+        seed = 0 if campaign_seed is None else canonical_l_seed(obs["obligation_id"], campaign_seed)
+        expected_runs[str(report_path.resolve())] = (
+            seed, canonical_l_model(obs["obligation_id"], campaign_seed) if drawing else DEFAULT_MODEL)
         bindings[str(report_path.resolve())] = verify_completed_binding(resolved_obligation(ledger, obs),
             json.loads(report_path.read_text()), target_profile=config["target_profile"],
-            evaluator_profile=config["evaluator_profile"],
-            expected_seed=0 if campaign_seed is None else canonical_l_seed(obs["obligation_id"], campaign_seed))
+            evaluator_profile=config["evaluator_profile"], expected_seed=seed)
     reports = list((root / "archive").rglob("af2_refilter_result.json"))
-    assert len(reports) == batch["valid_canonical_evaluation_complete"] == len(ledger["obligations"])
+    evaluated_inline = sum(o["inline_evaluation_status"] == "complete" for o in inline)
+    assert len(reports) == len(ledger["obligations"]) - len(inline)
+    assert batch["valid_canonical_evaluation_complete"] == len(reports) + evaluated_inline
     assert {str(path.resolve()) for path in reports} == set(bindings)
     checked = []
     target_sequences, target_length = audit_target_scope(spec, config, result)
@@ -89,10 +112,11 @@ def main():
     for path in reports:
         report = json.loads(path.read_text())
         raw = verify_observation(report, path.parent)
-        assert report["execution_input"]["seed"] == 0
+        seed, model = expected_runs[str(path.resolve())]
+        assert report["execution_input"]["seed"] == seed
         assert report["observation_profile"] == config["observation_profile"]
         assert report["scoring_protocol"] == refilter_protocol("af2_refold",
-            model_names=["model_1_multimer_v3"], num_recycles=3, use_initial_guess=True)
+            model_names=[model], num_recycles=3, use_initial_guess=True)
         sequences = chain_sequences(Path(report["input_pdb"]))
         assert {c: sequences[c] for c in target_sequences} == target_sequences
         with np.load(report["metric_audit"]["confidence_file"], allow_pickle=False) as saved:

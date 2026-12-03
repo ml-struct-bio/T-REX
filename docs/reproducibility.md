@@ -51,7 +51,10 @@ evaluates with `canonical_af2_structural_target_aligned`, pass
 `--observation-profile canonical_af2_structural_target_aligned`, the evaluation's
 seed (`--seed`, `execution_input.seed` in its `af2_refilter_result.json`) and its model
 (`--model-names`, `scoring_protocol.model_names` in the same file), with the design's target
-and binder chains. A campaign with `execution.strict_thresholds` also passes its
+and binder chains. A Complexa design under that profile is judged by Complexa's own AF2 check
+during generation and has no `af2_refilter_result.json`: its row records the model
+(`af2_model_name`), run with 3 recycles and the initial guess. A campaign with
+`execution.strict_thresholds` also passes its
 evaluation policy (`--evaluation-policy`, the `af2_evaluation_policy.json` written beside
 each evaluation). The recycle, initial-guess and multimer defaults (3, the designed complex,
 `--use-multimer`) are the campaign defaults, and `--model-names` defaults to

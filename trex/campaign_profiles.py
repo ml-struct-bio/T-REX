@@ -56,6 +56,15 @@ def observation_for_goal(value, observation_profile=None):
     return selected if selected in allowed else default
 
 
+def unconfigured_observation_profile():
+    """The observation profile of a reader without a configured profile (an archive or tool that
+    records none): the goal's evaluator of archives that predate an explicit profile, which for a
+    structural campaign is the binder-aligned evaluator, never the newer structural default."""
+    goal = goal_profile()
+    return STRUCTURAL_BINDER_PROFILE if goal == STRUCTURAL_GOAL_PROFILE else {
+        "target_frame_campaign": "canonical_af2_target_aligned"}[goal]
+
+
 def observation_scope_matches(wanted, campaign_profile):
     """Whether a protocol scoped to ``wanted`` runs in a campaign evaluated under ``campaign_profile``.
 

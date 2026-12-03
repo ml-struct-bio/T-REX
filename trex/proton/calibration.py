@@ -502,12 +502,14 @@ def tau_status(archive_root: Path, *, observation_profile: str, solver_profile_s
 
 
 def load_af2_observation(report_path: Path, report_sha256: str, *, molecule_key: str, evaluator_profile: dict,
-                         target_profile_sha256: str, observation_profile: str) -> dict:
+                         target_profile_sha256: str, observation_profile: str,
+                         af2_model: str = "model_1_multimer_v3") -> dict:
     """Verified AF2 receipt -> calibration observation; identity excludes only the seed.
 
     Uses the same raw-array recomputation and frozen evaluator identity as the
     canonical path, except that the evaluator seed may be any declared panel
-    seed. Seed-1/2 evaluations stay advisory and never mint strict/SU.
+    seed. Seed-1/2 evaluations stay advisory and never mint strict/SU. ``af2_model`` is the
+    model of the member's canonical L (model_1 outside the drawing rule).
     """
     from ..af2_observation import verify_observation
     from ..af2_protocol import refilter_protocol
@@ -517,7 +519,7 @@ def load_af2_observation(report_path: Path, report_sha256: str, *, molecule_key:
         raise ValueError("Calibration AF2 receipt changed")
     report = json.loads(path.read_text())
     raw = verify_observation(report, path.parent)
-    expected = refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"],
+    expected = refilter_protocol("af2_refold", model_names=[af2_model],
                                  num_recycles=3, use_initial_guess=True)
     # The campaign's own evaluator identity function, which binds the strict-metric
     # contract into the settings of the binder-aligned profile (canonical_af2_binder_aligned).

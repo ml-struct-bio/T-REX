@@ -31,7 +31,7 @@ blocks:
   structural.facts.target_aligned: |2
 
     Canonical evaluation: ${STRUCTURAL_PROFILE}. Strict requires binder pLDDT >= ${p},
-    symmetric mean target/binder iPAE normalized by31 A <= ${ip}, and binder CA
+    symmetric mean target/binder iPAE normalized by 31 A <= ${ip}, and binder CA
     scRMSD < ${r} A after superposing the target CA atoms, against the frozen design
     pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
     equality fails. Target scope/chains and hotspots come from task_context.target,

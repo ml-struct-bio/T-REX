@@ -31,7 +31,7 @@ def _opt(lo, hi):
     return {'type': 'integer', 'minimum': lo, 'maximum': hi}
 
 
-_COMPLEXA = {'nsamples': _opt(1, 8), 'batch_size': _opt(1, 16), 'nsteps': _opt(100, 500), 'reward_i_pae_weight': {'minimum': -2.0, 'maximum': 0.0}}
+_COMPLEXA = {'nsamples': _opt(1, 8), 'batch_size': _opt(1, 16), 'nsteps': _opt(100, 500), 'reward_i_pae_weight': {'minimum': -2.0, 'maximum': 0.0}, 'reward_af2_model_nums': {'enum': ['0', '0,1,2,3,4']}}
 
 
 D33_DOMAINS = {'complexa_beam': {**_COMPLEXA, 'beam_width': _opt(2, 16), 'n_branch': _opt(2, 8)}, 'complexa_fk_steering': {**_COMPLEXA, 'beam_width': _opt(2, 16), 'n_branch': _opt(2, 8), 'temperature': {'minimum': 0.05, 'maximum': 0.5}}, 'complexa_best_of_n': {**_COMPLEXA, 'replicas': _opt(1, 8)}, 'complexa_mcts': {**_COMPLEXA, 'n_simulations': _opt(5, 80), 'exploration_prob': {'minimum': 0.1, 'maximum': 0.8}, 'exploration_constant': {'minimum': 0.5, 'maximum': 2.0}, 'reward_plddt_weight': {'minimum': 0.0, 'maximum': 2.0}, 'refinement_algorithm': {'enum': ['', 'sequence_hallucination']}, 'greedy_percentage': {'minimum': 1.0, 'maximum': 10.0}}, 'fake_generator': {'max_trajectories': _opt(2, 100)}, 'bindcraft2': {'number_of_final_designs': _opt(1, 4)}, 'rfdiffusion3': {'num_samples': _opt(1, 64), 'sampler_preset': {'enum': ['binder_recommended', 'step_2p5', 'step_3p5']}}, 'pxdesign': {'num_samples': _opt(1, 500), 'return_topk': {'enum': [1, 2, 3, 4, 5, 8, 10, 16]}, 'binder_length': _req(50, 150)}, 'esmfold2_design': {'num_designs': _opt(1, 4), 'binder_length': _req(50, 150)}, 'proteinmpnn_redesign': {'num_seq_per_target': _opt(1, 32)}}

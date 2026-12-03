@@ -80,7 +80,7 @@ def merge(current, views, receipts, result_entries, actions, dispatches, launche
     from .identity import RecordRef, digest
     from .schemas import ResultRecord
     from .execution_example_config import execution_example_counts
-    from .execution.failure_evidence import _recorded_mapping
+    from .execution.failure_evidence import recorded_launch_configuration
     from .evidence.attribution import resolve_generating_record, _direct_parent_record
     from .tick.archive_snapshot import build_work_records
     raw = {ref.local_id: (ref, row) for ref, row in result_entries if ref.kind == "result"}
@@ -248,7 +248,7 @@ def merge(current, views, receipts, result_entries, actions, dispatches, launche
         parent = results[parent_id]
         generator = resolve_generating_record(parent, by_result_id=results, spawning_actions=spawning)
         parent_action = spawning.get(generator.result_id)
-        config, status = _recorded_mapping(generator.bins.get("effective_launch_config"))
+        config, status = recorded_launch_configuration(generator.bins.get("effective_launch_config"))
         parents[ident] = {"ref": ref.to_dict(), "status": "recorded", "family": parent.method_family,
             "metrics": deepcopy(parent.metrics), "observation_profile": parent.bins.get("observation_profile"),
             "recorded_result_gpu_h": parent.gpu_h,

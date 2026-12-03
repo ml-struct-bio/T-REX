@@ -282,7 +282,7 @@ SUPERVISOR
 ========================================================================================
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
-Runtime source SHA256: d266b0619b157e03f501fa62d48ba07706c6aa0136577584c9443bc552219b08
+Runtime source SHA256: 4e8f6d56ed3525bd2df291307003ec1d277fc5daa2460a94c284c2b256dbac4d
 System prompt SHA256: cb75b879c5eaa2ef839ca06decc85d4e138a524f626181a1b22da41b102eff16
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (shared contract and addendum) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 200000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy -> bounded snapshot lookup on request

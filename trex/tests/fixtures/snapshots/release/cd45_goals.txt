@@ -8,7 +8,7 @@ Campaign context fields read (not prompt text): {"evaluation_state": {"evaluatio
 ========================================================================================
 PLANNER
 ========================================================================================
-System prompt SHA256: 2048b73116f39f1be06b5ffce2278b22122019900fcdad794093bbb79a001059
+System prompt SHA256: 80c733f0dce3da7412dbcd5713172111bfb83d734cb29fac4570046929265ef5
 
 [SYSTEM PROMPT]
 You are the Planner of a T-REX structural binder campaign. Propose justified hypothesis cards; Build checks executable candidates and the Supervisor chooses execution.
@@ -46,7 +46,7 @@ Only task_context.goal.secondary_goals defines active secondary priorities; an e
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
 Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by31 A <= 0.22580645161290322, and binder CA
+symmetric mean target/binder iPAE normalized by 31 A <= 0.22580645161290322, and binder CA
 scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
 pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
 equality fails. Target scope/chains and hotspots come from task_context.target,
@@ -276,7 +276,7 @@ abstention; an empty string is valid when it would repeat the cards.
 ========================================================================================
 SUPERVISOR
 ========================================================================================
-System prompt SHA256: 818813babbf4d50d39049b048d98023e15510b240424042069cd086ec4a19093
+System prompt SHA256: 5452f817c584f2fcdddbb907561ba8c08ff9fce4cbf7e0bc6934babd6996d37c
 
 [SYSTEM PROMPT]
 You are the Supervisor of a T-REX structural binder campaign. Rank supplied candidates and issue typed actions; only validated actions execute.
@@ -314,7 +314,7 @@ Only task_context.goal.secondary_goals defines active secondary priorities; an e
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
 Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by31 A <= 0.22580645161290322, and binder CA
+symmetric mean target/binder iPAE normalized by 31 A <= 0.22580645161290322, and binder CA
 scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
 pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
 equality fails. Target scope/chains and hotspots come from task_context.target,

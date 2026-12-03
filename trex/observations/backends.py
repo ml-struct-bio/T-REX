@@ -111,6 +111,15 @@ def _read_launch(directory: Path, context) -> dict:
 
 # ----------------------------------------------------------------- AF2 (mouse / alternate pose)
 
+def _frozen_model(frozen):
+    """The frozen AF2-Multimer model of an observation (a tau calibration repeat), or None (model_1)."""
+    from ..af2_models import MULTIMER_MODELS
+    model = frozen.get("af2_model")
+    if model is not None and model not in MULTIMER_MODELS:
+        raise ValueError("Invalid frozen AF2-Multimer model")
+    return model
+
+
 def build_af2(context) -> BackendCommand:
     from ..af2_protocol import effective_refilter_protocol, selected_observation_profile, selected_protocol
     from ..backends.af2 import prepare_af2_refilter_launch
@@ -125,12 +134,16 @@ def build_af2(context) -> BackendCommand:
     seed = frozen.get("evaluator_seed", 0)
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("Invalid frozen advisory evaluator seed")
+    # A tau calibration repeat under the drawing rule runs the model of the member's canonical L.
+    model = _frozen_model(frozen)
+    af2_delta = {**({} if seed == 0 else {"advisory_evaluator_seed": seed}),
+                 **({"model_names": model} if model is not None else {})}
     launch = prepare_af2_refilter_launch(
         output_dir=output, parent_pdb=Path(frozen["path"]), target_chain=",".join(frozen["target_chains"]),
         binder_chain=frozen["binder_chain"], gpu_id=context.gpu_id, python=paths.complexa_python,
         community_root=paths.community_models_root, af2_data_dir=paths.af2_data_dir, trex_repo_root=paths.repo_root,
         candidate_id=context.candidate.candidate_id, campaign_seed=context.campaign_seed,
-        config_delta={} if seed == 0 else {"advisory_evaluator_seed": seed},
+        config_delta=af2_delta,
         metric_reference_pdb=Path(frozen["reference_path"]))
     if "--seed" not in launch.argv or launch.argv[launch.argv.index("--seed") + 1] != str(seed):
         raise ValueError("Advisory AF2 observation must use its frozen evaluator seed")
@@ -139,7 +152,7 @@ def build_af2(context) -> BackendCommand:
                            "protocol_id": delta["protocol_id"], "input_sha256": frozen["file_sha256"],
                            "reference_sha256": frozen["reference_sha256"], "axes_profile": frozen["axes_profile"],
                            "evaluator_seed": seed,
-                           "expected_protocol": effective_refilter_protocol("af2_refold"),
+                           "expected_protocol": effective_refilter_protocol("af2_refold", af2_delta),
                            "parent_pdb_sha256": _sha(context.parent_pdb) if context.parent_pdb else None})
     return BackendCommand(argv=launch.argv, output_dir=launch.output_dir, env=launch.environment)
 

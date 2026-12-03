@@ -79,6 +79,13 @@ def capabilities(adapter) -> dict:
             out[family]["parent_criteria"] = parent_criteria(adapter.config)
             continue
         out[family] = method.snapshot_entry()
+        from ..methods.official_defaults import fixed_by_trex
+        fixed = fixed_by_trex(family, observation_profile=getattr(adapter, "observation_profile", None))
+        if fixed and isinstance(out[family].get("native_parameters"), dict):
+            # Set by T-REX under this observation profile: never a launch parameter, even when the
+            # method's qualified domain lists it.
+            out[family]["native_parameters"] = {name: rule for name, rule in out[family]["native_parameters"].items()
+                                                if name not in fixed}
         from ..length_policy import request_mode
         if out[family]["executable"] and request_mode(family) == "exact":
             from ..length_policy import LENGTHS_PER_TARGET, LengthPolicyError, exact_length_proposal_rule

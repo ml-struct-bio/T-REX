@@ -3,13 +3,16 @@
 Under ``canonical_af2_structural_target_aligned`` T-REX draws one of the five AlphaFold-Multimer
 v3 models for every strict judgement: a canonical L uses the draw of its attempt-stable id
 ``tranche_L_{obligation_id}`` (a retry keeps it), a Complexa launch the draw of its candidate id;
-both use the frozen campaign seed. The draw is not a launch setting and is never offered to the
-LLMs. Every other evaluation (other profiles, observations, evaluator canaries, Proton controls
-and calibration repeats) uses ``model_1_multimer_v3``.
+both use the frozen campaign seed. The canonical L of a Proton paired arm and the tau calibration
+repeats use the model of their parent's canonical L, so a paired comparison holds the model fixed.
+The draw is not a launch setting and is never offered to the LLMs (``redact_drawn_model``). Every
+other evaluation (other profiles, observations, evaluator canaries, Proton PH-P1 controls) uses
+``model_1_multimer_v3``.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 
 from .campaign_profiles import STRUCTURAL_TARGET_PROFILE
 
@@ -49,3 +52,65 @@ def scope_protocol(protocol: dict, observation_profile) -> dict:
     if model_rule(observation_profile) != CANDIDATE_HASH_MODEL_RULE or not isinstance(protocol, dict):
         return protocol
     return {**protocol, "model_names": CANDIDATE_HASH_MODEL_RULE}
+
+
+#: Fields naming a drawn model (result bins ``af2_model_*``, the frozen ``af2_model`` of an
+#: evaluation): controller-only, removed from every view the LLMs read.
+LLM_HIDDEN_PREFIX = "af2_model"
+#: Complexa's AF2 reward model override; under the drawing rule it names the launch's draw.
+REWARD_MODEL_OVERRIDE = "++generation.reward_model.reward_models.af2folding.model_nums="
+
+
+def drawing_selected() -> bool:
+    """Whether the selected observation profile draws the model (an unknown profile does not)."""
+    from .af2_protocol import selected_observation_profile
+    try:
+        return model_rule(selected_observation_profile()) == CANDIDATE_HASH_MODEL_RULE
+    except ValueError:
+        return False
+
+
+def launch_configuration_view(config):
+    """A recorded launch configuration as the LLMs read it.
+
+    Under the drawing rule the reward model override is a per-launch setting (like the run name
+    and seed) and the progress protocol id is derived from it: both are removed, so a setup is one
+    configuration whichever model its launches drew. Every other profile: unchanged.
+    """
+    if not isinstance(config, dict) or not drawing_selected():
+        return config
+    overrides = config.get("native_overrides")
+    if not isinstance(overrides, list) or not any(
+            isinstance(o, str) and o.startswith(REWARD_MODEL_OVERRIDE) for o in overrides):
+        return config
+    out = {k: v for k, v in config.items() if k != "progress_protocol_id"}
+    out["native_overrides"] = [o for o in overrides if not (isinstance(o, str) and o.startswith(REWARD_MODEL_OVERRIDE))]
+    return out
+
+
+def redact_drawn_model(value):
+    """A copy of an LLM-visible value without the drawn model (under the drawing rule).
+
+    Keys starting with ``af2_model`` are dropped at any depth, and a recorded launch configuration
+    (also one stored as a JSON string, ``effective_launch_config``) loses its reward model override.
+    """
+    if not drawing_selected():
+        return value
+    return _redact(value)
+
+
+def _redact(value):
+    if isinstance(value, dict):
+        out = {k: _redact(v) for k, v in value.items()
+               if not (isinstance(k, str) and k.startswith(LLM_HIDDEN_PREFIX))}
+        return launch_configuration_view(out) if "native_overrides" in out else out
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    if isinstance(value, str) and REWARD_MODEL_OVERRIDE in value:
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return value
+        if isinstance(parsed, (dict, list)):
+            return json.dumps(_redact(parsed), sort_keys=True)
+    return value

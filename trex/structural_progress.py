@@ -12,9 +12,16 @@ PROFILE = "structural_progress"
 
 
 def _complete_canonical_primary(bins) -> bool:
+    import os
     from .af2_protocol import selected_observation_profile
-    from .campaign_profiles import STRUCTURAL_PROFILES, CANONICAL_OBSERVATION_PROFILES
-    selected = selected_observation_profile()
+    from .campaign_profiles import (STRUCTURAL_PROFILES, CANONICAL_OBSERVATION_PROFILES,
+                                    unconfigured_observation_profile)
+    # A reader without a configured profile (a tool reading an archive) takes the row's own
+    # recorded structural profile; a row that records none takes the profile of archives that
+    # record none, never the newer structural default.
+    recorded = bins.get("observation_profile")
+    selected = (selected_observation_profile() if os.environ.get("TREX_CANONICAL_OBSERVATION_PROFILE")
+                else recorded if recorded in STRUCTURAL_PROFILES else unconfigured_observation_profile())
     if (selected in STRUCTURAL_PROFILES
             and bins.get("observation_profile") != selected):
         return False

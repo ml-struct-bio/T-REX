@@ -189,7 +189,10 @@ def _effective_configuration(record):
     if isinstance(overrides, list):
         value = {**value, "native_overrides": [o for o in overrides
                                                if not (isinstance(o, str) and o.startswith(PER_LAUNCH_OVERRIDES))]}
-    return value
+    # Under the drawing rule the reward model override (and the protocol id derived from it) is
+    # per launch too, and never shown (trex.af2_models).
+    from ..af2_models import launch_configuration_view
+    return launch_configuration_view(value)
 
 
 def _evaluation_conditions(record):

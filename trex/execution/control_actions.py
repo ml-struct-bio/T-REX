@@ -534,6 +534,12 @@ def apply_actions(adapter, context, actions, selected_candidates, *, decision_id
             approved_at = time.time()
             state['batches'][local] = {'candidate_id': local, 'wave_request_id': decision_id, 'lease_expires_at': inc['lease_expires_at'], 'cap_gpu_h': inc['gpu_h'], 'charged_gpu_h': 0.0, 'lease_set_at': lease_set_at, 'next_review_after_s': inc['next_review_after_s'], 'lease_revision': 1, 'last_review_at': approved_at, 'method_family': candidate.method_family, 'batch_sealed': False, 'dispatch_token': None, 'dispatch_state': 'reserved', 'final_rows': [], 'invalid_finals': {}, 'round_ids': [], 'observation_ids': [], 'approved_candidate': to_jsonable(candidate), 'approval_action': copy.deepcopy(action)}
             state['batches'][local]['approved_launch'] = launches[local]
+            inline = getattr(adapter, 'inline_evaluated_launch', None)
+            if inline is not None and inline(candidate):
+                # Complexa finals judged by Complexa's own launch-pinned AF2 check: no canonical L
+                # (set before the first round, which then reserves none).
+                from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
+                state['batches'][local]['evaluation_source'] = COMPLEXA_INLINE_SOURCE
             if a5x:
                 state['batches'][local]['approved_at'] = state['batches'][local]['last_review_at']
             if candidate.method_family == 'proton_pottsmpnn_redesign':

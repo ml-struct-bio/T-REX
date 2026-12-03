@@ -174,6 +174,14 @@ def _recorded_mapping(value):
     return parsed, "recorded"
 
 
+def recorded_launch_configuration(value):
+    """(recorded effective launch configuration as the LLMs read it, status); see
+    ``af2_models.launch_configuration_view``."""
+    from ..af2_models import launch_configuration_view
+    configuration, status = _recorded_mapping(value)
+    return launch_configuration_view(configuration), status
+
+
 def failure_summary(record):
     """Keep one result's observed diagnostic and recorded execution conditions together."""
     from ..identity import digest
@@ -186,7 +194,7 @@ def failure_summary(record):
         label = ("Controller stop reason" if category in {"resource_limit", "scientific_stop"}
                  else "Primary diagnostic")
         excerpt = f"{label}: {excerpt}\nSecondary parser error: {secondary}"
-    configuration, status = _recorded_mapping(bins.get("effective_launch_config"))
+    configuration, status = recorded_launch_configuration(bins.get("effective_launch_config"))
     summary = {"result_id": record.result_id, "category": category,
                "certainty": bins.get("failure_certainty", "unresolved"),
                "phase": bins.get("failure_phase"), "excerpt": excerpt,
@@ -226,7 +234,7 @@ def compact_result_failure(record):
     """Use recorded diagnostics/settings; absence stays unknown, not native defaults."""
     own = (failure_summary(record) if record.bins.get("failure_category") else {
         "category": "unresolved", "excerpt": record.bins.get("failure_excerpt", ""),
-        "execution": {"configuration": _recorded_mapping(
+        "execution": {"configuration": recorded_launch_configuration(
             record.bins.get("effective_launch_config"))[0]}})
     return compact_failure_facts(own)
 

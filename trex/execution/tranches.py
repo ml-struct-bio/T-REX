@@ -1756,11 +1756,15 @@ class TrancheLedger:
 
     @staticmethod
     def _admit_inline(state, batch, row):
-        """A final of an inline-evaluated launch: a complete obligation, no L and no reservation.
+        """A final of an inline-evaluated launch: a closed obligation, no L and no reservation.
 
         Its measurement is the archived final row itself (``receipt_ref`` = ``source_ref``).
-        The first obligation of a molecule claims it (``canonical_primary``); every final gets
-        its own complete obligation (no tranche quota: nothing is reserved or launched).
+        Only a final whose own AF2 check completed (``inline_evaluation_status`` complete, the
+        check of the row's annotation) is evaluated: it claims its molecule when no obligation
+        holds it yet and the row itself was annotated as the canonical primary. A final without a
+        complete check is recorded as not evaluated (no claim, never primary, no strict credit) and
+        launches no L either. Every final gets its own obligation (no tranche quota: nothing is
+        reserved or launched).
         """
         molecule = row["molecule_key"]
         oid = digest([state["archive_id"], row["request_key"]])
@@ -1769,8 +1773,11 @@ class TrancheLedger:
                 raise ValueError("Observation request key collision across molecules")
             row.update(selection="shared_inline_evaluation", obligation_id=oid)
             return
+        status = row.get("inline_evaluation_status", "unmeasured")
+        evaluated = status == "complete"
         previous = state["claims"].get(molecule)
-        if previous is None:
+        primary = evaluated and previous is None and row.get("inline_canonical_primary", True) is True
+        if primary:
             state["claims"][molecule] = oid
         state["obligations"][oid] = {
             "obligation_id": oid, "molecule_key": molecule, "request_key": row["request_key"],
@@ -1778,16 +1785,20 @@ class TrancheLedger:
             "round_id": batch["round_ids"][-1], "batch_id": batch["candidate_id"], "status": "complete",
             "attempts": [], "reserved_gpu_h": 0., "evaluation_key": None,
             "receipt_ref": copy.deepcopy(row["source_ref"]), "failure_reason": None, "quarantined": False,
-            "canonical_primary": previous is None, "cost_lane": "core", "queued_at": time.time(),
+            "canonical_primary": primary, "cost_lane": "core", "queued_at": time.time(),
             "failure_class": None, "evaluation_source": COMPLEXA_INLINE_SOURCE,
-            "inline_evaluation_status": row.get("inline_evaluation_status", "unmeasured")}
-        row.update(selection="inline_evaluated", obligation_id=oid)
+            "inline_evaluation_status": status}
+        row.update(selection="inline_evaluated" if evaluated else "inline_not_evaluated", obligation_id=oid)
         batch["observation_ids"].append(oid)
 
     @staticmethod
     def _admit(state, batch, round_, row):
         if inline_evaluated(batch):
             return TrancheLedger._admit_inline(state, batch, row)
+        if row.get("inline_evaluation_status") == "complete":
+            # The row was judged by Complexa's own AF2 check: a launch without the inline source
+            # would queue a canonical L that its evaluation then refuses.
+            raise ValueError("A final judged by Complexa's own AF2 check needs an inline-evaluated launch")
         molecule = row["molecule_key"]
         previous = state["claims"].get(molecule)
         paired = batch.get("admission_mode") == "paired_block"
@@ -2639,7 +2650,9 @@ class TrancheLedger:
             initial_quota = rounds[0]["quota"]
         required = admitted if paired else min(initial_quota, len({r["molecule_key"] for r in batch["final_rows"]}
                                                                  - claimed_elsewhere))
-        complete = sum(o["status"] == "complete" for o in own)
+        # A Complexa final without a complete own AF2 check is closed but not evaluated.
+        complete = sum(o["status"] == "complete" and o.get("inline_evaluation_status", "complete") == "complete"
+                       for o in own)
         final_keys = {r["molecule_key"] for r in batch["final_rows"]}
         all_claimed = not paired and bool(final_keys) and not (final_keys - claimed_elsewhere)
         ready = bool(not all_claimed and sealed and not outstanding and not unresolved
@@ -2707,7 +2720,9 @@ class TrancheLedger:
                 "admission_mode": batch.get("admission_mode", "sequence_tranche"),
                 **({"evaluation_source": batch["evaluation_source"],
                     "inline_evaluated": sum(r["selection"] in {"inline_evaluated", "shared_inline_evaluation"}
-                                            for r in rows)} if inline_evaluated(batch) else {}),
+                                            for r in rows),
+                    "inline_not_evaluated": sum(r["selection"] == "inline_not_evaluated" for r in rows)}
+                   if inline_evaluated(batch) else {}),
                 "dispatch_state": batch["dispatch_state"],
                 **({"release": batch["release"]} if batch.get("release") else {}),
                 "rounds": [{"request_id": r["request_id"], "quota": r["quota"], "admitted": len(r["admitted"]),

@@ -172,8 +172,10 @@ def _focus_work_arguments(history, context):
         args = value.get("native_overrides")
         if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
             continue
-        shown = [arg for arg in args if not arg.startswith((
-            "++ckpt_path=", "++autoencoder_ckpt_path=", "++run_name=", "++job_id="))]
+        from .af2_models import REWARD_MODEL_OVERRIDE, drawing_selected
+        hidden = ("++ckpt_path=", "++autoencoder_ckpt_path=", "++run_name=", "++job_id=",
+                  *((REWARD_MODEL_OVERRIDE,) if drawing_selected() else ()))
+        shown = [arg for arg in args if not arg.startswith(hidden)]
         if len(shown) < len(args):
             del value["native_overrides"]
             value["native_overrides_excerpt"] = shown
@@ -1659,6 +1661,10 @@ def core_view(view, *, supervisor):
             "affordable_options": {k: (focus.get("affordable_options") or {}).get(k) for k in (
                 "qualified_families", "canonical_evaluation_reservation_per_unique_sequence_gpu_h",
                 "canonical_evaluation_initial_batch_reservation_gpu_h", "resource_increment_gpu_h_scope")}}
+        # Present only where Complexa launches are judged by their own AF2 check (no L reservation).
+        out["decision_focus"]["affordable_options"].update(
+            {k: v for k, v in (focus.get("affordable_options") or {}).items()
+             if k in ("complexa_inline_evaluation_reservation_gpu_h", "complexa_inline_evaluation")})
         # The core is entered on EVERY granted lookup, so the per-launch evidence rule
         # must survive it. Constant size: three counts, the capped ids of the launches
         # still short, and one rule line.

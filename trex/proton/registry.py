@@ -475,6 +475,16 @@ def campaign_parent_entries(view: CampaignView, roots=None, *, index=None) -> li
     for oid, obs in sorted(view.ledger_state.get("obligations", {}).items()):
         if obs.get("status") != "complete" or not obs.get("canonical_primary", True) or not obs.get("receipt_ref"):
             continue
+        from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
+        if obs.get("evaluation_source") == COMPLEXA_INLINE_SOURCE:
+            # Judged by Complexa's own AF2 check: no canonical L report, so not a Proton parent.
+            entries.append({"obligation_id": oid, "local_ref": obs["source_ref"],
+                            "canonical_evaluation_ref": obs["receipt_ref"], "parent_key": digest(obs["source_ref"]),
+                            "evaluation_key": obs.get("evaluation_key"), "lineage_root_ref": obs["source_ref"],
+                            "root_cluster": None, "details": ["complexa_inline_evaluation_has_no_canonical_L"],
+                            "lineage": {"status": "complexa_inline_evaluated"}, "admission": None,
+                            "status": "complexa_inline_not_parent", "tier": None, "geometry": None})
+            continue
         L_row = _row_ref_ok(rows, obs["receipt_ref"], view.origin)
         source = _row_ref_ok(rows, obs["source_ref"], view.origin)
         entry = {"obligation_id": oid, "local_ref": obs["source_ref"], "canonical_evaluation_ref": obs["receipt_ref"],

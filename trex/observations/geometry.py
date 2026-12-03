@@ -452,9 +452,12 @@ def ensure_reviews(adapter, state) -> dict:
         return {"status": "unavailable", "reason": str(exc)}
     computed, existing, failed = [], 0, []
     records = None
+    from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
     for oid, obligation in sorted(state["obligations"].items()):
         if obligation["status"] != "complete" or not obligation.get("canonical_primary", True):
             continue
+        if obligation.get("evaluation_source") == COMPLEXA_INLINE_SOURCE:
+            continue  # no canonical L report to review, and never a Proton parent
         path = receipt_path(adapter, obligation, rules)
         if path.exists():
             existing += 1

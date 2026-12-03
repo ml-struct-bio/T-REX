@@ -119,8 +119,8 @@ def test_containment_rejects_required_counts_narrow_domains_and_missing_official
                "n_branch": _range(2, 8), "nsteps": _range(100, 500),
                "reward_i_pae_weight": _range(-2.0, 0.0, False)}
     assert od.containment_problems("complexa_beam", beam_ok) == []
-    assert any("set by T-REX" in p for p in od.containment_problems(
-        "complexa_beam", {**beam_ok, "reward_af2_model_nums": {"enum": ["0", "0,1,2,3,4"]}}))
+    assert od.containment_problems(
+        "complexa_beam", {**beam_ok, "reward_af2_model_nums": {"enum": ["0", "0,1,2,3,4"]}}) == []
     required = {**beam_ok, "nsamples": {**_range(1, 8), "required": True}}
     assert any("required" in p for p in od.containment_problems("complexa_beam", required))
     narrow = {**beam_ok, "batch_size": _range(1, 4)}

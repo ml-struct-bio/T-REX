@@ -10,6 +10,7 @@ import json
 import os
 import time
 import math
+from collections import OrderedDict
 from pathlib import Path
 
 
@@ -81,52 +82,103 @@ def complexa_inline_scope():
             "use_multimer": True}
 
 
-#: The receipt index of the launch being annotated:
-#: {(directory, mtime_ns): {(candidate_id, pdb_sha256): (receipt path, receipt)}}.
-_RECEIPT_INDEX: dict = {}
+#: Receipt indexes of the most recent launches annotated (concurrent Complexa slots each keep
+#: theirs): {directory: (file signatures, index, {file name: (signature, receipt)})}, oldest first.
+_RECEIPT_INDEX: "OrderedDict[str, tuple]" = OrderedDict()
+_RECEIPT_INDEX_LAUNCHES = 8
 
 
 def _receipt_index(directory):
     """{(candidate_id, pdb_sha256): (path, receipt)} of one launch's AF2 receipts, latest per structure.
 
     Complexa scores a temporary copy of each structure, so a receipt's file name (its path key)
-    never names the final PDB; its pdb_sha256 does. Read once per launch (directory state).
+    never names the final PDB; its pdb_sha256 does. Each receipt file is parsed once per file
+    state (inode, size, mtime: a receipt is written by rename); a few launches stay cached.
     """
     try:
-        key = (str(directory), directory.stat().st_mtime_ns)
+        entries = {e.name: e for e in os.scandir(directory) if e.name.endswith(".json")}
+        signatures = {}
+        for file_name, entry in entries.items():
+            stat = entry.stat()
+            signatures[file_name] = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
     except OSError:
         return {}
-    index = _RECEIPT_INDEX.get(key)
-    if index is None:
-        index = {}
-        for path in directory.glob("*.json"):
-            try:
-                if path.stat().st_size > 65536:
-                    continue
-                receipt = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            key_ = (receipt.get("candidate_id"), receipt.get("pdb_sha256"))
-            stamp = receipt.get("timestamp")
-            if (isinstance(key_[1], str) and type(stamp) in (int, float) and math.isfinite(stamp)
-                    and (key_ not in index or stamp >= index[key_][1]["timestamp"])):
-                index[key_] = (path, receipt)
-        _RECEIPT_INDEX.clear()  # one launch's finals are annotated together
-        _RECEIPT_INDEX[key] = index
+    name = str(directory)
+    cached = _RECEIPT_INDEX.get(name)
+    if cached is not None and cached[0] == signatures:
+        _RECEIPT_INDEX.move_to_end(name)
+        return cached[1]
+    parsed = cached[2] if cached is not None else {}
+    files, index = {}, {}
+    for file_name, signature in signatures.items():
+        path = Path(directory) / file_name
+        if file_name in parsed and parsed[file_name][0] == signature:
+            receipt = parsed[file_name][1]
+        else:
+            receipt = None
+            if signature[1] <= 65536:
+                try:
+                    receipt = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    receipt = None
+        files[file_name] = (signature, receipt)
+        if not isinstance(receipt, dict):
+            continue
+        key = (receipt.get("candidate_id"), receipt.get("pdb_sha256"))
+        when = receipt.get("timestamp")
+        if (isinstance(key[1], str) and type(when) in (int, float) and math.isfinite(when)
+                and (key not in index or when >= index[key][1]["timestamp"])):
+            index[key] = (path, receipt)
+    _RECEIPT_INDEX[name] = (signatures, index, files)
+    _RECEIPT_INDEX.move_to_end(name)
+    while len(_RECEIPT_INDEX) > _RECEIPT_INDEX_LAUNCHES:
+        _RECEIPT_INDEX.popitem(last=False)
     return index
 
 
-def _receipt_model(progress, candidate_id, pdb_sha256):
-    """The model this launch's latest AF2 receipt for the structure says Complexa's check ran, or None."""
-    if not isinstance(progress, Path):
-        return None
-    index = _receipt_index(progress_artifact(progress, "af2_protocol_receipts"))
-    receipt = (index.get((candidate_id, pdb_sha256)) or (None, {}))[1]
-    names = (receipt.get("actual") or {}).get("model_names")
-    if (isinstance(names, list) and len(names) == 1
-            and isinstance(names[0], str)):
-        return names[0]
+def _receipt_problem(receipt, slot, expected_actual) -> str | None:
+    """Why a launch's AF2 receipt is not a record of this launch's pinned AF2 settings, or None.
+
+    The same checks for a native final and a Complexa inline judgement: this candidate, this
+    launch's progress protocol, the expected settings, no backpropagation, no initial atom
+    positions, and a timestamp inside the launch.
+    """
+    stamp = receipt.get("timestamp")
+    if receipt.get("candidate_id") != slot.cand.candidate_id:
+        return "candidate"
+    if (not receipt.get("launch_protocol_id")
+            or receipt.get("launch_protocol_id") != getattr(slot.proc, "_trex_progress_protocol_id", None)):
+        return "launch_protocol_id"
+    if receipt.get("actual") != expected_actual:
+        return "settings"
+    if receipt.get("backprop") is not False or receipt.get("use_initial_atom_pos") is not False:
+        return "backprop_or_initial_atom_pos"
+    if (type(stamp) not in (int, float) or not math.isfinite(stamp)
+            or not slot.launched_at - 1 <= stamp <= time.time() + 1):
+        return "timestamp"
     return None
+
+
+def _inline_receipt_model(slot, progress, pdb_sha256):
+    """(model the launch's latest AF2 receipt for the structure ran, why it is not usable).
+
+    (None, None) without a receipt; (None, reason) when the receipt is not a record of the
+    launch's pinned settings (one multimer model, 3 recycles, initial guess).
+    """
+    from .af2_models import MULTIMER_MODELS
+    if not isinstance(progress, Path):
+        return None, None
+    found = _receipt_index(progress_artifact(progress, "af2_protocol_receipts")).get(
+        (slot.cand.candidate_id, pdb_sha256))
+    if found is None:
+        return None, None
+    receipt = found[1]
+    names = (receipt.get("actual") or {}).get("model_names") if isinstance(receipt.get("actual"), dict) else None
+    if not (isinstance(names, list) and len(names) == 1 and names[0] in MULTIMER_MODELS):
+        return None, "model_names"
+    problem = _receipt_problem(receipt, slot, refilter_protocol(
+        "af2_refold", model_names=names, num_recycles=3, use_initial_guess=True))
+    return (None, problem) if problem else (names[0], None)
 
 
 def annotate_native_result(slot, result, *, campaign_seed=None):
@@ -150,20 +202,10 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
             # names the final PDB (the same launch index as the inline model lookup).
             receipt_path, receipt = _receipt_index(progress_artifact(progress, "af2_protocol_receipts")).get(
                 (slot.cand.candidate_id, final_sha), (None, None))
-            if receipt is not None:
-                expected = refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"],
-                                             num_recycles=3, use_initial_guess=True)
-                if not (receipt.get("candidate_id") == slot.cand.candidate_id
-                        and receipt.get("launch_protocol_id") == getattr(slot.proc, "_trex_progress_protocol_id", None)
-                        and receipt.get("launch_protocol_id")
-                        and receipt.get("actual") == expected
-                        and receipt.get("backprop") is False
-                        and receipt.get("use_initial_atom_pos") is False
-                        and isinstance(receipt.get("timestamp"), (int, float))
-                        and math.isfinite(receipt["timestamp"])
-                        and slot.launched_at - 1 <= receipt["timestamp"] <= time.time() + 1
-                        and receipt.get("pdb_sha256") == final_sha):
-                    receipt = None
+            if receipt is not None and (receipt.get("pdb_sha256") != final_sha or _receipt_problem(
+                    receipt, slot, refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"],
+                                                     num_recycles=3, use_initial_guess=True))):
+                receipt = None
     except (OSError, ValueError, TypeError):
         receipt = None
     bins, metrics, artifacts = dict(result.bins), dict(result.metrics), dict(result.artifacts)
@@ -180,9 +222,14 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
                     scoring_protocol_sha256=protocol_hash(scope))
         requested = (complexa_inline_settings(slot.cand.candidate_id, campaign_seed)["model_names"][0]
                      if campaign_seed is not None else None)
-        ran = _receipt_model(progress, slot.cand.candidate_id, final_sha) if final_sha else None
+        ran, rejected = _inline_receipt_model(slot, progress, final_sha) if final_sha else (None, None)
         if ran or requested:
             bins.update(af2_model_name=ran or requested, af2_model_source="receipt" if ran else "requested")
+        if rejected:
+            # A receipt that is not a record of the launch's pinned settings does not name the model.
+            bins["af2_model_receipt_rejected"] = rejected
+            print(f"[complexa_inline] WARNING: {slot.cand.candidate_id} AF2 receipt rejected ({rejected})",
+                  flush=True)
         if ran is not None and requested is not None and ran != requested:
             # Still one AF2-Multimer judgement: kept, flagged and counted in final_su.json.
             bins.update(af2_model_requested=requested, af2_model_mismatch="1")

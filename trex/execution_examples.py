@@ -9,7 +9,7 @@ from .execution_example_config import execution_example_counts
 from .identity import RecordRef, digest
 from .schemas import ResultRecord, to_jsonable
 from .evidence.attribution import _su_key, is_canonical_su_record, resolve_generating_record
-from .execution.failure_evidence import _recorded_mapping, failure_summary
+from .execution.failure_evidence import failure_summary, recorded_launch_configuration
 
 SEMANTICS = (
     "Examples are observed physical executions, not independent designs or quotas. "
@@ -139,7 +139,7 @@ def build(origin, entries, results, spawning, *, counts=None, su_status="ok"):
             configurations = {}
             config_states = Counter()
             for record in native:
-                value, status = _recorded_mapping(record.bins.get("effective_launch_config"))
+                value, status = recorded_launch_configuration(record.bins.get("effective_launch_config"))
                 config_states[status] += 1
                 if status == "recorded":
                     configurations[digest(value)] = value
@@ -165,7 +165,7 @@ def build(origin, entries, results, spawning, *, counts=None, su_status="ok"):
                     failure.pop("result_sha256", None)
                     failure.pop("result_id", None)
                 else:
-                    value, status = _recorded_mapping(record.bins.get("effective_launch_config"))
+                    value, status = recorded_launch_configuration(record.bins.get("effective_launch_config"))
                     failure = {"category": "unclassified", "certainty": "unresolved",
                                "exit_status": record.exit_status, "excerpt": "",
                                "execution": {"launch_key": record.bins.get("worker_launch_key") or None,

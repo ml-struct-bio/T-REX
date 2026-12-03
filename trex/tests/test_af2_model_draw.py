@@ -116,10 +116,13 @@ def _receipt(progress, scored_path, pdb, model, *, stamp, candidate_id="cand"):
     from trex.af2_protocol import progress_artifact
     directory = progress_artifact(progress, "af2_protocol_receipts")
     directory.mkdir(parents=True, exist_ok=True)
+    from trex.af2_protocol import refilter_protocol
     key = hashlib.sha256(str(scored_path).encode()).hexdigest()
     (directory / (key + ".json")).write_text(json.dumps({
         "candidate_id": candidate_id, "pdb_path": str(scored_path), "timestamp": stamp,
-        "pdb_sha256": hashlib.sha256(pdb.read_bytes()).hexdigest(), "actual": {"model_names": [model]}}))
+        "pdb_sha256": hashlib.sha256(pdb.read_bytes()).hexdigest(), "launch_protocol_id": "launch",
+        "backprop": False, "use_initial_atom_pos": False,
+        "actual": refilter_protocol("af2_refold", model_names=[model], num_recycles=3, use_initial_guess=True)}))
 
 
 def _inline_row(tmp_path, monkeypatch, receipt_model):
@@ -147,7 +150,7 @@ def _inline_row(tmp_path, monkeypatch, receipt_model):
     if receipt_model is not None:
         # As Complexa writes it: keyed by the scored temporary copy's path, not the final PDB's.
         _receipt(progress, tmp_path / "tmp" / "temp_sample_0.pdb", pdb, receipt_model, stamp=2.)
-    slot = SimpleNamespace(proc=SimpleNamespace(_trex_progress_path=progress),
+    slot = SimpleNamespace(proc=SimpleNamespace(_trex_progress_path=progress, _trex_progress_protocol_id="launch"),
                            cand=SimpleNamespace(candidate_id="cand", config_delta={}), launched_at=0.)
     return record, slot
 

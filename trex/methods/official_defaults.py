@@ -36,16 +36,18 @@ _COMPLEXA_COMMON = {
         "meaning": "i_con is ColabDesign's interface contact loss (lower = more contacts), passed raw in every "
                    "reward contract: the reward sums weight x loss, so a negative weight rewards more interface "
                    "contact and a positive weight fewer"},
-    # Set by T-REX, never a launch setting: one AF2-Multimer model per launch (the drawn model
-    # under canonical_af2_structural_target_aligned, model_1 otherwise; trex.af2_models).
+    # The launch selects it, except under canonical_af2_structural_target_aligned, where T-REX sets
+    # one drawn AF2-Multimer model per launch (trex.af2_models) and it is not a launch parameter.
     "reward_af2_model_nums": {
         "official": "0,1,2,3,4", "source": _CX + "src/proteinfoundation/rewards/alphafold2_reward.py:110",
+        "initial": "0", "decision": "original_trex_initial_default",
+        "initial_basis": "original T-REX canonical_af2_overrides (one AF2 model, as the canonical L gate)",
+        "fixed_by_trex_under": "canonical_af2_structural_target_aligned",
         "effective_official": "0 (model_1_multimer_v3)",
         "effective_source": (_CX + "src/proteinfoundation/rewards/alphafold2_reward.py:279 (run() with "
                              "sample_models=False); community_models/colabdesign/af/model.py:49 (num_models=1); "
                              "af/design.py:73-77 (ns[:min(num_models, len)]); "
-                             "src/proteinfoundation/utils/colabdesign_utils.py:124-129 (final evaluation models=[0])"),
-        "fixed_by": "trex"},
+                             "src/proteinfoundation/utils/colabdesign_utils.py:124-129 (final evaluation models=[0])")},
 }
 
 
@@ -190,7 +192,22 @@ def initial_overrides(family: str, *, mcts_default: str | None = None) -> dict:
     return dict(PROFILE_INITIAL.get((family, profile), {}))
 
 
-def parameters(family: str, *, mcts_default: str | None = None) -> dict:
+def _fixed_by_trex(row, observation_profile) -> bool:
+    """Whether T-REX sets this native setting under the campaign's observation profile
+    (``observation_profile``, else the selected one)."""
+    under = row.get("fixed_by_trex_under")
+    if under is None:
+        return False
+    if observation_profile is None:
+        from ..af2_protocol import selected_observation_profile
+        try:
+            observation_profile = selected_observation_profile()
+        except ValueError:
+            return False
+    return observation_profile == under
+
+
+def parameters(family: str, *, mcts_default: str | None = None, observation_profile: str | None = None) -> dict:
     """{param: {official, initial, source, decision?, ...}} for one family (empty if untabled)."""
     entry = DEFAULTS.get(family)
     if entry is None:
@@ -199,8 +216,8 @@ def parameters(family: str, *, mcts_default: str | None = None) -> dict:
     profile_initial = initial_overrides(family, mcts_default=mcts_default)
     profile = mcts_default if mcts_default is not None else (mcts_profile() if family == "complexa_mcts" else None)
     for name, row in entry["parameters"].items():
-        if row.get("fixed_by") == "trex":
-            continue  # set by T-REX (fixed_by_trex), not a launch parameter
+        if _fixed_by_trex(row, observation_profile):
+            continue  # set by T-REX under this profile (fixed_by_trex), not a launch parameter
         row = dict(row)
         row.setdefault("initial", row["official"])
         if name in profile_initial:
@@ -210,15 +227,16 @@ def parameters(family: str, *, mcts_default: str | None = None) -> dict:
     return out
 
 
-def fixed_by_trex(family: str) -> dict:
-    """Native settings T-REX sets itself ({name: row}); never launch parameters, never shown."""
+def fixed_by_trex(family: str, *, observation_profile: str | None = None) -> dict:
+    """Native settings T-REX sets itself under the profile ({name: row}); never launch parameters there."""
     entry = DEFAULTS.get(family) or {}
-    return {name: dict(row) for name, row in entry.get("parameters", {}).items() if row.get("fixed_by") == "trex"}
+    return {name: dict(row) for name, row in entry.get("parameters", {}).items()
+            if _fixed_by_trex(row, observation_profile)}
 
 
-def view(family: str, *, mcts_default: str | None = None) -> dict | None:
+def view(family: str, *, mcts_default: str | None = None, observation_profile: str | None = None) -> dict | None:
     """Prompt form: what omitting each parameter means (value used, official value, source)."""
-    rows = parameters(family, mcts_default=mcts_default)
+    rows = parameters(family, mcts_default=mcts_default, observation_profile=observation_profile)
     if not rows:
         return None
     # A tabled meaning is shown too (reward_i_con_weight, max_trajectories).
@@ -271,7 +289,8 @@ def budget_decision_problems(decisions: Any) -> tuple[dict, list]:
 
 
 def containment_problems(family: str, native_parameters: Mapping, *, budget_decisions: Any = None,
-                         qualified_length=None, initial_length=None, mcts_default: str | None = None) -> list[str]:
+                         qualified_length=None, initial_length=None, mcts_default: str | None = None,
+                         observation_profile: str | None = None) -> list[str]:
     """Check of a qualified domain: it must contain the initial and official defaults.
 
     ``native_parameters`` is the receipt's qualified parameter domain. A tabled parameter
@@ -283,7 +302,7 @@ def containment_problems(family: str, native_parameters: Mapping, *, budget_deci
     """
     decisions, problems = budget_decision_problems(budget_decisions)
     domain = native_parameters if isinstance(native_parameters, Mapping) else {}
-    tabled = parameters(family, mcts_default=mcts_default)
+    tabled = parameters(family, mcts_default=mcts_default, observation_profile=observation_profile)
     # A `required` rule removes the omitted-parameter default of any setting, tabled or not
     # (an untabled setting's default is its pinned native one); only the exact length is required.
     for name, rule in domain.items():
@@ -292,9 +311,8 @@ def containment_problems(family: str, native_parameters: Mapping, *, budget_deci
             default = repr(tabled[name]["initial"]) if name in tabled else "(pinned native default)"
             problems.append(f"{family}.{name} is required, which removes its initial default "
                             f"{default}; counts and settings must stay optional")
-    for name in fixed_by_trex(family):
-        if name in domain:
-            problems.append(f"{family}.{name} is set by T-REX and cannot be a qualified launch parameter")
+    # A setting T-REX sets under the profile (fixed_by_trex) may stay in the method's qualified
+    # domain: the campaign's capabilities leave it out, and the launch refuses it.
     for name, row in tabled.items():
         if name in decisions:
             continue

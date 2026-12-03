@@ -549,6 +549,42 @@ class TrancheController:
         from ..backends.af2 import canonical_l_model
         return canonical_l_model(obligation_id, self.campaign_seed)
 
+    def l_model(self, obligation_id, state=None):
+        """AF2-Multimer model of this obligation's canonical L.
+
+        Its own draw (``canonical_model``), except the L of a Proton paired arm: it uses the model
+        of its parent's canonical L, so a paired comparison holds the model fixed (a parent without
+        a campaign obligation, an imported one, was measured on model_1).
+        """
+        from ..af2_models import CANDIDATE_HASH_MODEL_RULE, DEFAULT_MODEL, model_rule
+        if (getattr(self, "campaign_seed", None) is None
+                or model_rule(getattr(self, "observation_profile", None)) != CANDIDATE_HASH_MODEL_RULE):
+            return DEFAULT_MODEL
+        from ..proton.tau_calibration import _parent_obligations
+        state = state if state is not None else self.ledger._read_view()
+        parents, seen, oid = None, set(), obligation_id
+        while True:
+            obligation = state["obligations"].get(oid) or {}
+            batch = state["batches"].get(obligation.get("batch_id")) or {}
+            if batch.get("admission_mode") != "paired_block":
+                return self.canonical_model(oid)
+            if parents is None:
+                parents = _parent_obligations(state)
+            seen.add(oid)
+            oid = parents.get((batch.get("paired_contract") or {}).get("origin_parent_key"))
+            if oid is None:
+                return DEFAULT_MODEL
+            if oid in seen:
+                raise ValueError("Proton parent lineage of a canonical L is cyclic")
+
+    def l_report_expectation(self, obligation_id, state=None) -> dict:
+        """``_verify_evaluator`` keywords of this obligation's canonical L report (seed and model);
+        empty under the seed-zero rule (seed 0, model_1)."""
+        if getattr(self, "campaign_seed", None) is None:
+            return {}
+        return {"expected_seed": self.canonical_seed(obligation_id),
+                "expected_model": self.l_model(obligation_id, state)}
+
     def _verify_evaluator(self, report, *, qualification=False, expected_seed=0,
                           expected_model="model_1_multimer_v3"):
         from ..af2_protocol import refilter_protocol
@@ -678,7 +714,8 @@ class TrancheController:
             request_identity['evaluation_policy_sha256'] = self.evaluation_policy.document()['sha256']
         return {"source_ref": ref.to_dict(), "molecule_key": identity["molecule_key"],
                 **({"design_key": record.bins["proton_design_key"]} if record.bins.get("proton_design_key") else {}),
-                **({"inline_evaluation_status": record.bins["inline_evaluation_status"]}
+                **({"inline_evaluation_status": record.bins["inline_evaluation_status"],
+                    "inline_canonical_primary": record.bins.get("canonical_primary") == "true"}
                    if record.bins.get("inline_evaluation_status") else {}),
                 "request_key": digest(request_identity), "ordinal": ordinal,
                 "native_final_emission_ordinal": record.bins.get("final_emission_ordinal"),
@@ -819,10 +856,14 @@ class TrancheController:
             attempt = len(obs["attempts"]) + 1
             source = state["batches"].get(obs["batch_id"], {}).get("approved_candidate") or None
             source_refs = candidate_hypothesis_refs(source) if source is not None else []
+            paired = state["batches"].get(obs["batch_id"], {}).get("admission_mode") == "paired_block"
+            model = self.l_model(oid, state) if paired else None
             candidates.append(ActionCandidate(candidate_id=f"tranche_L_{oid}_a{attempt}",
                 hypothesis_refs=list(source_refs), parent_result_id=obs["source_ref"]["local_id"],
                 method_family="structure_refilter", config_delta={"tranche_obligation_id": oid,
-                    "source_ref": dict(obs["source_ref"]), "request_key": obs["request_key"], "attempt": attempt},
+                    "source_ref": dict(obs["source_ref"]), "request_key": obs["request_key"], "attempt": attempt,
+                    # A paired arm's L runs its parent's L model (never shown to the LLMs).
+                    **({"af2_model": model} if model is not None and model != self.canonical_model(oid) else {})},
                 refilter_role="canonical_score_conversion"))
         return candidates
 
@@ -1140,9 +1181,7 @@ class TrancheController:
         seed = self.canonical_seed(candidate.config_delta["tranche_obligation_id"])
         try:
             # Seed-zero campaigns keep the one-argument call (the default expected seed 0, model_1).
-            self._verify_evaluator(report, **({"expected_seed": seed, "expected_model": self.canonical_model(
-                candidate.config_delta["tranche_obligation_id"])}
-                                              if getattr(self, "campaign_seed", None) is not None else {}))
+            self._verify_evaluator(report, **self.l_report_expectation(candidate.config_delta["tranche_obligation_id"]))
         except (ValueError, KeyError, TypeError) as exc:
             raise EvaluationFailure("evaluator_identity", str(exc)) from exc
         frozen = self.frozen_parent(candidate)
@@ -1256,11 +1295,30 @@ class TrancheController:
             return replace(record, bins=failed, metrics={k: v for k, v in record.metrics.items()
                                                          if k not in ("pLDDT", "iPAE", "binder_scRMSD", "ipTM")})
         strict = is_strict_success(record.metrics, policy=self.evaluation_policy.values)
+        primary = self._inline_primary(row)
         judged = {**mapped.bins, "molecule_key": row["molecule_key"], "observation_profile": self.observation_profile,
                   "evaluation_source": COMPLEXA_INLINE_SOURCE, "inline_evaluation_status": "complete",
                   "evaluation_status": "complete", "canonical_evaluation_class": "strict" if strict else "valid_nonstrict",
-                  "canonical_primary": "true", **record_binding(self.evaluation_policy)}
+                  "canonical_primary": str(primary).lower(), **record_binding(self.evaluation_policy)}
         return replace(record, bins=judged, artifacts=mapped.artifacts)
+
+    def _inline_primary(self, row) -> bool:
+        """Whether this Complexa final is its molecule's canonical primary, as the ledger will record it.
+
+        Primary unless the ledger already holds the molecule under another obligation, or a final
+        annotated earlier as the primary of the same molecule awaits admission (finals of one
+        launch are annotated before the launch's finals are admitted).
+        """
+        from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
+        state = self.ledger.read()
+        claim = state["claims"].get(row["molecule_key"])
+        if claim is not None:
+            return claim == digest([state["archive_id"], row["request_key"]])
+        with storage_write("archive read result_records.jsonl"):
+            return not any((r.bins or {}).get("molecule_key") == row["molecule_key"]
+                           and (r.bins or {}).get("evaluation_source") == COMPLEXA_INLINE_SOURCE
+                           and (r.bins or {}).get("canonical_primary") == "true"
+                           for r in self.archive.iter_records(ResultRecord, copy_records=False))
 
     def _settle_canary(self, slot, *, cumulative_gpu_h, final):
         if not final:

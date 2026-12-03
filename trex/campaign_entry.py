@@ -655,7 +655,8 @@ def official_default_problems(defn: Definition, family: str, receipt: dict) -> l
     return containment_problems(family, receipt.get("native_parameters") or {},
                                 budget_decisions=receipt.get("budget_decisions"),
                                 qualified_length=qualified, initial_length=initial_length,
-                                mcts_default=execution.complexa_mcts_initial_default)
+                                mcts_default=execution.complexa_mcts_initial_default,
+                                observation_profile=execution.canonical_observation_profile)
 
 
 def main_scope(defn: Definition) -> dict:
@@ -2744,9 +2745,12 @@ def method_receipt(args) -> int:
     if decisions:
         receipt["budget_decisions"] = decisions
     from .methods.official_defaults import view as official_view
-    if official_view(family, mcts_default=defn.campaign.execution.complexa_mcts_initial_default) is not None:
+    observation_profile = defn.campaign.execution.canonical_observation_profile
+    if official_view(family, mcts_default=defn.campaign.execution.complexa_mcts_initial_default,
+                     observation_profile=observation_profile) is not None:
         receipt["official_defaults"] = official_view(
-            family, mcts_default=defn.campaign.execution.complexa_mcts_initial_default)
+            family, mcts_default=defn.campaign.execution.complexa_mcts_initial_default,
+            observation_profile=observation_profile)
     problems = official_default_problems(defn, family, receipt) if defn.methods[family]["lane"] == "core" else []
     receipt["official_default_containment"] = {"status": "contained" if not problems else "not_contained",
                                                "problems": problems}

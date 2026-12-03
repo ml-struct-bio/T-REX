@@ -92,15 +92,10 @@ def objective_tm(run_dir) -> tuple[float, str]:
 
 
 def _historical_profile() -> str:
-    """The canonical observation profile of a run that records none: the env-unset default of
-    ``af2_protocol.selected_observation_profile`` (that module is pinned; nothing is re-stated)."""
-    from .af2_protocol import selected_observation_profile
-    ambient = os.environ.pop(PROFILE_ENV, None)
-    try:
-        return selected_observation_profile()
-    finally:
-        if ambient is not None:
-            os.environ[PROFILE_ENV] = ambient
+    """The canonical observation profile of a run that records none (an archive that predates an
+    explicit profile): ``campaign_profiles.unconfigured_observation_profile``, never the ambient env."""
+    from .campaign_profiles import unconfigured_observation_profile
+    return unconfigured_observation_profile()
 
 
 def archive_observation_profile(archive_root: Path) -> tuple[str, str]:

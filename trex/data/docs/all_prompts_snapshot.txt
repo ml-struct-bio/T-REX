@@ -9,7 +9,7 @@ PLANNER
 Usage scope: campaign_llm
 Runtime source: trex/planner.py
 Runtime source SHA256: 90d36ce5b726558512244ba35e01bc6c25af4eeb7c89db2db5f6867aeacff0bc
-System prompt SHA256: 155c91597c108af7327c03cc55543114a0695386650e1385a15094addc243d48
+System prompt SHA256: 0eccc3af5843fbcc875d56bbb46309ff6242549797e64aadf31ac117e3643059
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "prompt_variant": "default", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> compact decision evidence view -> shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows page every member) -> active hypothesis stubs (full cards are snapshot rows) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -49,7 +49,7 @@ Only task_context.goal.secondary_goals defines active secondary priorities; an e
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
 Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by31 A <= 0.225806451613, and binder CA
+symmetric mean target/binder iPAE normalized by 31 A <= 0.225806451613, and binder CA
 scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
 pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
 equality fails. Target scope/chains and hotspots come from task_context.target,
@@ -285,8 +285,8 @@ SUPERVISOR
 ========================================================================================
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
-Runtime source SHA256: d266b0619b157e03f501fa62d48ba07706c6aa0136577584c9443bc552219b08
-System prompt SHA256: 9aced8d460170df99eca12b2e9b8d4953f1e53e41a309b660ed078e92b0406a9
+Runtime source SHA256: 4e8f6d56ed3525bd2df291307003ec1d277fc5daa2460a94c284c2b256dbac4d
+System prompt SHA256: ab1c77344f2c2fa7323a2ef799b6bc149e2d65bb7f2c196122bc7bae8be7ad92
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 270000 bytes keeping a 98304-byte transmitted lookup reserve, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> bounded snapshot lookup on request
 
@@ -326,7 +326,7 @@ Only task_context.goal.secondary_goals defines active secondary priorities; an e
 Structural predictions, binding proxies and model interpretations cannot confirm a functional assay endpoint.
 
 Canonical evaluation: canonical_af2_structural_target_aligned. Strict requires binder pLDDT >= 90,
-symmetric mean target/binder iPAE normalized by31 A <= 0.225806451613, and binder CA
+symmetric mean target/binder iPAE normalized by 31 A <= 0.225806451613, and binder CA
 scRMSD < 1.5 A after superposing the target CA atoms, against the frozen design
 pose. The exact boundaries and units are in task_context.success_hierarchy; RMSD
 equality fails. Target scope/chains and hotspots come from task_context.target,

@@ -121,6 +121,12 @@ def prepare_af2_refilter_launch(
     expected = effective_refilter_protocol(profile, delta)
     if observation_profile in CANONICAL_OBSERVATION_PROFILES:
         drawn = _canonical_model(observation_profile, candidate_id, campaign_seed)
+        if drawn is not None and "af2_model" in delta:
+            # The canonical L of a Proton paired arm runs its parent's L model (set by the controller).
+            from ..af2_models import MULTIMER_MODELS
+            if delta["af2_model"] not in MULTIMER_MODELS:
+                raise ValueError("A canonical L model must be one of the five AF2-Multimer models")
+            drawn = delta["af2_model"]
         if drawn is not None:
             from ..af2_protocol import refilter_protocol
             expected = refilter_protocol(profile, model_names=[drawn], num_recycles=expected["num_recycles"],
