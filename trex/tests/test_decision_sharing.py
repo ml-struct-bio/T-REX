@@ -45,10 +45,6 @@ def sample():
                     "row": deepcopy(row), "source": "EvidenceSummary.route_ledger", "extra": None}}]}
 
 
-def item(body):
-    return body["evidence"]["execution_realization"]["work_records"]["entries"][0]
-
-
 def history(body, index=0):
     return body["candidates"][index]["recorded_setup_history"]
 
@@ -61,69 +57,20 @@ def assert_exact(left, right):
     assert json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
-def test_all_three_share_exactly_and_preserve_inputs_metadata_and_identities():
+def test_route_row_shares_exactly_and_preserves_inputs_metadata_and_identities():
     original = sample()
     before = deepcopy(original)
     shown, metadata = present(original)
     assert_exact(original, before)
-    assert metadata["changed"] and len(metadata["changes"]) == 4
+    assert metadata["changed"] and len(metadata["changes"]) == 1
     assert metadata["saved_transmitted_bytes"] == wire_size(original) - wire_size(shown) > 0
     assert SHARED in shown and shown[SHARED]["meaning"] == LEGEND
-    assert "semantics" not in shown["evidence"]["execution_realization"]["work_records"]["selection_by_family"]["complexa_beam"]
-    assert "configuration" not in item(shown)["failure"]["execution"]
-    assert item(shown)["failure"]["execution"]["launch_key"] == "failure-worker"
     assert "row" not in history(shown)
     assert history(shown)["row_ref"].startswith("input:evidence.route_ledger.routes.")
     assert "route_rows" not in shown[SHARED]
     assert_exact(expand(shown), before)
     assert_exact(shown, present(shown)[0])
     assert present(shown)[1]["changed"] is False
-    restored = expand(shown)
-    item(restored)["failure"]["execution"]["configuration"]["scope"] = "changed"
-    assert item(original)["configuration"]["value"]["scope"] == "recorded native overrides"
-    assert item(shown)["configuration"]["value"]["scope"] == "recorded native overrides"
-
-
-@pytest.mark.parametrize("other", [True, 1.0, None, "1", {"other": 1}])
-def test_numeric_types_missing_and_different_values_never_alias(other):
-    original = sample()
-    item(original)["configuration"]["value"]["typed"] = 1
-    item(original)["failure"]["execution"]["configuration"]["typed"] = other
-    shown, _ = present(original)
-    assert "configuration" in item(shown)["failure"]["execution"]
-    assert_exact(expand(shown), original)
-
-
-@pytest.mark.parametrize("which,status", [("native", "missing"), ("native", "invalid"),
-                                          ("failure", "missing"), ("failure", "conflicting")])
-def test_only_both_recorded_configurations_share(which, status):
-    original = sample()
-    if which == "native":
-        item(original)["configuration"]["status"] = status
-    else:
-        item(original)["failure"]["execution"]["configuration_status"] = status
-    shown, _ = present(original)
-    assert "configuration" in item(shown)["failure"]["execution"]
-    assert_exact(expand(shown), original)
-
-
-@pytest.mark.parametrize("value", [None, [], {}, False])
-def test_unknown_or_short_configuration_keeps_original_literal(value):
-    original = sample()
-    item(original)["configuration"]["value"] = deepcopy(value)
-    item(original)["failure"]["execution"]["configuration"] = deepcopy(value)
-    shown, _ = present(original)
-    assert "configuration" in item(shown)["failure"]["execution"]
-    assert_exact(expand(shown), original)
-
-
-def test_semantics_not_assumed_common_and_unknown_fields_are_preserved():
-    original = sample()
-    original["evidence"]["execution_realization"]["work_records"]["selection_by_family"]["other"] = {
-        "semantics": SEMANTICS + "Different scope.", "new_metadata": {"keep": None}}
-    shown, _ = present(original)
-    assert shown["evidence"]["execution_realization"]["work_records"]["selection_by_family"]["other"]["semantics"].endswith("Different scope.")
-    assert_exact(expand(shown), original)
 
 
 def test_same_candidate_routes_share_one_off_ledger_mapping():
@@ -141,7 +88,7 @@ def test_single_off_ledger_history_stays_inline():
     original = sample()
     original["evidence"]["route_ledger"]["routes"] = {}
     shown, _ = present(original)
-    assert "row" in history(shown) and "route_rows" not in shown[SHARED]
+    assert "row" in history(shown) and SHARED not in shown  # Nothing else is shared.
     assert_exact(expand(shown), original)
 
 
@@ -203,8 +150,6 @@ def test_column_reordering_and_retained_nonempty_operator_are_decoded_exactly():
 
 def test_punctuation_in_real_family_and_route_keys_roundtrips_without_eval():
     original = sample()
-    health = original["evidence"]["execution_realization"]["work_records"]["selection_by_family"]
-    health['family.with[brackets]"'] = health.pop("complexa_beam")
     routes = original["evidence"]["route_ledger"]["routes"]
     rid = 'route::dot.["quoted"]'
     routes[rid] = routes.pop("route::same")
@@ -214,15 +159,11 @@ def test_punctuation_in_real_family_and_route_keys_roundtrips_without_eval():
     assert_exact(expand(shown), original)
 
 
-@pytest.mark.parametrize("collision", ["shared", "semantics", "configuration", "route"])
+@pytest.mark.parametrize("collision", ["shared", "route"])
 def test_existing_reserved_fields_are_not_reinterpreted(collision):
     original = sample()
     if collision == "shared":
         original[SHARED] = {"historical": "unrelated"}
-    elif collision == "semantics":
-        original["evidence"]["execution_realization"]["work_records"]["selection_by_family"]["complexa_beam"]["semantics_ref"] = None
-    elif collision == "configuration":
-        item(original)["failure"]["execution"]["configuration_ref"] = "historical-reference"
     else:
         history(original)["row_ref"] = None
     shown, metadata = present(original)
@@ -234,7 +175,7 @@ def test_existing_reserved_fields_are_not_reinterpreted(collision):
 def test_empty_historical_fields_and_raw_lookup_data_never_acquire_sharing():
     original = sample()
     original["context_expansions"] = [{"row": {"decision_shared": {"meaning": LEGEND},
-        "semantics_ref": "unrelated", "recorded_setup_history": deepcopy(history(original))}}]
+        "recorded_setup_history": deepcopy(history(original))}}]
     original["candidates"].append({"candidate_id": "new", "recorded_setup_history": {"row": None}})
     original["evidence"]["execution_realization"].setdefault("by_family", {})["historical"] = {"recent_failures": []}
     shown, _ = present(original)
@@ -242,30 +183,10 @@ def test_empty_historical_fields_and_raw_lookup_data_never_acquire_sharing():
     assert_exact(expand(shown), original)
 
 
-def test_noop_when_legend_cost_outweighs_savings():
-    original = {"evidence": {"execution_realization": {"work_records": {"selection_by_family": {
-        "a": {"semantics": "word" * 50}, "b": {"semantics": "word" * 50}}}}}}
-    shown, metadata = present(original)
-    assert not metadata["changed"] and SHARED not in shown
-    assert_exact(shown, original)
-
-
-@pytest.mark.parametrize("mutation", ["missing_semantics", "conflicting_semantics", "foreign_config",
-                                      "conflicting_config", "unrecorded_config", "missing_route",
-                                      "foreign_route", "conflicting_row", "bad_path"])
+@pytest.mark.parametrize("mutation", ["missing_route", "foreign_route", "conflicting_row", "bad_path"])
 def test_generated_link_corruption_fails_instead_of_substituting_another_source(mutation):
     shown, _ = present(sample())
-    if mutation == "missing_semantics":
-        shown[SHARED]["execution_semantics"].clear()
-    elif mutation == "conflicting_semantics":
-        shown["evidence"]["execution_realization"]["work_records"]["selection_by_family"]["complexa_beam"]["semantics"] = "conflict"
-    elif mutation == "foreign_config":
-        item(shown)["failure"]["execution"]["configuration_ref"] = "input:evidence.route_ledger"
-    elif mutation == "conflicting_config":
-        item(shown)["failure"]["execution"]["configuration"] = {}
-    elif mutation == "unrecorded_config":
-        item(shown)["configuration"]["status"] = "missing"
-    elif mutation == "missing_route":
+    if mutation == "missing_route":
         shown["evidence"]["route_ledger"]["routes"].clear()
     elif mutation == "foreign_route":
         history(shown)["route_id"] = "other-route"

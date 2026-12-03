@@ -3,11 +3,11 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 import pytest
-from trex.execution.failure_evidence import failure_summary, compact_result_failure
+from trex.execution.failure_evidence import compact_result_failure
 from trex.methods.evidence import evaluation_feedback, bind_failure_refs
 from trex.identity import RecordRef, digest
 from trex.schemas import to_jsonable
-from trex.llm.decision_sharing import present, expand
+from trex.llm.decision_sharing import expand
 from trex.tests.fixtures.excluded_evaluations import record
 from trex.tests.fixtures.campaign_control import bridge, campaign  # noqa: F401  (rewrite alternative of (4)-35)
 
@@ -74,42 +74,6 @@ def test_exact_binding_never_substitutes_a_newer_or_other_failure(damage):
             digest("another") if damage == "hash" else "00000000-0000-0000-0000-000000000002")
     with pytest.raises(ValueError):
         bind_failure_refs(bound, entries([row]))
-
-
-def shared_body():
-    cfg = {"requested_config":{f"setting_{i}":i for i in range(30)},
-           "effective_config":{f"setting_{i}":i for i in range(30)}}
-    row = failed(config=cfg)
-    block = bind_failure_refs(evaluation_feedback([row]), entries([row]))
-    failure = failure_summary(row)
-    failure["detail_ref"] = entries([row])[0][0].to_dict()
-    return {"task_context":{"profile":"structural_campaign"},
-            "evidence":{"independent_evaluations":block,
-                "execution_realization":{"work_records":{"entries":[{"failure":failure}]}}}}
-
-
-def test_shared_same_raw_failure_has_one_displayed_facts_owner_and_exact_roundtrip():
-    body = shared_body()
-    before = deepcopy(body)
-    shown, meta = present(body)
-    example = shown["evidence"]["independent_evaluations"]["protocols"][0]["failures"]["examples"][0]
-    assert meta["changed"] and meta["saved_transmitted_bytes"] > 0
-    assert "failure_facts_ref" in example
-    assert not {"category","config","reason"} & example.keys()
-    assert expand(shown) == body == before
-    broken = deepcopy(shown)
-    broken["evidence"]["independent_evaluations"]["protocols"][0]["failures"]["examples"][0]["ref"]["row_sha256"] = digest("other")
-    with pytest.raises(ValueError):expand(broken)
-
-@pytest.mark.parametrize("damage", ["worker_ref", "config", "type"])
-def test_different_refs_or_fact_values_never_share(damage):
-    body = shared_body()
-    failure = body["evidence"]["execution_realization"]["work_records"]["entries"][0]["failure"]
-    if damage == "worker_ref":failure["detail_ref"]["row_sha256"] = digest("another-worker")
-    else:failure["execution"]["configuration"]["effective_config"]["setting_1"] = True if damage == "type" else 99
-    shown, _ = present(body)
-    assert "failure_facts_ref" not in shown["evidence"]["independent_evaluations"]["protocols"][0]["failures"]["examples"][0]
-    assert expand(shown) == body
 
 
 # REWRITE alternative of (4)-35: the same failure facts, now in the role's single sent input.

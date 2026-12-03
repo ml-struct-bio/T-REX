@@ -94,57 +94,6 @@ def _resolve(body, parts):
     return value
 
 
-def _families(body):
-    evidence = body.get("evidence")
-    execution = evidence.get("execution_realization") if isinstance(evidence, dict) else None
-    records = execution.get("work_records") if isinstance(execution, dict) else None
-    selections = records.get("selection_by_family") if isinstance(records, dict) else None
-    if isinstance(selections, dict):
-        for family, summary in selections.items():
-            if isinstance(summary, dict):
-                yield ("evidence", "execution_realization", "work_records", "selection_by_family", family), summary
-
-
-def _examples(body):
-    evidence = body.get("evidence") or {}
-    records = (evidence.get("execution_realization") or {}).get("work_records") or {}
-    for index, row in enumerate(records.get("entries", [])):
-        if isinstance(row, dict):
-            yield ("evidence", "execution_realization", "work_records", "entries", index), row
-
-
-def _summary_owners(body):
-    evidence = body.get("evidence")
-    if isinstance(evidence, dict):
-        yield ("evidence",), evidence
-
-
-def _independent_failure_examples(body):
-    for path, owner in _summary_owners(body):
-        block = owner.get("independent_evaluations") or {}
-        for i, group in enumerate(block.get("protocols", [])):
-            for j, example in enumerate((group.get("failures") or {}).get("examples", [])):
-                yield (*path, "independent_evaluations", "protocols", i, "failures", "examples", j), example
-
-
-def _work_failure_examples(body):
-    for path, owner in _summary_owners(body):
-        records = (owner.get("execution_realization") or {}).get("work_records") or {}
-        for index, row in enumerate(records.get("entries", [])):
-            failure = row.get("failure") if isinstance(row, dict) else None
-            if isinstance(failure, dict):
-                yield (*path, "execution_realization", "work_records", "entries", index, "failure"), failure
-
-
-def _shared_failure_facts(body, failure):
-    from ..execution.failure_evidence import compact_failure_facts
-    source = deepcopy(failure)
-    execution = source.get("execution") or {}
-    if "configuration_ref" in execution:
-        execution["configuration"] = deepcopy(_resolve(body, _parts(execution["configuration_ref"])))
-    return compact_failure_facts(source)
-
-
 def _histories(body):
     candidates = body.get("candidates")
     if isinstance(candidates, list):
@@ -174,15 +123,6 @@ def _ledger_row(body, route_id):
 def _reserved(body):
     if SHARED in body:
         return True
-    if any("semantics_ref" in summary for _, summary in _families(body)):
-        return True
-    for _, example in _examples(body):
-        failure = example.get("failure")
-        execution = failure.get("execution") if isinstance(failure, dict) else None
-        if isinstance(execution, dict) and "configuration_ref" in execution:
-            return True
-    if any("failure_facts_ref" in example for _, example in _independent_failure_examples(body)):
-        return True
     return any("row_ref" in history for _, history in _histories(body))
 
 
@@ -202,68 +142,6 @@ def present(body):
     if before is None:
         return out, metadata
     shared, changes = {"meaning": LEGEND}, []
-
-    # Common wording belongs to the displayed collection; each family keeps its facts.
-    repeated = {}
-    for path, summary in _families(out):
-        text = summary.get("semantics")
-        if isinstance(text, str) and text:
-            repeated.setdefault(text, []).append((path, summary))
-    for text, members in repeated.items():
-        if len(members) < 2:
-            continue
-        table = shared.get("execution_semantics", {})
-        key = f"s{len(table) + 1}"
-        source = _path((SHARED, "execution_semantics", key))
-        old_size = sum(_size({"semantics": text}) for _ in members)
-        new_size = sum(_size({"semantics_ref": source}) for _ in members) + _size({key: text})
-        if new_size >= old_size:
-            continue
-        shared.setdefault("execution_semantics", {})[key] = text
-        for path, summary in members:
-            del summary["semantics"]
-            summary["semantics_ref"] = source
-            changes.append({"path": _path((*path, "semantics")), "source": source})
-
-    # A failure may be from downstream AF2; equal values, never its worker label,
-    # decide whether its settings can reuse this example's native configuration.
-    for path, example in _examples(out):
-        configuration, failure = example.get("configuration"), example.get("failure")
-        execution = failure.get("execution") if isinstance(failure, dict) else None
-        if (not isinstance(configuration, dict) or configuration.get("status") != "recorded"
-                or not isinstance(execution, dict) or execution.get("configuration_status") != "recorded"):
-            continue
-        value, own = configuration.get("value"), execution.get("configuration")
-        signature = _json(value)
-        if (not isinstance(value, dict) or not isinstance(own, dict) or signature is None
-                or signature != _json(own)):
-            continue
-        source = _path((*path, "configuration", "value"))
-        if _size({"configuration_ref": source}) >= _size({"configuration": own}):
-            continue
-        del execution["configuration"]
-        execution["configuration_ref"] = source
-        changes.append({"path": _path((*path, "failure", "execution", "configuration")), "source": source})
-
-    # Reuse only facts from the same complete raw-result reference, not a same-ID retry.
-    for path, example in _independent_failure_examples(out):
-        reference = example.get("ref")
-        if not isinstance(reference, dict):
-            continue
-        for source_path, failure in _work_failure_examples(out):
-            if _json(reference) != _json(failure.get("detail_ref")):
-                continue
-            facts = _shared_failure_facts(out, failure)
-            if any(key not in example or _json(example[key]) != _json(value) for key, value in facts.items()):
-                continue
-            source = _path(source_path)
-            if _size({"failure_facts_ref": source}) >= _size(facts):
-                continue
-            for key in facts:
-                del example[key]
-            example["failure_facts_ref"] = source
-            changes.append({"path": _path(path), "source": source})
-            break
 
     # Exact candidate-bound route history can share a shown columnar row, or one
     # mapping when multiple candidates repeat a route missing from the shown ledger.
@@ -316,48 +194,8 @@ def expand(body):
     shared = out.get(SHARED) if isinstance(out, dict) else None
     if not isinstance(shared, dict) or shared.get("meaning") != LEGEND:
         return out
-    if set(shared) - {"meaning", "execution_semantics", "route_rows"}:
+    if set(shared) - {"meaning", "route_rows"}:
         raise ValueError("Unknown decision sharing table")
-    for _, summary in _families(out):
-        if "semantics_ref" not in summary:
-            continue
-        parts = _parts(summary["semantics_ref"])
-        if ("semantics" in summary or len(parts) != 3
-                or parts[:2] != [SHARED, "execution_semantics"]):
-            raise ValueError("Conflicting execution semantics source")
-        text = _resolve(out, parts)
-        if not isinstance(text, str):
-            raise ValueError("Invalid execution semantics source")
-        summary["semantics"] = text
-        del summary["semantics_ref"]
-    for path, example in _examples(out):
-        failure = example.get("failure")
-        execution = failure.get("execution") if isinstance(failure, dict) else None
-        if not isinstance(execution, dict) or "configuration_ref" not in execution:
-            continue
-        parts = _parts(execution["configuration_ref"])
-        configuration = example.get("configuration")
-        if ("configuration" in execution or parts != list((*path, "configuration", "value"))
-                or not isinstance(configuration, dict) or configuration.get("status") != "recorded"
-                or execution.get("configuration_status") != "recorded"):
-            raise ValueError("Conflicting failure configuration source")
-        value = _resolve(out, parts)
-        if not isinstance(value, dict) or _json(value) is None:
-            raise ValueError("Invalid failure configuration source")
-        execution["configuration"] = deepcopy(value)
-        del execution["configuration_ref"]
-    work_sources = {_path(path): failure for path, failure in _work_failure_examples(out)}
-    for _, example in _independent_failure_examples(out):
-        if "failure_facts_ref" not in example:
-            continue
-        source = example["failure_facts_ref"]
-        failure = work_sources.get(source) if isinstance(source, str) else None
-        if (failure is None or _json(example.get("ref")) != _json(failure.get("detail_ref"))
-                or any(key in example for key in ("category", "config", "reason"))):
-            raise ValueError("Conflicting independent failure facts source")
-        example.update(_shared_failure_facts(out, failure))
-        del example["failure_facts_ref"]
-
     for _, history in _histories(out):
         if "row_ref" not in history:
             continue
