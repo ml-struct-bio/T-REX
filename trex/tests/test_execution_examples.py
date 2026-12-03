@@ -180,3 +180,16 @@ def test_missing_classified_pool_does_not_certify_su():
     _, families = build(ORIGIN, original, None, {})
     ex = rows(families)["A"]
     assert ex["outcomes"]["owned_su"] is None and "su" not in ex["selected_for"]
+
+def test_clean_launch_with_an_accounting_only_tail_has_no_failure_and_keeps_its_cost():
+    # The controller's accounting tail of a clean completion: no artifacts, accounting_only, no failure category.
+    tail = replace(rec("T1", "A", cost=5.7e-5, accounting_only="1"), exit_status="no_artifacts", artifacts={})
+    raw = [rec("R1", "A", cost=.3), rec("R2", "A", cost=.4), tail]
+    _, _, families = run(raw)
+    ex = rows(families)["A"]
+    assert ex["failure"] is None
+    assert ex["outcomes"]["failure_records"] == 0
+    assert "failure" not in ex["selected_for"]
+    assert ex["outcomes"]["native_exit_status_counts"] == {"ok": 2, "no_artifacts": 1}
+    assert ex["costs"]["recorded_native_gpu_h"] == pytest.approx(.3 + .4 + 5.7e-5)
+    assert ex["costs"]["missing_cost_records"] == 0

@@ -842,7 +842,7 @@ def _core_evidence(out):
     core_collections = {"family_route_accounting", "invalid_final_health", "advisory_observation_summary",
                         "novelty_credit", "structural_label_conflicts", "route_ledger",
                         "execution_realization", "diagnostic_metric_table", "design_example_index",
-                        "family_comparison"}
+                        "family_comparison", "execution_failure_summary"}
     keep = {k: v for k, v in evidence.items() if not isinstance(v, (dict, list)) or k in core_collections}
     keep["full_summary_ref"] = (evidence.get("presentation") or {}).get("full_summary_ref")
     # The core drops ``presentation``, so carry the one line that says which denominator
@@ -1421,32 +1421,10 @@ def _pack_unshared(body, system_prompt, max_bytes, role=None):
                      + (f"; unclassified keys: {unclassified[:8]}" if unclassified else "") + ")")
 
 
-def _share_parent_facts(out, payload, receipt):
-    """Share parent facts after row selection; packers always inspect complete rows."""
-    if not _modern(out):
-        return out, payload, receipt
-    from .decision_sharing import expand, present
-    candidate, sharing = present(expand(out))
-    changes = [change for change in sharing.get("changes", [])
-               if change["source"].startswith("input:evidence.execution_realization.work_records.parents.")]
-    if not changes:
-        return out, payload, receipt
-    _restate_presentation(candidate, digest(out.get("task_context")))
-    size = _request_size(candidate)
-    if size >= receipt["request_bytes"]:
-        return out, payload, receipt
-    payload = encode(candidate)
-    return candidate, payload, {**receipt, "changed": True, "request_bytes": size,
-        "transmitted_sha256": digest(json.loads(payload)), "layout": layout(candidate, payload),
-        "parent_fact_sharing": {"changes": changes,
-            "saved_transmitted_bytes": receipt["request_bytes"] - size,
-            "meaning": "Exact parent facts shared only after row selection; validation restores both owning fields."}}
-
-
 def _pack(body, system_prompt, max_bytes, role=None):
     """Remove exact decision-value duplicates before budget selection."""
     from .decision_sharing import present
-    prepared, sharing = present(body, share_parents=False) if _modern(body) else (body, {})
+    prepared, sharing = present(body) if _modern(body) else (body, {})
     original_size = request_bytes(system_prompt, encode(body))
     prepared_size = request_bytes(system_prompt, encode(prepared))
     if not sharing or prepared_size >= original_size:
@@ -1460,7 +1438,7 @@ def _pack(body, system_prompt, max_bytes, role=None):
             "meaning": "Exact values shared before budget selection; canonical validation restores their owning fields."}}
     from ..context_profiles import uses_evidence_links
     if not uses_evidence_links(out.get("task_context") or {}):
-        return _share_parent_facts(out, payload, receipt)
+        return out, payload, receipt
     from .. import memory_presentation, row_presentation, goal_presentation
     for name, renderer in (("memory_text_sharing", memory_presentation),
                            ("row_bin_sharing", row_presentation),
@@ -1482,7 +1460,7 @@ def _pack(body, system_prompt, max_bytes, role=None):
                        name: {"profile": renderer.PROFILE, "changes": changes,
                            "saved_transmitted_bytes": saved,
                            "meaning": "Exact presentation sharing; per-record facts, identity and origin retained."}}
-    return _share_parent_facts(out, payload, receipt)
+    return out, payload, receipt
 
 
 def max_request_bytes_for(body) -> int:

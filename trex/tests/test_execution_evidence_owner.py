@@ -87,16 +87,17 @@ def test_raw_records_and_exact_summary_lookup_survive_both_roles_and_every_tier(
     adapter.archive.append(live_tick._archived_evidence(prepared))
     loaded=list(Archive(adapter.archive.root).iter_records(EvidenceSummary))[-1]
     assert loaded.execution_realization==prepared.execution_realization
+    assert expected["started"]==3 and "execution_examples" not in expected
+    assert any(r.get("outcomes") for r in source["row"]["execution_realization"]["work_records"]["entries"])
     for module in (planner,supervisor):
         body=json.loads(module.build_user_prompt(prepared,[],[]))
         for name,step in [("initial",lambda body:None),*STEPS]:
             step(body)
             assert "method_health" not in body["evidence"],name
-            execution=body["evidence"]["execution_realization"]["by_family"]["complexa_beam"]
-            assert execution["failure_categories"]=={"oom":1,"parser":1},name
-            assert execution["started"]==3,name
-            assert "execution_examples" not in execution,name
-            assert any(r.get("outcomes") for r in body["evidence"]["execution_realization"]["work_records"]["entries"]),name
+            # execution_realization is report-only; its failure summary carries the whole-run categories.
+            assert "execution_realization" not in body["evidence"],name
+            family=body["evidence"]["execution_failure_summary"]["families"]["complexa_beam"]
+            assert family["failure_categories"]=={"oom":1,"parser":1},name
             assert "family_route_accounting" in body["evidence"],name
     restored=list(Archive(adapter.archive.root).iter_records(ResultRecord))
     assert [to_jsonable(row) for row in restored[-len(data):]]==[to_jsonable(row) for row in data]

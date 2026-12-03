@@ -32,3 +32,83 @@ def with_runtime_diagnostics(execution, diagnostics, *, clear_families=()):
     if not entries and "by_family" not in (execution or {}):
         out.pop("by_family", None)
     return out
+
+
+#: Failed or stopped launches the compact failure summary lists (round-robin over families, each family's
+#: work records being its latest examples first).
+FAILURE_LINES = 8
+FAILURE_REASON_CHARS = 160
+FAILURE_COLUMNS = ("family", "outcome", "reason", "route_id", "native_gpu_h", "ref")
+NO_RESULT_STATES = frozenset({"failed", "dispatch_deferred", "started_completion_unknown", "dispatch_record_unavailable"})
+FAILURE_SUMMARY_MEANING = (
+    "Compact view of execution_realization (archived in summary_ref). families: whole-run failure_categories "
+    "(result-record counts; resource_limit and scientific_stop are controller stops), dispatch_failures "
+    "(dispatch_failed + parse_failed records) and dispatch_deferred counts, and lease_floor_gpu_h = [initial "
+    "default setting, same if refined] (advisory, never enforced). recent: up to the newest failed, stopped or "
+    "no-result launches among the selected work records, latest per family first; outcome = failure category "
+    "or no-result dispatch state (current work included); reason = first line of the recorded excerpt or system reason (clipped); route_id = "
+    "route_ledger route; native_gpu_h = that launch's recorded native GPU-h; ref = its result or receipt ref.")
+
+
+def _reason(text):
+    if not isinstance(text, str) or not text:
+        return None
+    return text.strip().splitlines()[0][:FAILURE_REASON_CHARS] if text.strip() else None
+
+
+def _failure_line(row):
+    failure = row.get("failure") if isinstance(row.get("failure"), dict) else None
+    events = row.get("dispatch_failures") if isinstance(row.get("dispatch_failures"), list) else []
+    if failure is not None:
+        outcome, reason = failure.get("category"), _reason(failure.get("excerpt"))
+        ref = failure.get("detail_ref") or row.get("detail_ref")
+    elif events:
+        outcome, reason, ref = "failed", _reason((events[-1] or {}).get("system_reason")), row.get("detail_ref")
+    elif row.get("state") in NO_RESULT_STATES:
+        outcome, reason, ref = row["state"], _reason(row.get("system_reason")), row.get("detail_ref")
+    else:
+        return None
+    costs = row.get("costs") if isinstance(row.get("costs"), dict) else {}
+    return [row.get("family"), outcome, reason, row.get("route_id"), costs.get("recorded_native_gpu_h"),
+            deepcopy(ref) if isinstance(ref, dict) else None]
+
+
+def failure_summary(execution, *, lines=FAILURE_LINES):
+    """Compact failure view of the execution summary; reads the same data, adds no statistic."""
+    execution = execution if isinstance(execution, dict) else {}
+    records = execution.get("work_records") if isinstance(execution.get("work_records"), dict) else {}
+    selection = records.get("selection_by_family") if isinstance(records.get("selection_by_family"), dict) else {}
+    families = {}
+    by_family = execution.get("by_family") if isinstance(execution.get("by_family"), dict) else {}
+    for family in dict.fromkeys([*by_family, *selection]):
+        row = by_family.get(family) if isinstance(by_family.get(family), dict) else {}
+        entry = {}
+        if row.get("failure_categories"):
+            entry["failure_categories"] = deepcopy(row["failure_categories"])
+        dispatch = (selection.get(family) or {}).get("dispatch_failure") or {}
+        if dispatch.get("available"):
+            entry["dispatch_failures"] = dispatch["available"]
+        if row.get("dispatch_deferred"):
+            entry["dispatch_deferred"] = row["dispatch_deferred"]
+        defaults = ((row.get("runtime_diagnostics") or {}).get("initial_defaults") or {})
+        if defaults.get("lease_floor_gpu_h") is not None:
+            entry["lease_floor_gpu_h"] = [defaults["lease_floor_gpu_h"], defaults.get("lease_floor_gpu_h_if_refined")]
+        if entry:
+            families[family] = entry
+    per_family = {}
+    for row in records.get("entries") or []:
+        line = _failure_line(row) if isinstance(row, dict) else None
+        if line is not None:
+            per_family.setdefault(line[0], []).append(line)
+    available = sum(len(v) for v in per_family.values())
+    recent, depth = [], 0
+    while len(recent) < min(lines, available):
+        for family_lines in per_family.values():
+            if depth < len(family_lines) and len(recent) < lines:
+                recent.append(family_lines[depth])
+        depth += 1
+    if not families and not recent:
+        return None
+    return {"families": families,
+            "recent": {"columns": list(FAILURE_COLUMNS), "rows": recent, "shown": len(recent), "available": available},
+            "meaning": FAILURE_SUMMARY_MEANING}

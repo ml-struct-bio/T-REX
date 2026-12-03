@@ -98,7 +98,9 @@ def build(origin, entries, results, spawning, *, counts=None, su_status="ok"):
         category = record.bins.get("failure_category")
         if category and category != "operator_interrupt":
             group["failures"].append(record)
-        elif not category and record.exit_status not in {"ok", "interrupted"}:
+        elif (not category and record.exit_status not in {"ok", "interrupted"}
+              and not record.bins.get("accounting_only")):
+            # A clean completion's accounting-only tail is a cost record, not a failure.
             group["failures"].append(record)
         classified = verified.get(rid)
         if classified is not None:

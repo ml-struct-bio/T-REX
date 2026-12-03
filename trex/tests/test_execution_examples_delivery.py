@@ -14,6 +14,7 @@ from trex.campaign_profiles import STRUCTURAL_BINDER_PROFILE
 from trex.decision_context import core_view, evidence_view, prompt_view
 from trex.evidence_reducer import _family_signals
 from trex.evaluation_policy import record_binding
+from trex.execution_diagnostics import failure_summary
 from trex.execution import campaign_runtime as runtime
 from trex.identity import digest
 from trex.llm.decision_sharing import expand as expand_decision_values
@@ -43,12 +44,12 @@ def offline(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", deny)
 
 
-def _assert_selected(body, expected):
+def _assert_selected(body, execution):
+    """execution_realization is report-only: the body carries only its failure summary."""
     assert "execution_examples" not in body["task_context"]
     restored = expand_decision_values(body)
-    assert restored["evidence"]["execution_realization"]["work_records"] == expected
-    assert all("execution_examples" not in row for row in
-               restored["evidence"]["execution_realization"].get("by_family", {}).values())
+    assert "execution_realization" not in restored["evidence"]
+    assert restored["evidence"]["execution_failure_summary"] == failure_summary(execution)
 
 
 def test_examples_preserve_execution_observations_and_separate_accounting(campaign, target_campaign):
@@ -62,9 +63,10 @@ def test_examples_preserve_execution_observations_and_separate_accounting(campai
     before = deepcopy(evidence)
     shown = evidence_view(evidence)
     assert "method_health" not in shown
-    assert shown["execution_realization"]["work_records"] == evidence.execution_realization["work_records"]
-    assert shown["execution_realization"]["by_family"][FAMILY]["failure_categories"] == {"oom": 2}
-    assert shown["execution_realization"]["by_family"]["complexa_beam"]["failure_categories"] == {"parser": 1}
+    assert "execution_realization" not in shown
+    families = shown["execution_failure_summary"]["families"]
+    assert families[FAMILY]["failure_categories"] == {"oom": 2}
+    assert families["complexa_beam"]["failure_categories"] == {"parser": 1}
     assert shown["family_route_accounting"][FAMILY]["owned_su"] == 3
     assert evidence == before
 
@@ -74,16 +76,16 @@ def test_execution_observations_survive_without_selected_examples(campaign, targ
     execution = deepcopy(evidence.execution_realization)
     execution.pop("work_records")
     raw = replace(evidence, execution_realization=execution)
-    shown = evidence_view(raw)["execution_realization"]["by_family"][FAMILY]
-    assert "execution_examples" not in shown
-    assert shown["failure_categories"] == {"oom": 2}
+    view = evidence_view(raw)
+    assert "execution_realization" not in view
+    assert view["execution_failure_summary"]["families"][FAMILY]["failure_categories"] == {"oom": 2}
 
 
 @pytest.mark.parametrize("role", ["planner", "supervisor"])
 def test_selection_survives_full_core_minimum_and_emergency(campaign, target_campaign, role):
     evidence = _evidence(campaign, target_campaign)
     original = deepcopy(evidence)
-    expected = evidence.execution_realization["work_records"]
+    expected = evidence.execution_realization
     body = {"task_context": prompt_view(evidence.task_context),
             "evidence": evidence_view(evidence)}
     _assert_selected(body, expected)
@@ -104,7 +106,7 @@ def test_six_family_disjoint_selection_size_and_pressure(campaign, target_campai
     families = ("complexa_best_of_n", "complexa_beam", "complexa_fk_steering",
                 "rfd4_proteina", "bindcraft2", FAMILY)
     evidence = _evidence(campaign, target_campaign, families=families, maximum=True)
-    expected = evidence.execution_realization["work_records"]
+    expected = evidence.execution_realization
     module = planner if role == "planner" else supervisor
     body = json.loads(module.build_user_prompt(evidence, [], []))
     _assert_selected(body, expected)
@@ -128,16 +130,6 @@ def test_six_family_disjoint_selection_size_and_pressure(campaign, target_campai
     }
     (tmp_path / "execution-example-input-size.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, sort_keys=True))
-
-
-def test_oversized_protected_example_causes_explicit_ceiling(campaign, target_campaign):
-    evidence = _evidence(campaign, target_campaign)
-    execution = deepcopy(evidence.execution_realization)
-    execution["work_records"]["entries"][0]["configuration"]["value"]["recorded_large_setting"] = "x" * 300000
-    evidence = replace(evidence, execution_realization=execution)
-    body = json.loads(planner.build_user_prompt(evidence, [], []))
-    with pytest.raises(ValueError, match="Mandatory context"):
-        pack_request(body, "Synthetic role system", max_bytes=270000, role="planner")
 
 
 @pytest.mark.parametrize("bridge", [STRUCTURAL_BINDER_PROFILE], indirect=True)
@@ -174,7 +166,7 @@ def test_archive_projection_reaches_actual_role_input(campaign, target_campaign,
     context = evidence.task_context
     sent, audit, output = _call_role(role, evidence, monkeypatch, tmp_path)
     selected = evidence.execution_realization["work_records"]
-    _assert_selected(sent, selected)
+    _assert_selected(sent, evidence.execution_realization)
     [example] = [row for row in selected["entries"] if row["family"] == FAMILY]
     assert example["outcomes"]["owned_su"] == 1
     assert {"recent", "failure", "su"} <= set(example["selected_for"])
@@ -212,7 +204,8 @@ def test_execution_receipt_revision_is_not_another_observation(campaign, target_
         "receipt-source-first", "receipt-source-second"}
 
 
-def test_only_verified_success_shows_native_launch_metadata_and_the_snapshot_keeps_it(campaign, target_campaign):
+def test_only_verified_success_shows_native_launch_metadata_and_the_snapshot_keeps_it(campaign, target_campaign,
+                                                                                     monkeypatch):
     adapter, evidence = campaign
     target_campaign(adapter.target.target_id)
     original = next(adapter.archive.iter_records(ResultRecord))
@@ -226,6 +219,11 @@ def test_only_verified_success_shows_native_launch_metadata_and_the_snapshot_kee
         return next(row for row in view["work_records"]["entries"]
                     if (row.get("execution") or {}).get("worker_launch_key") == "pageable-worker")
     source = example(evidence.execution_realization)
+    # The modern-reasoning view leaves execution_realization to the summary row; the
+    # target-frame view still shows it with the focused launch arguments.
+    assert "execution_realization" not in evidence_view(evidence)
+    monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", "target_frame_campaign")
+    monkeypatch.setenv("TREX_CANONICAL_OBSERVATION_PROFILE", "canonical_af2_target_aligned")
     view = evidence_view(evidence)
     sent = example(view["execution_realization"])
     assert sent["configuration"]["value"]["native_overrides_excerpt"] == args[1:3]

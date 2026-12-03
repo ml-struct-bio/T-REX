@@ -149,12 +149,15 @@ def test_single_evidence_owners_reach_both_roles_and_exact_lookup(ready_current_
     assert execution["mode_summary"]["dispatch_deferred_by_mode"]["explore"] == 1
     assert execution["mode_summary"]["dispatch_defer_reason_counts"] == {"OSError": 1}
     assert execution["recent_started"] == {"window_k": 4, "items": []}
-    assert set(shown["execution_realization"]) == {"work_records", "by_family"}
-    assert set(shown["execution_realization"]["by_family"][candidate.method_family]) <= {
-        "started", "failure_categories", "runtime_diagnostics"}
-    history = shown["execution_realization"]["work_records"]["entries"]
+    # execution_realization is report-only: the role sees the deferred dispatch in its failure summary.
+    assert "execution_realization" not in shown
+    summary = shown["execution_failure_summary"]
+    assert summary["families"][candidate.method_family]["dispatch_deferred"] == 1
+    history = execution["work_records"]["entries"]
     assert history[0]["state"] == "dispatch_deferred"
     assert history[0]["system_reason"] == dispatch.system_reason
+    assert [candidate.method_family, "dispatch_deferred", dispatch.system_reason, history[0]["route_id"],
+            None, None] in summary["recent"]["rows"]
     assert [raw[k] for k in ("recorded_gpu_h_total", "allocated_worker_gpu_h_total",
                              "charged_gpu_h_total")] == [5., 8., 10.]
     packed = packing.pack_request(body, "Single-owner evidence contract.",

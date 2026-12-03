@@ -21,6 +21,8 @@ from trex.tests.fixtures.target_neutral_campaign import target_campaign
 from trex.tests.fixtures.route_snapshot_consistency import _capture,_config
 from trex.tests.fixtures.dispatch_attempt_writers import _parse_fixture
 from trex.tests.fixtures.planner_reply import planner_reply
+from trex.evidence.route_ledger import candidate_route_id
+from trex.execution_diagnostics import FAILURE_COLUMNS,failure_summary
 
 REASONS=[None,'',False,0,'FileNotFoundError: backend executable unavailable','high_cost_inflight_cap: active=1']
 
@@ -101,6 +103,13 @@ def _frozen(adapter,context):
  return [{'ref':ref,'row':runtime.load_snapshot(adapter,context['snapshot_id']).resolve(runtime.RecordRef(**ref))}]
 
 
+def line(body,candidate,dispatch,state):
+ """The failure-summary line of this no-result dispatch (execution_realization itself is report-only)."""
+ recent=body['evidence']['execution_failure_summary']['recent']
+ assert recent['columns']==list(FAILURE_COLUMNS)
+ return [candidate.method_family,state,dispatch.system_reason,candidate_route_id(candidate),None,None] in recent['rows']
+
+
 def both(adapter,evidence):
  source,=_frozen(adapter,evidence.task_context)
  assert digest(source['row'])==source['ref']['row_sha256']
@@ -108,7 +117,9 @@ def both(adapter,evidence):
  assert source['row']['execution_realization']['work_records']==expected
  for role,module in [('planner',planner),('supervisor',supervisor)]:
   body=json.loads(module.build_user_prompt(evidence,[],[]))
-  assert body['evidence']['execution_realization']['work_records']==expected
+  # The frozen summary row keeps the whole history; the role view shows its compact failure summary.
+  assert 'execution_realization' not in body['evidence']
+  assert body['evidence']['execution_failure_summary']==failure_summary(evidence.execution_realization)
   assert 'dispatch_realization' not in body['evidence']
   assert 'work_records' not in body['evidence'] and 'execution_realization' not in body['task_context']
   assert not unclassified(body)
@@ -122,6 +133,7 @@ def test_actual_both_role_builders_and_source_share_exact_no_result_feedback(cam
  for role,body,history,source in both(adapter,evidence):
   row=next(r for r in history['entries'] if r.get('dispatch_id')==dispatch.dispatch_id);assert row['state']==expected
   assert row['system_reason']==dispatch.system_reason and row['requested_config']==candidate.config_delta
+  assert line(body,candidate,dispatch,expected)
   assert not any(r.parent_ids==[candidate.candidate_id] for r in adapter.archive.iter_records(__import__('trex.schemas',fromlist=['ResultRecord']).ResultRecord))
 
 
@@ -129,19 +141,22 @@ def test_actual_both_role_builders_and_source_share_exact_no_result_feedback(cam
 def test_actual_packing_and_emergency_preserve_whole_selected_feedback(campaign,target_campaign,role):
  adapter,evidence,candidate,dispatch=prepare(campaign,target_campaign)
  _,body,expected,_=next(item for item in both(adapter,evidence) if item[0]==role)
+ summary=deepcopy(body['evidence']['execution_failure_summary'])
+ assert line(body,candidate,dispatch,'failed')
  original=deepcopy(body)
  source_before=deepcopy(_frozen(adapter,evidence.task_context))
  packed=packing.pack_request(body,campaign_contract.system_prompt(role),role=role,max_bytes=270000)
  from trex.evidence_exposure import inventory
  assert inventory(packed)['inventory_valid']
- assert json.loads(packed['validation_payload'])['evidence']['execution_realization']['work_records']==expected
+ assert json.loads(packed['validation_payload'])['evidence']['execution_failure_summary']==summary
  body['task_context']=core_view(body['task_context'],supervisor=role=='supervisor')
  for stage in (packing._core_evidence,packing._core_minimum,packing._core_emergency):
   stage(body)
-  assert body['evidence']['execution_realization']['work_records']==expected
+  assert body['evidence']['execution_failure_summary']==summary
  assert body['task_context']['presentation']['emergency']
  assert _frozen(adapter,evidence.task_context)==source_before
- assert original['evidence']['execution_realization']['work_records']==expected
+ assert _frozen(adapter,evidence.task_context)[0]['row']['execution_realization']['work_records']==expected
+ assert original['evidence']['execution_failure_summary']==summary
 
 
 def test_refresh_rebuilds_current_feedback_but_old_snapshot_stays_exact(campaign,target_campaign):
@@ -160,6 +175,7 @@ def test_refresh_rebuilds_current_feedback_but_old_snapshot_stays_exact(campaign
  for role,body,history,source in both(adapter,refreshed):
   row=next(row for row in history['entries'] if row.get('candidate_id')==candidate.candidate_id)
   assert row['dispatch_id']==started.dispatch_id and row['system_reason']==started.system_reason
+  assert line(body,candidate,started,'started_completion_unknown')
   assert source['ref']['row_sha256']!=old_context['summary_ref']['row_sha256']
 
 
@@ -191,7 +207,9 @@ def test_live_tick_delivers_current_history_once_before_frozen_summary_source(ca
  archived=list(adapter.archive.iter_records(EvidenceSummary))[-1]
  for item in seen:
   expected=item['source']['execution_realization']['work_records']
-  assert item['body']['evidence']['execution_realization']['work_records']==expected
+  assert 'execution_realization' not in item['body']['evidence']
+  assert item['body']['evidence']['execution_failure_summary']==failure_summary(item['source']['execution_realization'])
+  assert line(item['body'],candidate,dispatch,'failed')
   row=next(r for r in expected['entries'] if r.get('candidate_id')==candidate.candidate_id)
   assert row['dispatch_id']==dispatch.dispatch_id and row['system_reason']==dispatch.system_reason
   assert archived.execution_realization['work_records']==expected
@@ -203,11 +221,12 @@ def test_actual_provider_boundary_receives_exact_feedback_once(campaign,target_c
  from trex.tests.fixtures.role_dialogue import reply
  from trex.llm.decision_sharing import expand
  adapter,evidence,candidate,dispatch=prepare(campaign,target_campaign)
- expected=deepcopy(evidence.execution_realization['work_records'])
+ expected=failure_summary(evidence.execution_realization)
  client=MagicMock()
  def respond(messages,**kwargs):
   shown=json.loads(messages[0]['content']);shown=expand(shown)
-  assert shown['evidence']['execution_realization']['work_records']==expected
+  assert 'execution_realization' not in shown['evidence']
+  assert shown['evidence']['execution_failure_summary']==expected and line(shown,candidate,dispatch,'failed')
   assert 'dispatch_realization' not in shown['evidence']
   value={'abstain':True,'confidence':.7,'rationale':'Offline no-result dispatch feedback fixture.'}
   if role=='planner':value=planner_reply(**value)
@@ -230,3 +249,4 @@ def test_single_use_source_iterators_do_not_lose_execution_or_config_facts(campa
  for role,body,history,source in both(adapter,evidence):
   row=next(r for r in history['entries'] if r.get('candidate_id')==candidate.candidate_id);assert row['candidate_id']==candidate.candidate_id
   assert row['dispatch_id']==dispatch.dispatch_id and row['system_reason']==dispatch.system_reason
+  assert line(body,candidate,dispatch,'failed')

@@ -149,8 +149,9 @@ def test_retired_top_level_cost_field_has_no_reader_or_stored_copy():
 
 @pytest.mark.parametrize('role', ['planner', 'supervisor'])
 def test_fields_on_final_packed_request(modern, monkeypatch, tmp_path, role):
-    """Both roles: the measured values (evidence) and the static formula (capability note) are transmitted
-    whole in the final packed request, which stays within the 270,000 B ceiling."""
+    """Both roles: the lease floors (failure summary) and the static formula (capability note) are
+    transmitted in the final packed request, which stays within the 270,000 B ceiling; the summary
+    keeps every measured value."""
     from trex import campaign_contract, planner, supervisor
     from trex.identity import digest
     from trex.llm.context_packing import pack_request
@@ -180,11 +181,20 @@ def test_fields_on_final_packed_request(modern, monkeypatch, tmp_path, role):
     assert len(text.encode()) <= 270000
     payload = json.loads(request['payload'])
     assert 'complexa_refinement_cost' not in payload['evidence']
-    expected = rc.by_family(cost)
-    shown = {family: payload['evidence']['execution_realization']['by_family'][family]['runtime_diagnostics'] for family in expected}
-    assert shown == json.loads(json.dumps(expected))
-    assert shown['complexa_beam']['refinement_s_per_final'][0]['median'] == 761.3
-    assert shown['complexa_beam']['meaning'] == rc.MEANING
-    assert 'lease_floor_gpu_h' in shown['complexa_beam']['initial_defaults']
+    expected = json.loads(json.dumps(rc.by_family(cost)))
+    # execution_realization is report-only: the summary keeps every measured value and the
+    # request carries each family's lease floor in the failure summary.
+    stored = {family: ev.execution_realization['by_family'][family]['runtime_diagnostics'] for family in expected}
+    assert json.loads(json.dumps(stored)) == expected
+    assert stored['complexa_beam']['refinement_s_per_final'][0]['median'] == 761.3
+    assert stored['complexa_beam']['meaning'] == rc.MEANING
+    assert 'execution_realization' not in payload['evidence']
+    floors = payload['evidence']['execution_failure_summary']['families']
+    for family, entry in expected.items():
+        defaults = entry.get('initial_defaults') or {}
+        if defaults.get('lease_floor_gpu_h') is not None:
+            assert floors[family]['lease_floor_gpu_h'] == [defaults['lease_floor_gpu_h'],
+                                                           defaults.get('lease_floor_gpu_h_if_refined')], family
+    assert 'lease_floor_gpu_h' in floors['complexa_beam']
     assert '"final_count_formula": "nsamples * beam_width"' in text or '"final_count_formula":"nsamples * beam_width"' in text
     assert 'nsamples * replicas' in text

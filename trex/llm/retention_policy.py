@@ -427,6 +427,10 @@ POLICY = (
           "One line per selected design (lifetime best, lifetime near-miss, recent pattern): exact result ref, "
           "generating family, selection ranks, the three strict metrics and the dominant deficit axis. Bounded "
           "by the selection limits.", notes="kept in the core"),
+    _keep("evidence.execution_failure_summary",
+          "Compact failure view of execution_realization: per-family failure categories, dispatch failure and "
+          "deferral counts, lease floors, and the newest failed/stopped/no-result launches with route and exact "
+          "ref. Bounded by the enabled families and FAILURE_LINES.", notes="kept in the core"),
     # Preserve whole-archive totals and the bounded union of execution examples.
     _keep("evidence.execution_realization",
           "Existing dispatch history and per-family recorded starts, whole-history failure categories, "

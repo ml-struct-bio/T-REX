@@ -297,8 +297,14 @@ def build_work_records(actions, dispatch_records, launches=(), *, selected_candi
                             if item.get("worker_launch_key") else {}),
                          "state": "source_unavailable", "requested_config": None})
             continue
+        from ..evidence.route_ledger import candidate_route_id
+        try:  # The route_ledger's requested-setup identity of this action (one owner).
+            route = candidate_route_id(action)
+        except (AttributeError, TypeError, ValueError):
+            route = None  # null = attribution unavailable, as in route_ledger
         row = {"candidate_id": action.candidate_id, "family": action.method_family,
                "requested_config": deepcopy(action.config_delta),
+               "route_id": route,
                "state": "selected_not_started" if action.candidate_id in selected else "proposed"}
         dispatch = dispatches.get(action.candidate_id)
         current_dispatch_id = current.get(action.candidate_id, {}).get("dispatch_id")

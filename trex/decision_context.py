@@ -109,9 +109,12 @@ RECENT_WINDOW_NAMES = tuple(new for _, new in RECENT_WINDOW_RENAMES + RECENT_WIN
 #: route table and decision_episode_memory the recent history; family aggregates stay in
 #: advisory_observation_summary and novelty_credit, and full single-design rows stay in the archive
 #: (diagnostic_metric_table and design_example_index are the view's compact forms).
+#: execution_realization (work records, per-family starts, failure categories and runtime
+#: diagnostics) stays in the EvidenceSummary; the view shows its compact execution_failure_summary,
+#: and input rows keep their own family and metrics.
 REPORT_ONLY_COLLECTIONS = ("route_values", "recent_ticks_history",
                            "diagnostic_metric_stats", "advisory_prediction_designs",
-                           "advisory_mouse_designs", "novelty_designs")
+                           "advisory_mouse_designs", "novelty_designs", "execution_realization")
 #: The modern-reasoning view's compact forms of ``diagnostic_metric_stats`` and ``design_examples``.
 DIAGNOSTIC_TABLE_MEANING = ("diagnostic_metric_stats as [p25_raw, median_raw, p75_raw], raw units, grouped by the "
                             "source_families (records each) they pool; n = records pooled; metric name = prefix + "
@@ -225,9 +228,14 @@ def evidence_view(evidence):
     # These collections have small, fixed method/metric domains.
     for key in ("invalid_final_health",):
         out[key] = raw.get(key, {})
+    # Five-block context: under the modern-reasoning view the single route table is
+    # route_ledger (with failure axes) and recent decisions are decision_episode_memory;
+    # these collections stay in the archive and the report.
+    report_only = tuple(key for key in REPORT_ONLY_COLLECTIONS if raw.get(key)) if modern else ()
     # One execution owner: preserve the existing selected history and the two
     # operational observations; actual starts keep their existing dispatch scope.
-    original_execution = raw.get("execution_realization") or {}
+    # Decided here, before packing shares parent facts, so a report-only owner is never a source.
+    original_execution = {} if "execution_realization" in report_only else (raw.get("execution_realization") or {})
     execution = {}
     history = original_execution.get("work_records")
     focused_arguments = False
@@ -245,6 +253,11 @@ def evidence_view(evidence):
         execution["by_family"] = by_family
     if execution:
         out["execution_realization"] = execution
+    if "execution_realization" in report_only:
+        from .execution_diagnostics import failure_summary
+        summary = failure_summary(raw.get("execution_realization"))
+        if summary:
+            out["execution_failure_summary"] = summary
     from .evidence.route_ledger import accounting_view
     from .evidence.route_views import family_accounting
     families = family_accounting(raw)
@@ -263,10 +276,6 @@ def evidence_view(evidence):
             out["run_su_per_recorded_gpu_h_total"] = raw.get("run_su_per_recorded_gpu_h_total")
     # Selected-design source records remain in the summary; the model view uses
     # the task_context.input_rows selection.
-    # Five-block context: under the modern-reasoning view the single route table is
-    # route_ledger (with failure axes) and recent decisions are decision_episode_memory;
-    # these collections stay in the archive and the report.
-    report_only = tuple(key for key in REPORT_ONLY_COLLECTIONS if raw.get(key)) if modern else ()
     for key in ("route_values", "recent_ticks_history"):
         if key not in report_only:
             if key == "route_values":
@@ -333,12 +342,13 @@ def evidence_view(evidence):
                                  "evidence = below_best (interval upper bound < best family's lower bound), measured "
                                  "(>= 1 SU), not_ruled_out (0 SU, interval still reaches the best family's lower bound, "
                                  "or never launched). A 0 from few evaluated designs is not evidence that a family is worse.",
+            **({} if "execution_realization" in report_only else {
             "execution_realization": "Recorded starts keep their existing non-chain dispatch scope. "
                              "Failure categories count whole-history raw-family failure records. "
                              "Current work_records retain the selected "
                              "recent/failure/SU union with recorded settings, outcomes, costs and exact sources "
                              "through packing. effective_config = explicit overrides (+ profile default), omitted keys run native defaults; "
-                             "unrecorded upstream changes are not reconstructed. Example costs exclude idle/allocation time.",
+                             "unrecorded upstream changes are not reconstructed. Example costs exclude idle/allocation time."}),
             **({} if modern else {"route_values": "advisory per-route SU accounting; reduced to counts under byte "
                                               "pressure"}),
             "invalid_final_health": "every archived native final of this run, broken out by rejection label and "

@@ -44,11 +44,14 @@ def test_parent_and_selected_child_are_shared_once_through_source_refresh_and_pa
     assert resolved['result_id']=='parent-R'
     body=json.loads(planner.build_user_prompt(evidence,[to_jsonable(hypothesis)],[])
         if role=='planner' else supervisor.build_user_prompt(evidence,[hypothesis],[]))
-    for name,step in packing.STEPS:
+    # execution_realization is report-only: the summary row above keeps parent and children;
+    # the parent's own input row keeps its family and is never a reference into the summary.
+    row=next(r for r in body['task_context']['input_rows'] if r.get('ref')==parent_ref)
+    assert row['family']==parent['family'] and 'parent_facts_ref' not in row
+    for name,step in [('initial',lambda body:None),*packing.STEPS]:
         step(body)
-        assert body['evidence']['execution_realization']['work_records']==original,name
+        assert 'execution_realization' not in body['evidence'],name
         assert 'execution_examples' not in body['task_context']
-        assert all('execution_examples' not in row for row in body['evidence']['execution_realization'].get('by_family',{}).values())
 
 
 def test_stale_parent_revision_is_explicitly_unavailable(ready_current_campaign):

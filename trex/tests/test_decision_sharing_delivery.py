@@ -3,7 +3,6 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 import socket
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -14,12 +13,10 @@ from trex.execution_examples import SEMANTICS
 from trex.identity import digest
 from trex.llm import context_packing as packing, decision_sharing
 from trex.reference_transport import AliasDialogue, restore_input
-from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.campaign_control import campaign, bridge
 from trex.tests.fixtures.execution_examples_delivery import FAMILY, _evidence
 from trex.tests.fixtures.parent_advisory_retention import advisory
 from trex.tests.fixtures.target_neutral_campaign import target_campaign
-from trex.tests.fixtures.planner_reply import planner_reply
 
 
 @pytest.fixture(autouse=True)
@@ -45,10 +42,6 @@ def prepared(campaign, target_campaign, *, aliases=False):
 def body_for(evidence, role):
     module = planner if role == "planner" else supervisor
     return json.loads(module.build_user_prompt(evidence, [], []))
-
-
-def shared_work_records(body):
-    return body["evidence"]["execution_realization"]["work_records"]
 
 
 def add_offscreen_candidate_history(body):
@@ -87,7 +80,7 @@ def add_offscreen_candidate_history(body):
 
 
 @pytest.mark.parametrize("role", ["planner", "supervisor"])
-def test_shared_packing_retains_parent_facts_exact_dependency_evidence_and_source_inventory(
+def test_shared_packing_retains_exact_dependency_evidence_and_source_inventory(
         campaign, target_campaign, role):
     evidence = prepared(campaign, target_campaign)
     context = deepcopy(evidence.task_context)
@@ -108,8 +101,8 @@ def test_shared_packing_retains_parent_facts_exact_dependency_evidence_and_sourc
     request = packing.pack_request(body, "Fixture system", max_bytes=270000, role=role)
     wire = json.loads(request["payload"])
     restored = json.loads(request["validation_payload"])
-    assert "decision_shared" in wire
-    assert shared_work_records(restored) == shared_work_records(before)
+    # execution_realization is report-only, so it is neither shown nor a sharing source.
+    assert "execution_realization" not in restored["evidence"]
     # (a) The block reaches the wire and the restored view exactly; its row names the exact frozen parent.
     assert wire[dep.KEY] == before[dep.KEY] and restored[dep.KEY] == before[dep.KEY]
     assert bundle["rows"][0]["ref"] == parent["ref"] and digest(frozen) == parent["ref"]["row_sha256"]
@@ -168,11 +161,11 @@ def test_alias_transport_of_shared_refs_preserves_both_views(campaign, target_ca
     assert encoded["reference_transport"]["manifest"]["canonical_effective_view_sha256"] == digest(canonical)
     # Actual shared paths remain valid citations. Controller restoration must not
     # remove the wire representation used for response citation validation.
-    response = {"evidence_refs": ["input:decision_shared.execution_semantics.s1"]}
+    response = {"evidence_refs": ["input:decision_shared.route_rows.r1.row"]}
     fixed, _, invalid = normalize_input_references(
         response, encoded["wire_validation_payload"], {"decision_shared", "input", "evidence"})
     assert not invalid
-    assert fixed["evidence_refs"] == ["decision_shared.execution_semantics.s1"]
+    assert fixed["evidence_refs"] == ["decision_shared.route_rows.r1.row"]
     restored_wire = decision_sharing.expand(actual)
     alias = AliasDialogue(context, role, call_id="unused").by_ref[digest(parent)]
     assert restored_wire["candidates"][0]["intent_contract"]["execution_parent_ref"] == alias
@@ -183,59 +176,21 @@ def test_exact_sharing_counts_before_mandatory_byte_rejection(campaign, target_c
     evidence = prepared(campaign, target_campaign)
     body = body_for(evidence, "planner")
     body["task_context"]["context_budget_kb"] = 10000
-    for example in body["evidence"]["execution_realization"]["work_records"]["entries"]:
-        if example["failure"] is not None:
-            config = {"effective_config": {"large_recorded_fixture": "x" * 25000}}
-            example["configuration"]["value"] = deepcopy(config)
-            example["failure"]["execution"]["configuration"] = deepcopy(config)
+    # Two candidates repeat one off-ledger route row; exact sharing keeps one copy.
+    add_offscreen_candidate_history(body)
+    for candidate in body["candidates"]:
+        candidate["recorded_setup_history"]["row"]["config"]["large_recorded_fixture"] = "x" * 40000
+    expected = deepcopy(body["candidates"][0]["recorded_setup_history"])
     wire, metadata = decision_sharing.present(body)
-    assert metadata
+    assert metadata["changed"] and "route_rows" in wire["decision_shared"]
     before_bytes = packing.request_bytes("Fixture system", packing.encode(body))
     after_bytes = packing.request_bytes("Fixture system", packing.encode(wire))
     assert after_bytes < before_bytes - 30000
     ceiling = (before_bytes + after_bytes) // 2
     request = packing.pack_request(body, "Fixture system", max_bytes=ceiling, role="planner")
     restored = json.loads(request["validation_payload"])
-    assert shared_work_records(restored) == shared_work_records(body)
+    assert [c["recorded_setup_history"] for c in restored["candidates"]] == [expected, expected]
     assert request["receipt"]["request_bytes"] <= ceiling
-
-
-@pytest.mark.parametrize("role", ["planner", "supervisor"])
-@pytest.mark.parametrize("aliases", [False, True])
-def test_actual_provider_receives_shared_view_with_exact_execution_facts(
-        campaign, target_campaign, monkeypatch, tmp_path, role, aliases):
-    evidence = prepared(campaign, target_campaign, aliases=aliases)
-    expected = deepcopy(evidence.execution_realization["work_records"])
-    client = MagicMock()
-    def respond(messages, **kwargs):
-        shown = json.loads(messages[0]["content"])
-        value = {"abstain": True, "confidence": .7, "rationale": "Offline presentation fixture"}
-        if role == "planner":
-            value = planner_reply(**value)
-        else:
-            value.update(candidate_decisions=[], actions=[],
-                         mode_mixture={"exploit": 0, "rescue": 0, "explore": 1})
-        if "reference_transport" in shown:
-            value["reference_view_id"] = shown["reference_transport"]["reference_view_id"]
-        return reply(value)
-    client.chat.side_effect = respond
-    monkeypatch.setenv("TREX_LLM_AUDIT_DIR", str(tmp_path / "shared-input"))
-    module = planner if role == "planner" else supervisor
-    monkeypatch.setattr(module, "create_client", lambda *args, **kwargs: client)
-    output = (planner.call_planner(evidence, [], [], tick_id_int=2) if role == "planner"
-              else supervisor.call_supervisor(evidence, [], []))
-    assert output.valid, output.fail_reason
-    assert client.chat.call_count == 1
-    sent = json.loads(client.chat.call_args.args[0][0]["content"])
-    assert "decision_shared" in sent
-    restored = decision_sharing.expand(sent)
-    assert shared_work_records(restored) == expected
-    exposure = output.usage["evidence_exposure"]
-    assert exposure["inventory_valid"], exposure["invalid_locations"]
-    if aliases:
-        assert exposure["reference_view_id"] == sent["reference_transport"]["reference_view_id"]
-    assert packing.request_bytes(client.chat.call_args.kwargs["system"],
-                                 client.chat.call_args.args[0][0]["content"]) <= 270000
 
 
 @pytest.mark.parametrize("route_source", ["offscreen", "ledger"])

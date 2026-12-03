@@ -174,7 +174,20 @@ def test_archived_stop_diagnostic_reaches_current_provider(
     assert hashlib.sha256(exact).hexdigest() == audit["sha256"]
     sent = json.loads(json.loads(exact)["messages"][0]["content"])
     from trex.llm.decision_sharing import expand
-    execution = expand(sent)["evidence"]["execution_realization"]
+    from trex.execution_diagnostics import FAILURE_COLUMNS
+    from trex.tests.test_dispatch_feedback_delivery import _frozen
+    shown = expand(sent)["evidence"]
+    # execution_realization is report-only: the provider sees its failure summary line,
+    # and the frozen summary row keeps the whole stop diagnostic.
+    assert "execution_realization" not in shown
+    summary = shown["execution_failure_summary"]
+    assert summary["families"]["proteinmpnn_redesign"]["failure_categories"] == {category: 1}
+    [line] = [dict(zip(FAILURE_COLUMNS, row)) for row in summary["recent"]["rows"]
+              if row[0] == "proteinmpnn_redesign"]
+    assert line["outcome"] == category and line["reason"] == f"Controller stop reason: {reason}"
+    assert line["ref"]["local_id"] == failure.result_id
+    [source] = _frozen(adapter, evidence.task_context)
+    execution = source["row"]["execution_realization"]
     health = execution["by_family"]["proteinmpnn_redesign"]
     assert health["failure_categories"] == {category: 1}
     [recent] = [example["failure"] for example in execution["work_records"]["entries"]

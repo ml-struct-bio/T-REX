@@ -24,7 +24,7 @@ from trex.execution.worker_accounting import append_charged_result
 from trex.identity import digest
 from trex.llm.context_limits import context_limits
 from trex.llm.decision_sharing import expand as expand_decision_values
-from trex.llm.context_packing import encode, request_bytes
+from trex.llm.context_packing import request_bytes
 from trex.output_parsers.native_ledger import LEDGER_FILENAME, LEDGER_SCHEMA
 from trex.schemas import DispatchRecord, EvidenceSummary, ResultRecord, to_jsonable
 from trex.tests.fixtures.controller_integration_failure_reproductions import record, slot_at
@@ -162,8 +162,23 @@ def test_stored_execution_scoped_failures_reach_both_roles(
     assert evidence.task_context["profile"] == "structural_campaign"
     sent, audit, output = _call_role(role, evidence, monkeypatch, tmp_path)
 
-    # Facts may share an exact source inside this wire input; audit/size checks keep sent unchanged.
-    execution = expand_decision_values(sent)["evidence"]["execution_realization"]
+    # execution_realization is report-only: the role sees each failure's category, first
+    # reason line and result ref in the failure summary; the frozen summary row keeps the rest.
+    from trex.execution_diagnostics import FAILURE_COLUMNS, FAILURE_REASON_CHARS
+    from trex.tests.test_dispatch_feedback_delivery import _frozen
+    view = expand_decision_values(sent)["evidence"]
+    assert "execution_realization" not in view
+    summary = view["execution_failure_summary"]
+    assert summary["families"]["proteinmpnn_redesign"]["failure_categories"] == {"oom": 1, "parser": 1}
+    lines = {line["ref"]["local_id"]: line for line in
+             (dict(zip(FAILURE_COLUMNS, row)) for row in summary["recent"]["rows"])
+             if line["family"] == "proteinmpnn_redesign"}
+    assert set(lines) == {row["result_id"] for row in stored_failures}
+    for row in stored_failures:
+        assert lines[row["result_id"]]["outcome"] == row["category"]
+        assert lines[row["result_id"]]["reason"] == row["excerpt"].strip().splitlines()[0][:FAILURE_REASON_CHARS]
+    [frozen] = _frozen(adapter, evidence.task_context)
+    execution = frozen["row"]["execution_realization"]
     health = execution["by_family"]["proteinmpnn_redesign"]
     assert health["failure_categories"] == {"oom": 1, "parser": 1}
     assert "recent_failures" not in health
@@ -211,19 +226,9 @@ def test_stored_execution_scoped_failures_reach_both_roles(
     sent_bytes = request_bytes(audit["system"], audit["messages"][0]["content"])
     ceiling = context_limits(evidence.task_context["profile"])["max_request_bytes"]
     assert sent_bytes <= ceiling
-    baseline = deepcopy(sent)
-    for example in baseline["evidence"]["execution_realization"]["work_records"]["entries"]:
-        item = example.get("failure")
-        if item is not None:
-            for key in ("execution", "native_diagnostics", "detail_ref", "result_sha256", "source_unavailable"):
-                item.pop(key, None)
-    same_encoding_bytes = request_bytes(audit["system"], encode(sent))
-    before_join_bytes = request_bytes(audit["system"], encode(baseline))
-    assert same_encoding_bytes > before_join_bytes
     (tmp_path / "failure-feedback-input-size.json").write_text(json.dumps({
         "role": role, "config_case": last_config,
         "sent_request_bytes": sent_bytes, "max_request_bytes": ceiling,
-        "joined_failure_fields_added_bytes": same_encoding_bytes - before_join_bytes,
         "packing_changed": output.usage["context_packing"].get("changed"),
         "scope": "Synthetic ordinary role input; not a retention-policy or throughput claim",
     }, indent=2))

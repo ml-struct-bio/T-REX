@@ -16,6 +16,7 @@ from trex.decision_context import core_view
 from trex.evidence import refinement_cost as rc
 from trex.execution import campaign_runtime as runtime
 from trex.execution.control_actions import refreshed_context
+from trex.execution_diagnostics import failure_summary
 from trex.execution.tranche_controller import TrancheController
 from trex.identity import RecordRef, digest
 from trex.llm import context_packing as packing
@@ -95,6 +96,23 @@ def _source(adapter, context):
     return {"ref": ref, "row": runtime.load_snapshot(adapter, context["snapshot_id"]).resolve(RecordRef(**ref))}
 
 
+def assert_view(evidence_body, evidence, expected):
+    """execution_realization is report-only: the role sees each family's lease floor in the failure
+    summary; the frozen summary row keeps every runtime diagnostic."""
+    assert "execution_realization" not in evidence_body
+    assert "complexa_refinement_cost" not in evidence_body
+    summary = evidence_body["execution_failure_summary"]
+    assert summary == failure_summary(to_jsonable(evidence)["execution_realization"])
+    floors = 0
+    for family, entry in expected.items():
+        defaults = entry.get("initial_defaults") or {}
+        if defaults.get("lease_floor_gpu_h") is not None:
+            floors += 1
+            assert summary["families"][family]["lease_floor_gpu_h"] == [
+                defaults["lease_floor_gpu_h"], defaults.get("lease_floor_gpu_h_if_refined")], family
+    assert floors
+
+
 def assert_source(adapter, evidence):
     expanded = _source(adapter, evidence.task_context)
     assert digest(expanded["row"]) == expanded["ref"]["row_sha256"]
@@ -132,9 +150,7 @@ def test_actual_initial_live_tick_both_roles_share_exact_frozen_diagnostics(deli
         assert expected["complexa_beam"]["refinement_s_per_final"][0]["median"] == 100.
         assert item["source"]["execution_realization"]["by_family"] == to_jsonable(item["evidence"])["execution_realization"]["by_family"]
         assert "complexa_refinement_cost" not in item["source"]
-        assert "complexa_refinement_cost" not in item["body"]["evidence"]
-        for family in expected:
-            assert item["body"]["evidence"]["execution_realization"]["by_family"][family]["runtime_diagnostics"] == expected[family]
+        assert_view(item["body"]["evidence"], item["evidence"], expected)
     archived = list(adapter.archive.iter_records(EvidenceSummary))[-1]
     assert diagnostics(archived) == diagnostics(seen[-1]["evidence"])
     assert {name: (adapter.archive.root / "evidence_snapshots" / name).read_bytes() for name in before} == before
@@ -165,9 +181,7 @@ def test_both_roles_keep_all_diagnostic_facts_through_every_packing_tier(deliver
     body = json.loads(module.build_user_prompt(evidence, [], []))
     original = deepcopy(body)
     def check():
-        assert "complexa_refinement_cost" not in body["evidence"]
-        for family in expected:
-            assert body["evidence"]["execution_realization"]["by_family"][family]["runtime_diagnostics"] == expected[family]
+        assert_view(body["evidence"], evidence, expected)
     check()
     assert "method_health" not in body["evidence"]
     check()
@@ -179,9 +193,7 @@ def test_both_roles_keep_all_diagnostic_facts_through_every_packing_tier(deliver
     packed = packing.pack_request(original, campaign_contract.system_prompt(role), role=role, max_bytes=270000)
     assert packed["receipt"]["request_bytes"] <= 270000
     assert packed["evidence_exposure"]["inventory_valid"]
-    wire = json.loads(packed["validation_payload"])
-    for family in expected:
-        assert wire["evidence"]["execution_realization"]["by_family"][family]["runtime_diagnostics"] == expected[family]
+    assert_view(json.loads(packed["validation_payload"])["evidence"], evidence, expected)
     assert_source(adapter, evidence)
 
 

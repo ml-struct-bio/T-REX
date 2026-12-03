@@ -101,7 +101,7 @@ def test_relative_route_join_is_scoped_to_the_decision_candidate(monkeypatch, ow
 @pytest.mark.parametrize('field,valid', [
     ('elapsed_wall_h', True),
     ('route_ledger', True),
-    ('execution_realization', True),
+    ('execution_realization', False),  # report-only in the modern-reasoning view
     ('state_label', False),
     ('route_ledger.nonexistent', False),
 ])

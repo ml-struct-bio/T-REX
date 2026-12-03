@@ -6,7 +6,7 @@ namespace so a valid scientific citation cannot pass one stage and fail another.
 """
 
 from __future__ import annotations
-from .campaign_profiles import GOAL_PROFILES
+from .campaign_profiles import GOAL_PROFILES, modern_reasoning
 
 import copy
 import json
@@ -405,7 +405,6 @@ EVIDENCE_REF_PREFIXES = {
     "diagnostic_metric_stats",
     "refilter_role_health",
     "design_examples",
-    "execution_realization",
     "joint_patterns",
     "family_route_accounting",
     "family_comparison",
@@ -470,6 +469,18 @@ EVIDENCE_REF_PREFIXES = {
     "hypothesis_refs",
     "hypothesis_ids",
 }
+
+
+#: Citable only where the view shows it (target_frame_campaign). The modern-reasoning view
+#: keeps execution_realization report-only and shows execution_failure_summary instead.
+TARGET_FRAME_EVIDENCE_REF_PREFIXES = frozenset({"execution_realization"})
+
+
+def evidence_ref_prefixes() -> set[str]:
+    """The citable summary names of the current campaign profile."""
+    if modern_reasoning():
+        return set(EVIDENCE_REF_PREFIXES)
+    return EVIDENCE_REF_PREFIXES | TARGET_FRAME_EVIDENCE_REF_PREFIXES
 
 
 # Compact namespace citations are summary references, not concrete result IDs.
@@ -582,7 +593,8 @@ def accepting_form(ref: object, allowed_refs: set[str]) -> str | None:
     if not isinstance(ref, str) or not ref.strip():
         return None
     ref = ref.strip()
-    if ref in allowed_refs or ref in EVIDENCE_REF_PREFIXES:
+    citable = evidence_ref_prefixes()
+    if ref in allowed_refs or ref in citable:
         return "exact"
     canonical = canonical_typed_ref_key(ref)
     if canonical is not None:
@@ -595,7 +607,7 @@ def accepting_form(ref: object, allowed_refs: set[str]) -> str | None:
             return "source_scoped"
     if "=" in ref:
         key = ref.split("=", 1)[0].strip()
-        if key in allowed_refs or key in EVIDENCE_REF_PREFIXES:
+        if key in allowed_refs or key in citable:
             return "key_value"
 
     for prefix in ("result_id", "result"):
@@ -611,15 +623,15 @@ def accepting_form(ref: object, allowed_refs: set[str]) -> str | None:
         if ref.startswith(prefix + "::") or ref.startswith(prefix + ":"):
             return "exemplar"
 
-    namespace_prefixes = COMPACT_NAMESPACE_PREFIXES & (set(EVIDENCE_REF_PREFIXES) | set(allowed_refs))
+    namespace_prefixes = COMPACT_NAMESPACE_PREFIXES & (citable | set(allowed_refs))
     if any(ref.startswith(prefix + "::") or ref.startswith(prefix + ":") for prefix in namespace_prefixes):
         return "compact_namespace"
 
-    underscore_prefixes = COMPACT_UNDERSCORE_PREFIXES & (set(EVIDENCE_REF_PREFIXES) | set(allowed_refs))
+    underscore_prefixes = COMPACT_UNDERSCORE_PREFIXES & (citable | set(allowed_refs))
     if any(ref.startswith(prefix + "_") for prefix in underscore_prefixes):
         return "compact_namespace"
 
-    prefixes = set(EVIDENCE_REF_PREFIXES) | set(allowed_refs)
+    prefixes = citable | set(allowed_refs)
     return "path" if any(
         ref.startswith(prefix + ".")
         or ref.startswith(prefix + "[")

@@ -86,10 +86,10 @@ def test_current_rows_survive_archive_source_refresh_and_all_packing(ready_curre
     body=json.loads(planner.build_user_prompt(fresh,[to_jsonable(hypothesis)],[])
         if role=='planner' else supervisor.build_user_prompt(fresh,[hypothesis],[]))
     assert 'pending_family_load' not in body['evidence']
-    assert 'configuration_history' not in body['evidence']['execution_realization']
-    for name,step in packing.STEPS:
+    # execution_realization is report-only: the current rows stay in the summary row bound by summary_ref.
+    for name,step in [('initial',lambda body:None),*packing.STEPS]:
         step(body)
-        assert body['evidence']['execution_realization']['work_records']==expected,name
+        assert 'execution_realization' not in body['evidence'],name
         assert body['task_context']['summary_ref']==reference
         assert body['task_context']['idle_worker_gpus']==0,name
 

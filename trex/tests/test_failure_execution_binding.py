@@ -61,9 +61,15 @@ def test_one_parser_failed_worker_keeps_both_dispatches_and_one_cost_through_del
     source=runtime.load_snapshot(adapter,fresh.task_context['snapshot_id']).resolve(runtime.RecordRef(**fresh.task_context['summary_ref']))
     assert source['execution_realization']['work_records']==records
     body=json.loads(planner.build_user_prompt(fresh,[to_jsonable(hypothesis)],[]) if role=='planner' else supervisor.build_user_prompt(fresh,[hypothesis],[]))
-    for name,step in packing.STEPS:
+    # execution_realization is report-only: the role sees one parser line with the one recorded cost.
+    excerpt=(row['failure'].get('excerpt') or '').strip()
+    line=[row['family'],'parser',excerpt.splitlines()[0] if excerpt else None,row['route_id'],.1,row['failure']['detail_ref']]
+    for name,step in [('initial',lambda body:None),*packing.STEPS]:
         step(body)
-        assert body['evidence']['execution_realization']['work_records']==records,name
+        assert 'execution_realization' not in body['evidence'],name
+        summary=body['evidence']['execution_failure_summary']
+        assert summary['families'][row['family']]['dispatch_failures']==1,name
+        assert summary['recent']['rows']==[line],name
     assert [to_jsonable(r) for r in adapter.archive.iter_records(DispatchRecord)]==original
 
 
@@ -116,32 +122,6 @@ def test_optional_config_binding_failure_preserves_worker_receipt(ready_current_
     observe_worker(slot,now=slot.launched_at)
     receipt=json.loads((slot.out_dir/'trex_worker_state.json').read_text())
     assert receipt['worker_launch_key']==launch_key(slot) and receipt['dispatch_record']['dispatch_id']=='D-start'
-
-
-@pytest.mark.parametrize('role',['planner','supervisor'])
-def test_parent_sharing_keeps_facts_after_all_compression_steps(ready_current_campaign,role):
-    from trex.tests.fixtures.selected_work_parent_delivery import add_parent_run
-    adapter,_,hypothesis,_=ready_current_campaign
-    evidence,parent_ref,_,_,_=add_parent_run(ready_current_campaign,children=2,current=True)
-    body=json.loads(planner.build_user_prompt(evidence,[to_jsonable(hypothesis)],[]) if role=='planner' else supervisor.build_user_prompt(evidence,[hypothesis],[]))
-    # Explicitly synthetic measurements qualify transport only, not native metrics.
-    metrics={'pLDDT':95.123456789,'iPAE':.16789012345,'binder_scRMSD':1.0123456789,'ipTM':.80123456789}
-    parent=next(iter(body['evidence']['execution_realization']['work_records']['parents'].values()))
-    parent['metrics']=metrics
-    row=next(r for r in body['task_context']['input_rows'] if r['ref']==parent_ref)
-    row['metrics']=deepcopy(metrics)
-    request=packing.pack_request(body,'Offline role transport fixture',role=role)
-    assert request['receipt'].get('parent_fact_sharing')
-    assert request['receipt']['parent_fact_sharing']['saved_transmitted_bytes']>0
-    restored=json.loads(request['validation_payload'])
-    assert next(r for r in restored['task_context']['input_rows'] if r['ref']==parent_ref)['metrics']==metrics
-    for name,step in packing.STEPS:
-        step(body)
-        request=packing.pack_request(body,'Offline role transport fixture',role=role)
-        restored=json.loads(request['validation_payload'])
-        assert next(iter(restored['evidence']['execution_realization']['work_records']['parents'].values()))['metrics']==metrics,name
-        for r in restored['task_context'].get('input_rows',[]):
-            if r.get('ref')==parent_ref and 'metrics' in r:assert r['metrics']==metrics,name
 
 
 def test_dispatch_only_failure_keeps_exact_start_and_terminal_links(ready_current_campaign,tmp_path):

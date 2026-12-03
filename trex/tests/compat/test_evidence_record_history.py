@@ -195,7 +195,10 @@ def test_current_tick_never_selects_panel_and_preserves_result_role_sources(camp
   for capture in seen:
    assert not RETIRED.intersection(capture['source'])
    assert not RETIRED.intersection(capture['body']['evidence'])
-   assert 'execution_realization' in capture['body']['evidence']
+   # execution_realization is report-only: the summary row keeps it; the view names it.
+   assert 'execution_realization' not in capture['body']['evidence']
+   assert 'execution_realization' in capture['body']['evidence']['presentation']['report_only_collections']
+   assert 'execution_realization' in capture['source']
    assert 'route_ledger' in capture['body']['evidence']
    assert 'run_su_count' in capture['body']['evidence']
    # Each exact original result source remains independently reachable.

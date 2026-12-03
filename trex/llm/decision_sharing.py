@@ -145,24 +145,6 @@ def _shared_failure_facts(body, failure):
     return compact_failure_facts(source)
 
 
-PARENT_FACTS = ("family", "metrics")
-
-
-def _parent_rows(body):
-    from ..identity import digest
-    context = body.get("task_context") or {}
-    records = ((body.get("evidence") or {}).get("execution_realization") or {}).get("work_records") or {}
-    parents = records.get("parents") or {}
-    for index, row in enumerate(context.get("input_rows") or []):
-        if not isinstance(row, dict) or not isinstance(row.get("ref"), dict):
-            continue
-        key = digest(row["ref"])
-        parent = parents.get(key)
-        if (isinstance(parent, dict) and parent.get("status") == "recorded"
-                and _json(parent.get("ref")) == _json(row["ref"])):
-            yield ("task_context", "input_rows", index), row, key, parent
-
-
 def _histories(body):
     candidates = body.get("candidates")
     if isinstance(candidates, list):
@@ -192,9 +174,6 @@ def _ledger_row(body, route_id):
 def _reserved(body):
     if SHARED in body:
         return True
-    if any(isinstance(row, dict) and "parent_facts_ref" in row
-           for row in (body.get("task_context") or {}).get("input_rows", [])):
-        return True
     if any("semantics_ref" in summary for _, summary in _families(body)):
         return True
     for _, example in _examples(body):
@@ -207,7 +186,7 @@ def _reserved(body):
     return any("row_ref" in history for _, history in _histories(body))
 
 
-def present(body, *, share_parents=True):
+def present(body):
     """Return a private wire view and metadata, sharing only exact duplicates.
 
     The caller owns profile gating. Historical similarly named fields stay intact.
@@ -285,19 +264,6 @@ def present(body, *, share_parents=True):
             example["failure_facts_ref"] = source
             changes.append({"path": _path(path), "source": source})
             break
-
-    if share_parents:
-        # Exact parent facts have one displayed owner; all distinct input-row fields stay.
-        for path, row, key, parent in _parent_rows(out):
-            if not all(field in row and field in parent and _json(row[field]) is not None
-                       and _json(row[field]) == _json(parent[field]) for field in PARENT_FACTS):
-                continue
-            if _size({"parent_facts_ref": key}) >= _size({field: row[field] for field in PARENT_FACTS}):
-                continue  # A reference must not cost more than the facts it replaces.
-            for field in PARENT_FACTS:
-                del row[field]
-            row["parent_facts_ref"] = key
-            changes.append({"path": _path(path), "source": _path(("evidence", "execution_realization", "work_records", "parents", key))})
 
     # Exact candidate-bound route history can share a shown columnar row, or one
     # mapping when multiple candidates repeat a route missing from the shown ledger.
@@ -391,24 +357,6 @@ def expand(body):
             raise ValueError("Conflicting independent failure facts source")
         example.update(_shared_failure_facts(out, failure))
         del example["failure_facts_ref"]
-    # Resolve only our generated parent markers, using the same exact RecordRef.
-    context = out.get("task_context") or {}
-    records = ((out.get("evidence") or {}).get("execution_realization") or {}).get("work_records") or {}
-    parents = records.get("parents") or {}
-    from ..identity import digest
-    for row in context.get("input_rows") or []:
-        if not isinstance(row, dict) or "parent_facts_ref" not in row:
-            continue
-        key = row["parent_facts_ref"]
-        parent = parents.get(key) if isinstance(key, str) else None
-        if (not isinstance(row.get("ref"), dict) or digest(row["ref"]) != key
-                or not isinstance(parent, dict) or parent.get("status") != "recorded"
-                or _json(row["ref"]) != _json(parent.get("ref"))
-                or any(field in row or field not in parent for field in PARENT_FACTS)):
-            raise ValueError("Conflicting parent facts source")
-        for field in PARENT_FACTS:
-            row[field] = deepcopy(parent[field])
-        del row["parent_facts_ref"]
 
     for _, history in _histories(out):
         if "row_ref" not in history:
