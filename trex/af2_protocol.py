@@ -3,6 +3,7 @@ from __future__ import annotations
 from .campaign_profiles import (BINDER_ALIGNED_PROFILES, CANONICAL_OBSERVATION_PROFILES,
                                 goal_profile, observation_for_goal)
 from .execution.artifact_paths import progress_artifact
+from .identity import StorageWriteError, transient_failure
 
 
 import hashlib
@@ -101,7 +102,9 @@ def _receipt_index(directory):
         for file_name, entry in entries.items():
             stat = entry.stat()
             signatures[file_name] = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
-    except OSError:
+    except OSError as exc:
+        if transient_failure(exc):  # retried by the next pass, never "no receipt"
+            raise StorageWriteError(f"list {directory}: {type(exc).__name__}: {exc}") from exc
         return {}
     name = str(directory)
     cached = _RECEIPT_INDEX.get(name)
@@ -119,8 +122,10 @@ def _receipt_index(directory):
             if signature[1] <= 65536:
                 try:
                     receipt = json.loads(path.read_text())
-                except OSError:
-                    unread = True  # a read error may be transient: this index is not cached
+                except OSError as exc:
+                    if transient_failure(exc):  # retried by the next pass, never "no receipt"
+                        raise StorageWriteError(f"read {path}: {type(exc).__name__}: {exc}") from exc
+                    unread = True  # a vanished or unreadable receipt: this index is not cached
                 except ValueError:
                     receipt = None
         files[file_name] = (signature, receipt)
@@ -240,6 +245,8 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
                     receipt, slot, refilter_protocol("af2_refold", model_names=["model_1_multimer_v3"],
                                                      num_recycles=3, use_initial_guess=True))):
                 receipt = None
+    except StorageWriteError:
+        raise  # a transient receipt read is retried, never a row without its receipt
     except (OSError, ValueError, TypeError):
         receipt = None
     bins, metrics, artifacts = dict(result.bins), dict(result.metrics), dict(result.artifacts)

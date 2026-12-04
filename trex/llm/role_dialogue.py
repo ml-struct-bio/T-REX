@@ -206,6 +206,8 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
     usage["role_cycle_deadline_monotonic"] = cycle["deadline"]
     for index in range(REDECISIONS + 1):
         remaining = cycle["deadline"] - time.monotonic()
+        if recover and pending_decision is not None and lease is not None:
+            remaining = min(remaining, lease - time.time())  # a re-ask past the lease bound is not packed
         if remaining <= 0:
             if pending_decision is not None:
                 # The old decision never sees the enrichment. Keep only its

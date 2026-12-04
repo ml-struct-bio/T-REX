@@ -156,9 +156,11 @@ base commit. The Complexa overlay records AF2 evaluation events, checkpoints and
 receipt, the predicted binder Cα coordinates in `src/proteinfoundation/` (see the patch
 table in the [README](../README.md)); Complexa's reward and search are unchanged.
 
-Revision preflight (`--verify-backend-revisions`) compares these files with the
+Revision preflight compares these files with the
 reviewed hashes in [campaign_stack.json](../config/reproducibility/campaign_stack.json),
-so it fails until the overlays are applied. Apply them last: `trex setup` and
+so it fails until the overlays are applied. `trex prepare`, `trex preflight` and
+`trex design` (except `--dry-run`) always run it; `trex-validate` runs it with
+`--verify-backend-revisions`. Apply them last: `trex setup` and
 `scripts/setup_complexa_env.py` refuse a Complexa checkout with tracked changes other
 than the dependency patch, and `trex setup` refuses a BindCraft checkout whose tracked
 diff is not the production patch. The PXDesign plugin's PXDesignBench overlay is

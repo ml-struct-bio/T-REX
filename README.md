@@ -177,8 +177,8 @@ python -m trex.runtime_overlays proteina_complexa external/Proteina-Complexa
 The last command applies the reviewed runtime overlay to the Complexa checkout (it
 records AF2 evaluation events and checkpoints; see the
 [patch table](#third-party-tools-and-licences)) and prints `applied`, or
-`already_applied` if it was applied before. `trex setup` does not apply it, and a
-campaign does not check for it at launch, so run it once after `trex setup` has
+`already_applied` if it was applied before. `trex setup` does not apply it, and
+`trex prepare` and a `trex design` launch refuse a checkout without it, so run it once after `trex setup` has
 finished. Apply it last: once it is applied, a rerun of `trex setup` stops at step 4
 because the Complexa checkout has tracked changes. Details:
 [runtime overlays](docs/installation.md#runtime-overlays). To check the installation,

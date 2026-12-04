@@ -50,7 +50,6 @@ def add_campaign_parser(subparsers: argparse._SubParsersAction) -> None:
     )
     preflight.add_argument("--require-model", action="store_true")
     preflight.add_argument("--skip-asset-hash", action="store_true")
-    preflight.add_argument("--verify-backend-revisions", action="store_true")
     preflight.add_argument("--verify-checkpoint-content", action="store_true")
     preflight.add_argument("--json", action="store_true", dest="as_json")
     preflight.set_defaults(command_handler=_preflight)
@@ -91,7 +90,6 @@ def _preflight(args: argparse.Namespace) -> int:
         require_backends=args.strict,
         require_model=args.require_model,
         verify_asset_hash=not args.skip_asset_hash,
-        verify_backend_revisions=args.verify_backend_revisions,
         verify_checkpoint_content=args.verify_checkpoint_content,
     )
     if args.as_json:
@@ -140,7 +138,7 @@ def _run(args: argparse.Namespace) -> int:
             campaign,
             require_backends=not args.dry_run,
             require_model=args.require_model or not args.dry_run,
-            verify_backend_revisions=args.verify_backend_revisions,
+            verify_backend_revisions=not args.dry_run,
             verify_checkpoint_content=args.verify_checkpoint_content,
         )
     except (ValueError, FileNotFoundError, NotADirectoryError, PermissionError) as exc:

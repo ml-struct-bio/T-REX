@@ -71,13 +71,14 @@ def _count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def compare(accounting: dict, enabled_families=()) -> dict:
+def compare(accounting: dict, enabled_families=(), available=True) -> dict:
     """Comparison rows for every family in ``accounting`` (``route_views.family_accounting``) and every
-    enabled family; families never launched have 0 GPU-h, 0 evaluated designs and 0 SU."""
+    enabled family; families never launched have 0 GPU-h, 0 evaluated designs and 0 SU, unknown when the
+    route ledger is unavailable (``available`` false)."""
     rows = {}
     for family in sorted(set(accounting or {}) | set(enabled_families or ())):
         entry = (accounting or {}).get(family)
-        if entry is None:
+        if entry is None and available:
             gpu_h, evaluated, strict, su = 0.0, 0, 0, 0
         elif isinstance(entry, dict):
             gpu_h = _gpu_h(entry)

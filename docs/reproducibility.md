@@ -37,7 +37,8 @@ the patched backend overlays and their base commits are in
 [runtime_overlays.json](../config/reproducibility/runtime_overlays.json).
 `trex-validate --target <target> --enabled-families ... --require-backends
 --verify-backend-revisions` ([check the installation](installation.md#check-the-installation))
-checks the installed backend revisions against the reviewed pins.
+checks the installed backend revisions against the reviewed pins; `trex prepare`,
+`trex preflight` and `trex design` (except `--dry-run`) always run the same check.
 
 ## Configuration and output semantics
 

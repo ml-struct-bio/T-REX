@@ -198,11 +198,11 @@ def preflight_campaign(
     require_backends: bool = False,
     require_model: bool = False,
     verify_asset_hash: bool = True,
-    verify_backend_revisions: bool = False,
+    verify_backend_revisions: bool = True,
     verify_checkpoint_content: bool = False,
     allow_draft_activation: bool = False,
 ) -> PreflightReport:
-    """Validate user input, target assets, adapters, and optional checkpoints."""
+    """Validate user input, target assets, adapters, backend revisions and optional checkpoints."""
 
     with applied_environment(campaign.environment()):
         installation = validate_install(

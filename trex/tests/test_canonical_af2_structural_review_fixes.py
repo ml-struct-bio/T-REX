@@ -290,24 +290,6 @@ def test_receipt_indexes_of_concurrent_launches_stay_cached(tmp_path, monkeypatc
     assert len(reads) == 3  # each launch read once while the two alternate
 
 
-def test_a_receipt_that_could_not_be_read_is_read_again(tmp_path, monkeypatch):
-    from pathlib import Path
-    from trex import af2_protocol
-    pdb = tmp_path / "s0.pdb"
-    pdb.write_text("ATOM\n")
-    directory = tmp_path / "launch" / "af2_protocol_receipts"
-    _receipt(directory, tmp_path / "tmp" / "t.pdb", pdb)
-    original, failed = Path.read_text, []
-    def flaky(self, *args, **kwargs):  # one transient read error (e.g. a stale NFS handle)
-        if not failed:
-            failed.append(self)
-            raise OSError(116, "Stale file handle")
-        return original(self, *args, **kwargs)
-    monkeypatch.setattr(Path, "read_text", flaky)
-    assert af2_protocol._receipt_index(directory) == {}
-    assert len(af2_protocol._receipt_index(directory)) == 1
-
-
 # --------------------------------------------------------------------------- Proton model
 
 def _paired_state(built):

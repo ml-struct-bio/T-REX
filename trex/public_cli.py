@@ -68,7 +68,6 @@ def add_public_parsers(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help="resolve and preflight without writing an archive or starting workers",
     )
-    design.add_argument("--verify-backend-revisions", action="store_true")
     design.add_argument("--verify-checkpoint-content", action="store_true")
     design.set_defaults(command_handler=_design)
 
@@ -173,7 +172,6 @@ def _design(args: argparse.Namespace) -> int:
         config=args.config,
         dry_run=args.dry_run,
         require_model=not args.dry_run,
-        verify_backend_revisions=args.verify_backend_revisions,
         verify_checkpoint_content=args.verify_checkpoint_content,
     )
     with applied_environment(profile):

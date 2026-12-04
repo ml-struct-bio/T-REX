@@ -1791,11 +1791,11 @@ def review_comparison(evidence, state, work_view, capabilities, launch_outcomes)
     accounting = family_accounting({'family_route_accounting': evidence.family_route_accounting,
                                     'route_ledger': evidence.route_ledger})
     enabled = [family for family, cap in capabilities.items() if isinstance(cap, dict) and cap.get('executable')]
-    comparison = compare(accounting, enabled)
+    comparison = compare(accounting, enabled, (evidence.route_ledger or {}).get('status') != 'unavailable')
     for bid, row in running.items():
         family = row.get('method') or (state['batches'].get(bid) or {}).get('method_family')
         fam = comparison['families'].get(family) or {}
-        row['strict_so_far'] = (launch_outcomes or {}).get(bid, {}).get('strict', 0)
+        row['strict_so_far'] = None if launch_outcomes is None else launch_outcomes.get(bid, {}).get('strict', 0)
         row['family_evidence'] = {k: fam.get(k) for k in ('evidence', 'route_gpu_h', 'evaluated', 'strict', 'su',
                                                           'su_per_gpu_h', 'su_per_gpu_h_90') if k in fam}
     work_view['comparison_meaning'] = (

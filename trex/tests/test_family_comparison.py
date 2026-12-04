@@ -100,6 +100,16 @@ def test_the_review_view_shows_recorded_progress_without_projections():
     assert "strict_so_far" not in view["items"]["q"] and "comparison_meaning" in view
 
 
+def test_an_unavailable_route_ledger_is_shown_as_unknown_not_as_zero():
+    # What project_evidence records when the route ledger build raises: no accounting, no launch outcomes.
+    evidence = SimpleNamespace(route_ledger={"status": "unavailable", "reason": "KeyError: 'x'"}, family_route_accounting={})
+    view = {"items": {"b1": {"method": "bindcraft2", "state": "claimed", "cap_gpu_h": 1.5, "elapsed_worker_gpu_h": 0.9}}}
+    review_comparison(evidence, _state(), view, {"bindcraft2": {"executable": True}}, None)
+    assert view["items"]["b1"]["strict_so_far"] is None
+    assert view["items"]["b1"]["family_evidence"] == {"evidence": "unknown", "route_gpu_h": None, "evaluated": None,
+                                                      "strict": None, "su": None}
+
+
 def test_family_comparison_survives_the_core_evidence_step():
     """The packed core keeps the per-family comparison exactly (a KEEP member beside family_route_accounting)."""
     import copy

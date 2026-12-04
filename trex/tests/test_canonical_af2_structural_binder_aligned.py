@@ -93,6 +93,24 @@ def test_without_a_matching_prediction_the_row_has_no_strict_rmsd(tmp_path, monk
     assert "inline_binder_chain" not in row.bins
 
 
+def test_a_transient_receipt_read_error_is_retried_not_annotated_as_missing(tmp_path, monkeypatch):
+    """A storage hiccup on the receipt read is a retryable StorageWriteError; the next pass measures the row."""
+    from pathlib import Path
+    from trex.af2_protocol import annotate_native_result
+    from trex.identity import StorageWriteError
+    record, slot, _ = _row(tmp_path, monkeypatch)
+    original, failed = Path.read_text, []
+    def flaky(self, *args, **kwargs):  # one EIO on the first receipt read
+        if self.name == "receipt.json" and not failed:
+            failed.append(self)
+            raise OSError(5, "Input/output error")
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", flaky)
+    with pytest.raises(StorageWriteError):
+        annotate_native_result(slot, record, campaign_seed=3)
+    assert failed and "binder_scRMSD" in annotate_native_result(slot, record, campaign_seed=3).metrics
+
+
 def test_inline_value_equals_the_canonical_L_value_for_the_same_prediction(tmp_path, monkeypatch):
     """The canonical L recomputes from its saved arrays (target then binder CA, as ColabDesign)."""
     from trex.af2_observation import ca_reference, recompute

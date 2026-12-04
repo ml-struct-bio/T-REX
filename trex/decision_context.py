@@ -266,7 +266,8 @@ def evidence_view(evidence):
         for family, entry in families.items()}
     from .evidence.family_comparison import compare as compare_families
     caps = (raw.get("task_context") or {}).get("capabilities") or {}
-    out["family_comparison"] = compare_families(families, [f for f, c in caps.items() if isinstance(c, dict) and c.get("executable")])
+    out["family_comparison"] = compare_families(families, [f for f, c in caps.items() if isinstance(c, dict) and c.get("executable")],
+                                                (raw.get("route_ledger") or {}).get("status") != "unavailable")
     if modern:
         if raw.get("route_ledger"):  # the archive keeps every route; the view applies the cap
             from .evidence.route_ledger import view as route_ledger_view
