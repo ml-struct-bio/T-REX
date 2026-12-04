@@ -27,7 +27,7 @@ PROFILE = "compact_decision_context"
 # active profile's (trex.diversity_profile.su_tm_threshold).
 TM06_THRESHOLD = 0.6
 LIMITS = {"input_rows": 16, "detail_refs": 128, "collection_rows": 16}
-# Hard presentation caps; omitted members are counted and pageable.
+# Hard presentation caps; omitted members are counted.
 CAPS = {"protected_input_rows": 32, "episodes": 24, "episode_refs": 2, "questions": 16,
         "question_dependencies": 2, "paired_groups_protected": 4, "paired_groups_recent": 4, "arm_mutations": 8,
         "batches_protected": 16, "batches_recent": 16, "admissions": 16, "proton_plans": 16,
@@ -265,8 +265,8 @@ def evidence_view(evidence):
         family: accounting_view(entry)
         for family, entry in families.items()}
     from .evidence.family_comparison import compare as compare_families
-    methods = (raw.get("task_context") or {}).get("methods")
-    out["family_comparison"] = compare_families(families, methods if isinstance(methods, dict) else ())
+    caps = (raw.get("task_context") or {}).get("capabilities") or {}
+    out["family_comparison"] = compare_families(families, [f for f, c in caps.items() if isinstance(c, dict) and c.get("executable")])
     if modern:
         if raw.get("route_ledger"):  # the archive keeps every route; the view applies the cap
             from .evidence.route_ledger import view as route_ledger_view

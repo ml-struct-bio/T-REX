@@ -136,7 +136,7 @@ def test_a_refused_redecision_keeps_its_attempt_on_record(campaign, monkeypatch,
     from trex.tests.fixtures.dependency_local_failure import two_parents
     from trex.tests.test_dependency_redecision import final
     from trex.tests.fixtures.output_contract_v2 import response
-    (_, evidence, blocked, good) = two_parents(campaign, monkeypatch, planner, False)
+    (_, evidence, blocked, good) = two_parents(campaign, monkeypatch, planner)
     obj = final(blocked)
     obj['cards'].append(good)
     client = MagicMock()

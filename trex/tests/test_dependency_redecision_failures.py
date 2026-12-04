@@ -34,7 +34,7 @@ CASES = {
 
 @pytest.mark.parametrize("case", list(CASES))
 def test_failed_redecision_keeps_the_supported_proposal_with_a_typed_reason(campaign, monkeypatch, case):
-    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, planner, False)
+    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, planner)
     obj = final(blocked)
     obj["cards"].append(good)
     client = MagicMock()
@@ -75,13 +75,32 @@ def test_failed_redecision_keeps_the_supported_proposal_with_a_typed_reason(camp
         assert calls[1]["failure_kind"] == (PROVIDER_ERRORS[case][1] if case in PROVIDER_ERRORS else case)
 
 
+def test_a_redecision_with_no_provider_attempt_adds_no_attempt_record(campaign, monkeypatch):
+    """A call budget exhausted before the re-decision reached the provider keeps only the first call's record."""
+    from trex.execution.deadline import CallBudgetExhausted
+    _, evidence, blocked, good = two_parents(campaign, monkeypatch, planner)
+    obj = final(blocked)
+    obj["cards"].append(good)
+    client = MagicMock()
+
+    def reply(messages, **kwargs):
+        if client.chat.call_count == 1:
+            return response(obj)
+        raise CallBudgetExhausted("provider call time budget exhausted")
+    client.chat.side_effect = reply
+    monkeypatch.setattr(planner, "create_client", lambda *a, **kw: client)
+    out = planner.call_planner(evidence, [], [], tick_id_int=1)
+    assert out.usage["dependency_deferrals"]["reason"] == "redecision_timeout"
+    assert len(out.usage["context_calls"]) == 1
+
+
 def test_unverified_identity_on_the_redecision_fails_the_call(campaign, monkeypatch, metadata):
     """The CLI's ambiguous-identity error is not a transient provider error: no prior is kept."""
     cli = ClaudeCLIClient(binary="/usr/bin/true", capture_thinking=True, enable_thinking=True, max_retries=0)
     data = envelope(stop_reason="end_turn")
     data["usage"]["iterations"] = [{"type": "fallback_message", "model": "claude-opus-4-8"}]
     monkeypatch.setattr(cli, "_run", lambda *a, **k: subprocess.CompletedProcess([], 0, json.dumps(data), ""))
-    _, evidence, blocked, good = two_parents(campaign, monkeypatch, planner, False)
+    _, evidence, blocked, good = two_parents(campaign, monkeypatch, planner)
     obj = final(blocked)
     obj["cards"].append(good)
     client = MagicMock()

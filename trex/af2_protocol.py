@@ -109,7 +109,7 @@ def _receipt_index(directory):
         _RECEIPT_INDEX.move_to_end(name)
         return cached[1]
     parsed = cached[2] if cached is not None else {}
-    files, index = {}, {}
+    files, index, unread = {}, {}, False
     for file_name, signature in signatures.items():
         path = Path(directory) / file_name
         if file_name in parsed and parsed[file_name][0] == signature:
@@ -119,7 +119,9 @@ def _receipt_index(directory):
             if signature[1] <= 65536:
                 try:
                     receipt = json.loads(path.read_text())
-                except (OSError, ValueError):
+                except OSError:
+                    unread = True  # a read error may be transient: this index is not cached
+                except ValueError:
                     receipt = None
         files[file_name] = (signature, receipt)
         if not isinstance(receipt, dict):
@@ -129,6 +131,8 @@ def _receipt_index(directory):
         if (isinstance(key[1], str) and type(when) in (int, float) and math.isfinite(when)
                 and (key not in index or when >= index[key][1]["timestamp"])):
             index[key] = (path, receipt)
+    if unread:
+        return index
     _RECEIPT_INDEX[name] = (signatures, index, files)
     _RECEIPT_INDEX.move_to_end(name)
     while len(_RECEIPT_INDEX) > _RECEIPT_INDEX_LAUNCHES:
@@ -226,6 +230,8 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
         if artifact and isinstance(progress, Path):
             pdb = Path(artifact).resolve()
             final_sha = hashlib.sha256(pdb.read_bytes()).hexdigest()
+        # A native summary without arrays/input/reference identity is not a canonical L.
+        if final_sha and selected_observation_profile() not in CANONICAL_OBSERVATION_PROFILES:
             # Found by content: Complexa scores a temporary copy, so the receipt's file name never
             # names the final PDB (the same launch index as the inline model lookup).
             receipt_path, receipt = _receipt_index(progress_artifact(progress, "af2_protocol_receipts")).get(
@@ -237,9 +243,6 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
     except (OSError, ValueError, TypeError):
         receipt = None
     bins, metrics, artifacts = dict(result.bins), dict(result.metrics), dict(result.artifacts)
-    # A native summary without arrays/input/reference identity is not a canonical L.
-    if selected_observation_profile() in CANONICAL_OBSERVATION_PROFILES:
-        receipt = None
     from .campaign_profiles import COMPLEXA_INLINE_SCORE_SOURCE, complexa_inline_profile
     if (complexa_inline_profile(selected_observation_profile())
             and bins.get("strict_score_source") == COMPLEXA_INLINE_SCORE_SOURCE):

@@ -303,3 +303,15 @@ def test_a_slow_answer_and_its_redecision_each_get_their_own_call_budget(campaig
     # The first call keeps the configured provider retries; the re-decision has none.
     assert [kw['max_retries'] for kw in created] == [planner_module.PlannerCallConfig().max_retries, 0]
     assert out.usage['context_calls'][0]['dependency_redecision_required']
+
+
+def test_a_redecision_is_not_sent_past_the_lease_bound(campaign, monkeypatch):
+    """The first call keeps its own budget; the re-decision never runs past the earliest running lease bound."""
+    import time
+    from trex.tests.fixtures.redecision_dialogue import plan_with_redecision
+    monkeypatch.setattr(dialogue, '_lease_bound', lambda context: time.time() - 1.0)
+    def second(clock, evidence, blocked):
+        raise AssertionError('no re-decision past the lease bound')
+    out, client, _ = plan_with_redecision(campaign, monkeypatch, second)
+    assert client.chat.call_count == 1
+    assert out.usage['dependency_deferrals']['reason'] == 'role_time_budget_exhausted'

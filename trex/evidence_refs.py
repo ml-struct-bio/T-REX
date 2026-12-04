@@ -744,7 +744,8 @@ def unverified_citations(refs, prompt: str, allowed_refs: set[str]) -> list[dict
 
 # These roots refer literally to the role input. Other citation forms have their
 # own interpretation (e.g. a result ID or an EvidenceSummary-relative alias).
-_WIRE_PATH = re.compile(r'(?:task_context|evidence|context_dependency_evidence)(?=[.\[])')
+# context_pages ... context_structure_summaries: lookup inputs recorded in older archives (reports only).
+_WIRE_PATH = re.compile(r'(?:task_context|evidence|context_pages|context_expansions|context_scope_results|context_structure_summaries|context_dependency_evidence)(?=[.\[])')
 _PATH_PART = re.compile(r'\.([^.[\]\s]+)|\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]')
 
 

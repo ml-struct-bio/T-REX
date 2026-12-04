@@ -63,7 +63,7 @@ def test_one_parser_failed_worker_keeps_both_dispatches_and_one_cost_through_del
     body=json.loads(planner.build_user_prompt(fresh,[to_jsonable(hypothesis)],[]) if role=='planner' else supervisor.build_user_prompt(fresh,[hypothesis],[]))
     # execution_realization is report-only: the role sees one parser line with the one recorded cost.
     excerpt=(row['failure'].get('excerpt') or '').strip()
-    line=[row['family'],'parser',excerpt.splitlines()[0] if excerpt else None,row['route_id'],.1,row['failure']['detail_ref']]
+    line=[row['family'],'parser',excerpt.splitlines()[0] if excerpt else None,row['route_id'],.1,0,0,row['failure']['detail_ref']]
     for name,step in [('initial',lambda body:None),*packing.STEPS]:
         step(body)
         assert 'execution_realization' not in body['evidence'],name

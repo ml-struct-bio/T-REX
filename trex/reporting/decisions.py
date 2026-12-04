@@ -54,11 +54,13 @@ def recorded_response(call):
 
 
 def call_accounting(calls):
-    """Re-asks, in-call repairs and lookups of one run, counted separately.
+    """Re-asks, in-call repairs, dependency re-decisions and lookups of one run, counted separately.
 
     A re-ask is a role call recorded with attempt 1 (``rejection_reinvocation``); an
-    in-call repair is a recorded ``schema_repair`` call inside one role call; a lookup is a
-    model context request (``context_calls`` entry with ``lookup_kind``, granted or refused).
+    in-call repair is a recorded ``schema_repair`` call inside one role call; a re-decision is a
+    ``context_calls`` entry with ``dependency_redecision_required`` (an answer that required a
+    dependency re-decision); a lookup is a model context request of an older archive
+    (``context_calls`` entry with ``lookup_kind``, granted or refused).
     Calls recorded without an attempt stay unknown.
     """
     by_role = {}
@@ -67,7 +69,7 @@ def call_accounting(calls):
             continue
         usage = call.get('provider_usage') if isinstance(call.get('provider_usage'), dict) else {}
         row = by_role.setdefault(str(call.get('role') or 'unknown'), {
-            'calls': 0, 're_asks': 0, 'in_call_repairs': 0, 'lookups': 0, 'attempt_not_recorded': 0})
+            'calls': 0, 're_asks': 0, 'in_call_repairs': 0, 're_decisions': 0, 'lookups': 0, 'attempt_not_recorded': 0})
         row['calls'] += 1
         attempt = usage.get('rejection_reinvocation')
         if type(attempt) is not int:
@@ -76,13 +78,16 @@ def call_accounting(calls):
             row['re_asks'] += 1
         row['in_call_repairs'] += isinstance(usage.get('schema_repair'), dict)
         contexts = usage.get('context_calls') if isinstance(usage.get('context_calls'), list) else []
+        row['re_decisions'] += sum(isinstance(ctx, dict) and ctx.get('dependency_redecision_required') is True
+                                   for ctx in contexts)
         row['lookups'] += sum(isinstance(ctx, dict) and bool(ctx.get('lookup_kind')) for ctx in contexts)
     totals = {key: sum(row[key] for row in by_role.values())
-              for key in ('calls', 're_asks', 'in_call_repairs', 'lookups', 'attempt_not_recorded')}
+              for key in ('calls', 're_asks', 'in_call_repairs', 're_decisions', 'lookups', 'attempt_not_recorded')}
     return {'totals': totals, 'by_role': by_role,
             'meaning': 'Separate counts: re-asks are whole role calls (rejection_reinvocation >= 1); in-call repairs '
-                       'and lookups are extra provider requests inside one role call. Calls without a '
-                       'recorded attempt are unknown, not first attempts.'}
+                       'and lookups (older archives) are extra provider requests inside one role call; re-decisions '
+                       'count answers that required a dependency re-decision (context_calls entries with '
+                       'dependency_redecision_required). Calls without a recorded attempt are unknown, not first attempts.'}
 
 
 def launch_reasons(launch, ledger):

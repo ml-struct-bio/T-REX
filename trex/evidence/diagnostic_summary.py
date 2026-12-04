@@ -89,9 +89,3 @@ def metric_table(stats: Mapping) -> dict | None:
                      "metrics": {name[len(prefix):]: values for name, values in group["metrics"].items()}}
         out.append(group)
     return {"columns": list(TABLE_COLUMNS), "groups": out}
-
-
-def table_metrics(table) -> dict:
-    """The exact ``{metric: [p25_raw, median_raw, p75_raw]}`` a ``metric_table`` states."""
-    return {(group.get("prefix") or "") + key: values
-            for group in (table or {}).get("groups") or () for key, values in (group.get("metrics") or {}).items()}

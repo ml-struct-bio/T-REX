@@ -33,12 +33,8 @@ def _poisson_cdf(k: int, mean: float) -> float:
     """P(X <= k) for X ~ Poisson(mean)."""
     if mean <= 0:
         return 1.0
-    term = math.exp(-mean)
-    total = term
-    for i in range(1, k + 1):
-        term *= mean / i
-        total += term
-    return min(1.0, total)
+    # Each term in log space: exp(-mean) alone underflows to 0 above a mean of about 745.
+    return min(1.0, sum(math.exp(i * math.log(mean) - mean - math.lgamma(i + 1)) for i in range(k + 1)))
 
 
 def _solve(target, k, *, lower: bool) -> float:
@@ -66,7 +62,7 @@ def poisson_interval(k: int, level: float = INTERVAL) -> tuple[float, float]:
 
 def _gpu_h(entry) -> float | None:
     parts = [entry.get("native_gpu_h"), entry.get("canonical_evaluation_gpu_h")]
-    if all(p is None for p in parts) or any(isinstance(p, bool) or not isinstance(p, (int, float)) or p < 0 for p in parts if p is not None):
+    if any(p is None for p in parts) or any(isinstance(p, bool) or not isinstance(p, (int, float)) or p < 0 for p in parts if p is not None):
         return None
     return float(sum(p for p in parts if p is not None))
 

@@ -16,6 +16,26 @@ def test_poisson_interval_matches_the_exact_garwood_bounds():
         poisson_interval(-1)
 
 
+def test_poisson_interval_of_a_large_count_is_not_capped_by_underflow():
+    # exp(-mean) underflows above a mean of ~745; the exact Garwood bounds of 1000 events are 948.56 and 1053.60.
+    lo, hi = poisson_interval(1000)
+    assert lo == pytest.approx(948.560, abs=0.01) and hi == pytest.approx(1053.603, abs=0.01)
+
+
+def test_a_family_with_one_unknown_cost_component_has_unknown_gpu_h():
+    out = compare({"bindcraft2": {"native_gpu_h": None, "canonical_evaluation_gpu_h": 0.25, "owned_su": 5}})
+    assert out["families"]["bindcraft2"]["route_gpu_h"] is None and out["families"]["bindcraft2"]["evidence"] == "unknown"
+
+
+def test_the_evidence_view_lists_enabled_families_never_launched(monkeypatch):
+    from trex.decision_context import evidence_view
+    from trex.tests.fixtures import prompt_growth as growth
+    monkeypatch.setenv("TREX_CAMPAIGN_GOAL_PROFILE", "structural_campaign")
+    context = growth.build_context(n_rows=120, n_decisions=10, n_failing=2, n_open=2, n_cards=8, n_groups=2, n_plans=4)
+    enabled = {f for f, cap in context["capabilities"].items() if cap.get("executable")}
+    assert enabled and enabled <= set(evidence_view(growth.evidence(context))["family_comparison"]["families"])
+
+
 def _accounting():
     # Route GPU-h, evaluated designs, strict rows and SU of CD45 L1-L4 seed 0 at the end of the run
     # (native/evaluation split made up), plus a made-up long family without SU.
@@ -41,15 +61,15 @@ def test_a_zero_from_few_designs_is_not_ruled_out_and_a_long_zero_is_below_best(
 
 def test_a_family_with_su_can_be_below_best():
     # CbAgo L1-L4 seed 0: PXDesign 3 SU over 1.62 GPU-h next to RFD4 255 SU over 7.21 GPU-h.
-    out = compare({"rfd4_proteina": {"native_gpu_h": 7.21, "owned_su": 255},
-                   "pxdesign": {"native_gpu_h": 1.62, "owned_su": 3}})
+    out = compare({"rfd4_proteina": {"native_gpu_h": 7.21, "canonical_evaluation_gpu_h": 0, "owned_su": 255},
+                   "pxdesign": {"native_gpu_h": 1.62, "canonical_evaluation_gpu_h": 0, "owned_su": 3}})
     assert out["families"]["pxdesign"]["evidence"] == "below_best" and out["families"]["rfd4_proteina"]["evidence"] == "measured"
 
 
 def test_the_best_family_needs_the_minimum_recorded_gpu_h_and_missing_counts_are_unknown():
-    out = compare({"proteinmpnn_redesign": {"native_gpu_h": 0.02, "owned_su": 1},
-                   "rfd4_proteina": {"native_gpu_h": 1.0, "owned_su": 0},
-                   "bindcraft2": {"native_gpu_h": 1.0, "owned_su": None}})
+    out = compare({"proteinmpnn_redesign": {"native_gpu_h": 0.02, "canonical_evaluation_gpu_h": 0, "owned_su": 1},
+                   "rfd4_proteina": {"native_gpu_h": 1.0, "canonical_evaluation_gpu_h": 0, "owned_su": 0},
+                   "bindcraft2": {"native_gpu_h": 1.0, "canonical_evaluation_gpu_h": 0, "owned_su": None}})
     assert out["best_family"] is None and out["best_min_gpu_h"] == BEST_MIN_GPU_H
     assert out["families"]["proteinmpnn_redesign"]["evidence"] == "measured"
     assert out["families"]["rfd4_proteina"]["evidence"] == "not_ruled_out"  # nothing to compare with
@@ -60,22 +80,18 @@ def _state(**batches):
     return {"batches": batches}
 
 
-def _records(*rows):
-    return [SimpleNamespace(bins={"canonical_evaluation_class": cls, "generation_launch_id": gid}) for gid, cls in rows]
-
-
 def test_the_review_view_shows_recorded_progress_without_projections():
     accounting = {"bindcraft2": {"native_gpu_h": 7.6086, "canonical_evaluation_gpu_h": 0.0427},
                   "rfd4_proteina": {"native_gpu_h": 0.0151, "canonical_evaluation_gpu_h": 0.0443}}
     ledger = {"columns": ["family", "owned_su", "strict_rows", "near_miss_rows"],
               "routes": {"r1": ["bindcraft2", 4, 17, 13], "r2": ["rfd4_proteina", 0, 0, 0]}, "total": 2, "shown": 2}
     evidence = SimpleNamespace(family_route_accounting=accounting, route_ledger=ledger)
-    archive = SimpleNamespace(iter_records=lambda cls, copy_records=False: _records(("b1", "strict"), ("b2", "strict"), ("b2", "strict")))
     view = {"items": {"b1": {"method": "rfd4_proteina", "state": "claimed", "cap_gpu_h": 0.5, "elapsed_worker_gpu_h": 0.1},
                       "b2": {"method": "bindcraft2", "state": "claimed", "cap_gpu_h": 1.5, "elapsed_worker_gpu_h": 0.5},
                       "q": {"method": "bindcraft2", "state": "reserved", "cap_gpu_h": 1.5}}}
-    review_comparison(SimpleNamespace(archive=archive), evidence, _state(), view,
-                      {"bindcraft2": {"executable": True}, "rfd4_proteina": {"executable": True}})
+    review_comparison(evidence, _state(), view,
+                      {"bindcraft2": {"executable": True}, "rfd4_proteina": {"executable": True}},
+                      {"b1": {"strict": 1}, "b2": {"strict": 2}})
     b1, b2 = view["items"]["b1"], view["items"]["b2"]
     assert b1["strict_so_far"] == 1 and b1["family_evidence"]["evidence"] == "not_ruled_out"
     assert b2["strict_so_far"] == 2 and b2["family_evidence"]["su"] == 4

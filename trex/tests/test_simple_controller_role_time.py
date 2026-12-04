@@ -15,7 +15,7 @@ from trex.execution import campaign_runtime as runtime
 from trex.llm import role_dialogue as dialogue
 from trex.llm.call_outcome import ROLE_CYCLE, call_failure_reason
 from trex.schemas import PlannerOutput, SupervisorOutput
-from trex.tests.fixtures.role_dialogue import reply, request
+from trex.tests.fixtures.role_dialogue import reply
 from trex.tests.fixtures.campaign_control import action, bridge, campaign, card  # noqa: F401
 from trex.tests.fixtures.tranche_loop_async import VALID, harness  # noqa: F401
 
@@ -133,7 +133,6 @@ def test_campaign_deadline_before_chat_preserves_actual_wire(campaign, monkeypat
 
     monkeypatch.setattr(dialogue, "pack_request", pack)
     client, factory = MagicMock(), MagicMock()
-    client.chat.return_value = reply(request(evidence))
     factory.return_value = client
     adapter, _ = campaign
     with pytest.raises(dialogue.ContextRequestError, match="PlanningDeadlineReached") as caught:

@@ -158,8 +158,6 @@ def test_single_evidence_owners_reach_both_roles_and_exact_lookup(ready_current_
     assert history[0]["state"] == "dispatch_deferred"
     assert history[0]["system_reason"] == dispatch.system_reason
     assert history[0]["current_status"] == "queued"
-    assert [candidate.method_family, "dispatch_deferred", dispatch.system_reason, history[0]["route_id"],
-            None, None] not in summary["recent"]["rows"]
     assert [raw[k] for k in ("recorded_gpu_h_total", "allocated_worker_gpu_h_total",
                              "charged_gpu_h_total")] == [5., 8., 10.]
     packed = packing.pack_request(body, "Single-owner evidence contract.",

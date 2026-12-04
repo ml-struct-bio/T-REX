@@ -11,11 +11,5 @@ def reply(obj):
         "cost_usd": None, "attempt_count": 1})
 
 
-def request(evidence, refs=None):
-    ctx = evidence.task_context
-    return {"snapshot_id": ctx["snapshot_id"], "needs_context_refs": refs or [ctx["input_rows"][0]["ref"]],
-            "rationale": "Inspect exact provenance before selecting a parent"}
-
-
 def final_card(evidence):
     return {"abstain": False, "confidence": .7, "cards": [card(evidence)], "rationale": "fixture evidence"}

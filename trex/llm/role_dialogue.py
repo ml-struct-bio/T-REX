@@ -24,7 +24,8 @@ from __future__ import annotations
 import json
 import time
 
-from ..execution.deadline import remaining_call_seconds
+from ..execution.deadline import CallBudgetExhausted, remaining_call_seconds
+from ..identity import ContextIntegrityError
 from .claude_cli_client import merge_usage
 from .input_audit import record_input
 from .context_guard import ContextWindowError
@@ -240,6 +241,8 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
             audit = record_input(sent_system, messages)
             exposure = request.get("evidence_exposure")
             role_remaining = cycle["deadline"] - time.monotonic()
+            if recover and pending_decision is not None and lease is not None:
+                role_remaining = min(role_remaining, lease - time.time())  # the re-ask ends by the lease bound
             if role_remaining <= 0:
                 # Packing used the rest of the role's time; no provider attempt was made.
                 # The call's wire fields keep describing the last input actually sent.
@@ -307,7 +310,8 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                     return _supported_prior(pending_decision, usage, calls,
                                             "redecision_provider_budget_exhausted")
                 if pending_decision is not None and _recoverable_timeout(exc):
-                    keep_attempt("timeout")
+                    if attempts != 0 and not isinstance(exc, CallBudgetExhausted):
+                        keep_attempt("timeout")
                     return _supported_prior(pending_decision, usage, calls, "redecision_timeout")
                 transient = _transient_provider_failure(exc) if pending_decision is not None else None
                 if transient is not None:
@@ -396,7 +400,7 @@ def chat(*, evidence, user_payload, system_prompt, cfg, create_client, parse_jso
                                 raise ValueError("expanded_bytes_over_limit")
                             pack(enriched, system_prompt)
                     except ValueError as exc:
-                        if "source context hash mismatch" in str(exc):
+                        if isinstance(exc, ContextIntegrityError):
                             raise ContextRequestError(str(exc), usage) from exc
                         reason, enriched = f"dependency_context_unavailable:{exc}", None
                 if enriched is not None:

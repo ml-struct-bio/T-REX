@@ -101,6 +101,17 @@ def test_rejected_continue_cannot_fall_back_to_its_rank(prepared):
     assert ca.ranked_startup_offers(replace(answer, usage={}), candidates, evidence.task_context) == {}
 
 
+def test_a_refused_launch_keeps_the_startup_offers_of_its_decision(prepared):
+    """A refused action restores the transaction copy; the decision record still gets its startup offers."""
+    adapter, evidence, candidates = prepared
+    over, offered = candidates[:2]
+    answer = _supervisor([action(evidence, over, budget=500)],
+                         [ranked(over, 1, None, evidence), ranked(offered, 2, 0.08, evidence)])
+    result, _ = offers(adapter, evidence, candidates, answer, selected=[over], slots=1)
+    assert [r.code for r in result.rejected] == ["resource_ceiling"]
+    assert set(adapter.ledger.read()["scientific_decisions"]["tick:ready"]["startup_offers"]) == {offered.candidate_id}
+
+
 @pytest.mark.parametrize("bad", [0, False, "0.5", float("inf"), 10**400])
 def test_malformed_grant_reports_only_that_field_and_preserves_ranking(prepared, bad):
     _, evidence, candidates = prepared

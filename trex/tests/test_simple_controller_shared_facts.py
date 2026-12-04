@@ -9,7 +9,7 @@ import pytest
 from trex import planner, supervisor
 from trex.execution import campaign_runtime as runtime
 from trex.identity import ContextIntegrityError, digest
-from trex.tests.fixtures.role_dialogue import campaign, bridge, request, reply, final_card
+from trex.tests.fixtures.role_dialogue import campaign, bridge, reply, final_card
 
 
 def test_cached_snapshot_invalidates_on_source_change_and_keeps_private_rows(campaign):

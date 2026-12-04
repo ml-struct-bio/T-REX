@@ -98,7 +98,7 @@ def _ref(local, kind="result"):
 def test_a_failure_summary_ref_resolves_as_a_typed_citation(shown):
     from trex.evidence_refs import normalize_input_references
     ref = _ref("worker_completion_complexa_beam_0")
-    rows = [["complexa_beam", "oom", "CUDA out of memory", "route::beam", .5, ref if shown else None]]
+    rows = [["complexa_beam", "oom", "CUDA out of memory", "route::beam", .5, 0, 0, ref if shown else None]]
     payload = {"task_context": {"profile": "structural_campaign", "detail_refs": []},
                "evidence": {"execution_failure_summary": {
                    "families": {}, "recent": {"columns": list(FAILURE_COLUMNS), "rows": rows,

@@ -34,21 +34,23 @@ def with_runtime_diagnostics(execution, diagnostics, *, clear_families=()):
     return out
 
 
-#: Failed or stopped launches the compact failure summary lists (round-robin over families, each family's
-#: work records being its latest examples first).
+#: Failed or stopped launches the compact failure summary lists (round-robin over families).
 FAILURE_LINES = 8
 FAILURE_REASON_CHARS = 160
-FAILURE_COLUMNS = ("family", "outcome", "reason", "route_id", "native_gpu_h", "ref")
+FAILURE_COLUMNS = ("family", "outcome", "reason", "route_id", "native_gpu_h", "outputs", "strict", "ref")
 NO_RESULT_STATES = frozenset({"failed", "dispatch_deferred", "started_completion_unknown", "dispatch_record_unavailable"})
 FAILURE_SUMMARY_MEANING = (
     "Compact view of execution_realization (archived in summary_ref). families: whole-run failure_categories "
     "(result-record counts; resource_limit and scientific_stop are controller stops), dispatch_failures "
     "(dispatch_failed + parse_failed records) and dispatch_deferred counts, and lease_floor_gpu_h = [initial "
     "default setting, same if refined; null = not computed] (advisory, never enforced). recent: up to the newest failed, stopped or "
-    "no-result launches among the selected work records, latest per family first; outcome = failure category "
+    "no-result launches among the selected work records, taken in turn from each family (its result-record examples, "
+    "then its dispatch failures); outcome = failure category "
     "or no-result dispatch state (running or queued work excluded); reason = first line of the recorded excerpt or system reason (clipped); route_id = "
     "route_ledger route (a launch that is not a design method, such as a structure refilter or an observation, "
-    "may have a route_id with no route_ledger row); native_gpu_h = that launch's recorded native GPU-h; ref = its result or receipt ref.")
+    "may have a route_id with no route_ledger row); native_gpu_h = that launch's recorded native GPU-h; outputs / strict = "
+    "that launch's output and strict records (null if not recorded; a launch with outputs can still list a failed "
+    "record); ref = its result or receipt ref.")
 
 
 def _reason(text):
@@ -72,8 +74,9 @@ def _failure_line(row):
     else:
         return None
     costs = row.get("costs") if isinstance(row.get("costs"), dict) else {}
+    outcomes = row.get("outcomes") if isinstance(row.get("outcomes"), dict) else {}
     return [row.get("family"), outcome, reason, row.get("route_id"), costs.get("recorded_native_gpu_h"),
-            deepcopy(ref) if isinstance(ref, dict) else None]
+            outcomes.get("output_records"), outcomes.get("strict_records"), deepcopy(ref) if isinstance(ref, dict) else None]
 
 
 def failure_summary_refs(summary):

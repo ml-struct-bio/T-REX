@@ -19,7 +19,7 @@ def modern_view(evidence, monkeypatch):
     return profile(replace(evidence, task_context=ctx))
 
 
-def two_parents(campaign, monkeypatch, module, aliases):
+def two_parents(campaign, monkeypatch, module):
     from trex.schemas import ResultRecord
     from trex.execution import campaign_runtime as runtime
     adapter, evidence = campaign

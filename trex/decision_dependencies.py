@@ -7,7 +7,7 @@ required; collecting data in the controller never upgrades an earlier response.
 from copy import deepcopy
 import json
 
-from .identity import RecordRef, digest
+from .identity import ContextIntegrityError, RecordRef, digest
 from .candidate_hypotheses import candidate_intent_contracts
 
 PROFILE = "contract_dependencies"
@@ -291,7 +291,7 @@ def _covers(shown, required):
 def enrich(body, context, assessment, *, max_refs):
     """Retrieve bounded components from the frozen context, not a new archive scan."""
     if digest({k: v for k, v in context.items() if k != "context_sha256"}) != context.get("context_sha256"):
-        raise ValueError("Dependency source context hash mismatch")
+        raise ContextIntegrityError("Dependency source context hash mismatch")
     rows = {digest(r["ref"]): r for r in context.get("input_rows") or []}
     needed = {}
     for proposal in assessment["proposals"]:

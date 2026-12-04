@@ -667,7 +667,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         entries.append((ref, row))
         dependencies = hypothesis_comparison_refs(hypothesis)
         dependencies.extend((ref for ref in hypothesis_parent_refs(hypothesis) if ref not in dependencies))
-        questions.append({'detail_ref': ref.to_dict(), 'hypothesis_id': hypothesis.hypothesis_id, **assessment_views.get(hypothesis.hypothesis_id, {}), **{'description': hypothesis.description}, 'intent': hypothesis.intent, **{'proposals': hypothesis_proposals(hypothesis), 'comparison_refs': hypothesis.comparison_refs}, **({'reference_origin': hypothesis.reference_origin} if getattr(hypothesis, 'reference_origin', None) else {}), **derived_request_completion(adapter, hypothesis, state=question_state), **({'outcome': outcomes.get(hypothesis.hypothesis_id, no_launches)} if launch_outcomes is not None else {}), 'dependencies': dependencies, 'unresolved_dependencies': [r for r in dependencies if digest(r) not in available_refs], 'retention_reason': 'pending_execution' if pending else 'recent_question' if hypothesis.hypothesis_id in recent_stateless else 'archived_question', 'interpretation': 'Recorded question/interpretation, not approval, execution or experimental evidence.'})
+        questions.append({'detail_ref': ref.to_dict(), 'hypothesis_id': hypothesis.hypothesis_id, **assessment_views.get(hypothesis.hypothesis_id, {}), **{'description': hypothesis.description}, 'intent': hypothesis.intent, **{'proposals': hypothesis_proposals(hypothesis), 'comparison_refs': hypothesis.comparison_refs}, **({'reference_origin': hypothesis.reference_origin} if getattr(hypothesis, 'reference_origin', None) else {}), **derived_request_completion(adapter, hypothesis, state=question_state), **({'outcome': outcomes.get(hypothesis.hypothesis_id) or dict(no_launches)} if launch_outcomes is not None else {}), 'dependencies': dependencies, 'unresolved_dependencies': [r for r in dependencies if digest(r) not in available_refs], 'retention_reason': 'pending_execution' if pending else 'recent_question' if hypothesis.hypothesis_id in recent_stateless else 'archived_question', 'interpretation': 'Recorded question/interpretation, not approval, execution or experimental evidence.'})
     from ..observations import geometry as observation_geometry
     from ..observations.ingest import context_entries as observation_entries
     geometry_reviews = None
@@ -971,7 +971,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     from ..schemas import DispatchRecord
     work_view = active_work_view(state['batches'], (to_jsonable(row) for row in adapter.archive.iter_records(DispatchRecord, copy_records=False)), review_batch_ids=review_batch_ids, now=context['current_time_unix'], allocation_deadline=float(os.environ.get('TREX_ALLOCATION_DEADLINE_EPOCH', 'inf')))
     if work_view['items']:
-        review_comparison(adapter, evidence, state, work_view, context.get('capabilities') or {})
+        review_comparison(evidence, state, work_view, context.get('capabilities') or {}, launch_outcomes)
         context['active_work'] = work_view
     context['allocation_remaining_wall_s'] = max(0, evidence.remaining_wall_h * 3600)
     context['review_scope'] = 'existing_work_control_only' if control_only else 'drained_tranche_planning'
@@ -1780,21 +1780,14 @@ def derived_request_completion(adapter, hypothesis, *, state=None):
             "request_receipts": receipts}
 
 
-def review_comparison(adapter, evidence, state, work_view, capabilities) -> None:
+def review_comparison(evidence, state, work_view, capabilities, launch_outcomes) -> None:
     """Add to each running launch of the active-work view its strict successes so far and its family's row of
     the family comparison (recorded facts and their interval; no projection of future SU)."""
-    import collections
     from ..evidence.family_comparison import compare
     from ..evidence.route_views import family_accounting
-    from ..schemas import ResultRecord
     running = {bid: row for bid, row in work_view['items'].items() if row.get('state') == 'claimed'}
     if not running:
         return
-    strict = collections.Counter()
-    for record in adapter.archive.iter_records(ResultRecord, copy_records=False):
-        bins = record.bins or {}
-        if bins.get('canonical_evaluation_class') == 'strict' and bins.get('generation_launch_id') in running:
-            strict[bins['generation_launch_id']] += 1
     accounting = family_accounting({'family_route_accounting': evidence.family_route_accounting,
                                     'route_ledger': evidence.route_ledger})
     enabled = [family for family, cap in capabilities.items() if isinstance(cap, dict) and cap.get('executable')]
@@ -1802,7 +1795,7 @@ def review_comparison(adapter, evidence, state, work_view, capabilities) -> None
     for bid, row in running.items():
         family = row.get('method') or (state['batches'].get(bid) or {}).get('method_family')
         fam = comparison['families'].get(family) or {}
-        row['strict_so_far'] = strict.get(bid, 0)
+        row['strict_so_far'] = (launch_outcomes or {}).get(bid, {}).get('strict', 0)
         row['family_evidence'] = {k: fam.get(k) for k in ('evidence', 'route_gpu_h', 'evaluated', 'strict', 'su',
                                                           'su_per_gpu_h', 'su_per_gpu_h_90') if k in fam}
     work_view['comparison_meaning'] = (
@@ -1846,7 +1839,9 @@ def question_receipts(adapter, hypothesis, *, state=None):
             continue
         observations = {oid: state["obligations"][oid] for b in batches for oid in b["observation_ids"]}
         sealed = all(state["rounds"][rid]["tranche_sealed"] for b in batches for rid in b["round_ids"])
-        complete = bool(observations) and sealed and all(o["status"] == "complete" for o in observations.values())
+        complete = bool(observations) and sealed and all(
+            o["status"] == "complete" and o.get("inline_evaluation_status", "complete") == "complete"
+            for o in observations.values())
         # Paired blocks: every arm has complete L or a recorded inadmissible endpoint
         # (the ledger's paired_L_complete excludes recorded inadmissible arms,
         # which are never L observations and never counted as complete L).
@@ -1857,7 +1852,8 @@ def question_receipts(adapter, hypothesis, *, state=None):
         if observations or any(b["batch_sealed"] for b in batches):
             receipt = {"request_id": request["request_id"], "status": "complete" if complete else "incomplete",
                 "protocol_id": request["protocol_id"], "obligation_ids": sorted(observations),
-                "receipt_refs": [o["receipt_ref"] for o in observations.values() if o["status"] == "complete"]}
+                "receipt_refs": [o["receipt_ref"] for o in observations.values() if o["status"] == "complete"
+                                 and o.get("inline_evaluation_status", "complete") == "complete"]}
             if paired:
                 receipt["paired_inadmissible_design_keys"] = sorted(
                     key for summary in paired for key in summary["paired_inadmissible_design_keys"])

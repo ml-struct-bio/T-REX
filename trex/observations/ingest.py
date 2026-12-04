@@ -451,12 +451,14 @@ def question_receipts(adapter, hypothesis, *, state=None) -> list[dict]:
         alias = _alias(request)
         matches = [o for o in observation_ledger.records(state).values() if alias in o["aliases"]]
         if request.get("kind") == "af2_refold":
-            matches += [{"status": o["status"], "receipt": {"result_ref": o["receipt_ref"]}, "observation_id": o["obligation_id"]}
+            matches += [{"status": o["status"], "receipt": {"result_ref": o["receipt_ref"]}, "observation_id": o["obligation_id"],
+                         "inline_evaluation_status": o.get("inline_evaluation_status", "complete")}
                         for o in state["obligations"].values() if o.get("source_ref") == request["input_ref"]
                         or o.get("receipt_ref") == request["input_ref"]]
         if not matches:
             continue
-        complete = [m for m in matches if m["status"] == "complete"]
+        complete = [m for m in matches
+                    if m["status"] == "complete" and m.get("inline_evaluation_status", "complete") == "complete"]
         out.append({"request_id": request["request_id"], "status": "complete" if complete else "incomplete",
                     "protocol_id": request["protocol_id"],
                     "observation_ids": sorted(m["observation_id"] for m in matches),

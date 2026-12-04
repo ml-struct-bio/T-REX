@@ -127,6 +127,14 @@ def test_question_completion_reads_one_ledger_snapshot():
     assert reads == [True]
 
 
+def test_a_closed_complexa_final_whose_own_af2_check_failed_does_not_complete_the_question():
+    adapter, card, state = _setup()
+    state["obligations"]["obligation-local"]["inline_evaluation_status"] = "failed"
+    result = runtime.derived_request_completion(adapter, card, state=state)
+    assert result["observation_request_status"] == "incomplete"
+    assert result["request_receipts"][0]["receipt_refs"] == []
+
+
 @pytest.mark.parametrize("foreign_batch", [False, True])
 @pytest.mark.parametrize("difference", [None, "input-ref", "seeds", "protocol"])
 def test_explicit_input_reuse_across_questions_preserves_exact_request_matching(foreign_batch, difference):

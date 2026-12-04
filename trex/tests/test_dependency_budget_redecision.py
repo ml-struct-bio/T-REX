@@ -16,7 +16,7 @@ from trex.tests.fixtures.output_compaction import compact_output
 def test_redecision_admission_exhausted_preserves_supported_proposal(campaign, monkeypatch, role, limit):
     import copy
     module = planner if role == 'planner' else supervisor
-    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, module, False)
+    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, module)
     obj = final(blocked)
     obj['cards'].append(good)
     hypotheses = planner._materialize_cards(obj, target_id=evidence.target_id, tick_id=1)

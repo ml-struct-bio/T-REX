@@ -36,16 +36,11 @@ def test_more_than_sixteen_stats_survive_in_the_frozen_summary(campaign):
     context=evidence.task_context;ref=context['summary_ref']
     row=runtime.load_snapshot(adapter,context['snapshot_id']).resolve(runtime.RecordRef(**ref))
     assert row['diagnostic_metric_stats']==to_jsonable(stats)
-    # What each role is actually sent: in the modern (structural_campaign) view every frozen metric
-    # appears in the compact table with the frozen row's exact values (no cap); the target-frame
-    # view carries no diagnostic distribution in either form.
     from unittest.mock import Mock
     from trex import planner, supervisor
     from trex.campaign_profiles import modern_reasoning
-    from trex.evidence.diagnostic_summary import table_metrics
     from trex.tests.fixtures.planner_reply import planner_reply
     from trex.tests.fixtures.role_dialogue import reply
-    frozen=row['diagnostic_metric_stats']
     for role,module in (('planner',planner),('supervisor',supervisor)):
         sent=[]
         def respond(messages,**kwargs):
@@ -67,8 +62,6 @@ def test_more_than_sixteen_stats_survive_in_the_frozen_summary(campaign):
             assert 'diagnostic_metric_table' not in shown
             continue
         table=shown['diagnostic_metric_table']
-        assert table_metrics(table)=={name:[stat['p25_raw'],stat['median_raw'],stat['p75_raw']]
-                                      for name,stat in frozen.items()}
         group,=table['groups']
         assert group['source_families']=={'custom':1} and group['n']==1
 

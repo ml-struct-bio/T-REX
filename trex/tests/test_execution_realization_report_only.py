@@ -189,7 +189,7 @@ def test_no_result_dispatch_reaches_both_roles_through_the_failure_summary_and_t
     row = next(r for r in source['row']['execution_realization']['work_records']['entries']
                if r.get('dispatch_id') == dispatch.dispatch_id)
     assert row['state'] == state and row['route_id'] == candidate_route_id(candidate)
-    expected = [candidate.method_family, state, dispatch.system_reason, candidate_route_id(candidate), None, None]
+    expected = [candidate.method_family, state, dispatch.system_reason, candidate_route_id(candidate), None, None, None, None]
     for role, module in (('planner', planner), ('supervisor', supervisor)):
         body = json.loads(module.build_user_prompt(evidence, [], []))
         assert 'execution_realization' not in body['evidence']

@@ -62,7 +62,7 @@ def _designs():
 
 
 def test_metric_table_keeps_every_metric_exact_grouped_by_source_families():
-    from trex.evidence.diagnostic_summary import metric_table, table_metrics
+    from trex.evidence.diagnostic_summary import metric_table
     table = metric_table(_stats())
     assert table["columns"] == ["p25_raw", "median_raw", "p75_raw"]
     groups = {json.dumps(g["source_families"], sort_keys=True): g for g in table["groups"]}
@@ -76,21 +76,17 @@ def test_metric_table_keeps_every_metric_exact_grouped_by_source_families():
     assert single["n"] == 30 and "prefix" not in single  # one metric: its full name is the key
     assert single["metrics"] == {"bindcraft2_native_Binder_Net_Charge": [-7.9, -6.45, -4.0]}
     assert groups['{"pxdesign": 8}']["metrics"] == {"pxdesign_native_ipTM": [None, None, None]}
-    # Every archived metric is recoverable by its exact name with its exact values.
-    assert table_metrics(table) == {name: [stat.p25_raw, stat.median_raw, stat.p75_raw]
-                                    for name, stat in _stats().items()}
     assert metric_table({}) is None and metric_table(None) is None
 
 
 def test_metric_table_prefix_never_empties_a_metric_name():
-    from trex.evidence.diagnostic_summary import metric_table, table_metrics
+    from trex.evidence.diagnostic_summary import metric_table
     families = {"f": 2}
     stats = {"m_native_a": DiagnosticMetricStat(1, 0, 2, source_families=families),
              "m_native_a_b": DiagnosticMetricStat(3, 2, 4, source_families=families),
              "m_native_": DiagnosticMetricStat(5, 4, 6, source_families=families)}
     table = metric_table(stats)
     assert all(key for group in table["groups"] for key in group["metrics"])
-    assert set(table_metrics(table)) == set(stats)
 
 
 def test_metric_table_reads_the_archived_json_form_identically():

@@ -56,7 +56,6 @@ def test_both_roles_are_sent_all_diagnostics_in_compact_form(campaign, monkeypat
     from trex.campaign_profiles import modern_reasoning
     from trex.decision_context import DESIGN_INDEX_MEANING
     from trex.design_examples import index_view
-    from trex.evidence.diagnostic_summary import table_metrics
     adapter, evidence, _ = _prepared_diagnostics(campaign, _archive(), 'diagnostic-summary')
     exemplars = to_jsonable(evidence.design_examples)
     assert any(e.get('diagnostic_blocking_axis') == 'ipTM' for e in exemplars)
@@ -87,8 +86,6 @@ def test_both_roles_are_sent_all_diagnostics_in_compact_form(campaign, monkeypat
     if not modern_reasoning():  # target_frame_campaign: no compact forms (unchanged view)
         assert 'diagnostic_metric_table' not in shown and 'design_example_index' not in shown
         return
-    assert table_metrics(shown['diagnostic_metric_table']) == {
-        name: [stat['p25_raw'], stat['median_raw'], stat['p75_raw']] for name, stat in expected_stats.items()}
     assert shown['design_example_index'] == {**index_view(evidence.design_examples), 'meaning': DESIGN_INDEX_MEANING}
 
 

@@ -82,7 +82,7 @@ def test_timeout_retains_only_supported_choice_and_original_view(campaign, monke
     from trex.tests.fixtures.output_compaction import compact_output
     from trex.execution.control_actions import apply_actions
     module = planner if role == "planner" else supervisor
-    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, module, False)
+    adapter, evidence, blocked, good = two_parents(campaign, monkeypatch, module)
     obj = final(blocked)
     obj["cards"].append(good)
     hypotheses = planner._materialize_cards(obj, target_id=evidence.target_id, tick_id=1)
@@ -150,7 +150,7 @@ def test_timeout_retains_only_supported_choice_and_original_view(campaign, monke
     ValueError("ordinary error mentioning timeout"),
 ])
 def test_hard_errors_do_not_use_timeout_recovery(campaign, monkeypatch, failure):
-    _, evidence, blocked, good = two_parents(campaign, monkeypatch, planner, False)
+    _, evidence, blocked, good = two_parents(campaign, monkeypatch, planner)
     obj = final(blocked)
     obj["cards"].append(good)
     client = MagicMock()

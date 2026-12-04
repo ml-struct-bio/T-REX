@@ -1206,10 +1206,6 @@ def _restate_presentation(out, before):
 def _fresh(body, system_prompt, role=None):
     """A packing state for ``body``: structural bodies leave the static members in the system prompt."""
     out = _Request(copy.deepcopy(body), system_prompt)
-    for key in ("task_context", "evidence", "candidates", "hypotheses", "active_hypotheses",
-                "observation_proposals", "observation_inputs"):
-        if isinstance(out.get(key), (dict, list)):
-            out[key] = deepcopy(out[key])
     before = digest(out.get("task_context")) if isinstance(out.get("task_context"), dict) else None
     if isinstance(out.get("task_context"), dict):
         from ..target_context_view import normalize_context

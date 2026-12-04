@@ -789,9 +789,9 @@ def apply_actions(adapter, context, actions, selected_candidates, *, decision_id
         responses = {**replays, **responses, **not_dispatched}
         state.setdefault('scientific_decisions', {})[decision_id] = {**({'reference_origin': reference_origin} if reference_origin else {}), 'payload_sha256': digest(payload), 'approved_candidate_ids': approved, 'launch_expectations': copy.deepcopy({k: v for (k, v) in launch_expectations.items() if k in approved}), 'actions': copy.deepcopy(supervisor_actions), 'snapshot_id': context['snapshot_id'], 'responses': copy.deepcopy(responses), 'rejections': receipts}
         if startup_offers:
-            decisions[decision_id]['startup_offers'] = copy.deepcopy(startup_offers)
+            state['scientific_decisions'][decision_id]['startup_offers'] = copy.deepcopy(startup_offers)
         if ranked_start is not None:
-            decisions[decision_id]['system_action'] = copy.deepcopy(ranked_start)
+            state['scientific_decisions'][decision_id]['system_action'] = copy.deepcopy(ranked_start)
         return ActionResult(approved, responses, rejected=rejected, rejection_receipts=receipts, startup_offers=startup_offers)
 
     def typed_apply(state):

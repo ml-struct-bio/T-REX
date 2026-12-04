@@ -110,7 +110,7 @@ def line(body,candidate,dispatch,state):
   return False
  recent=summary['recent']
  assert recent['columns']==list(FAILURE_COLUMNS)
- return [candidate.method_family,state,dispatch.system_reason,candidate_route_id(candidate),None,None] in recent['rows']
+ return [candidate.method_family,state,dispatch.system_reason,candidate_route_id(candidate),None,None,None,None] in recent['rows']
 
 
 def both(adapter,evidence):
