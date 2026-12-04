@@ -117,7 +117,7 @@ def test_guard_records_stop_and_ignores_historical_failures(tmp_path):
     events = list(tmp_path.glob("llm_auth_stop_*.json"))
     assert len(events) == 1
     event = json.loads(events[0].read_text())
-    assert event["action"] == "stop_dispatch_and_drain_workers"
+    assert event["action"] == "planning fault: retried with a doubling delay (up to 900 s); dispatch continues"
     assert len(event["failed_call_ids"]) == 3
     assert len(list(archive.iter_records(type(record(0))))) == 4
 

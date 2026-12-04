@@ -8,7 +8,7 @@ run:
   charged_worker_gpus: 3         # must equal len(worker_gpus)
   max_wall_hours: 12
 llm:
-  profile: qwen_32k              # or qwen_32k_nothink
+  profile: qwen_32k_nothink      # or qwen_32k
   base_url: http://127.0.0.1:28483/v1
   server:
     python: /path/to/T-REX/.venv-serving/bin/python

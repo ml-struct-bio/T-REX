@@ -51,8 +51,8 @@ flowchart LR
 - **Workers** run one job per GPU. While the LLMs deliberate, a free worker can
   start an admitted AF2 evaluation or a funded generation job from the queue.
   If the queue empties, the controller can repeat the setup behind the most recent
-  confirmed new SU once. While a decision is being made, free workers with nothing
-  queued can then take copies of setups that produced a confirmed new SU in the last two hours: four per
+  confirmed new SU once. While a decision is being made or a failed decision waits to
+  retry, free workers with nothing queued can then take copies of setups that produced a confirmed new SU in the last two hours: four per
   setup, plus four more for each new SU one of its copies finds. Both are subject to the budget. Only completed canonical AF2
   evaluations count toward strict success and SU. See [dispatch order and eligibility](docs/running.md#controller-settings).
 
@@ -251,7 +251,7 @@ API-key providers.
 | `opus5_32k_medium` | Claude Opus 5 through Claude Code | Claude subscription login; no GPU |
 | `sonnet55_32k_medium` | Claude Sonnet 5.5 through Claude Code | Claude subscription login; no GPU |
 | `qwen_32k` | Local Qwen3.6-27B-FP8, thinking on | vLLM serving environment, weights, one GPU |
-| `qwen_32k_nothink` | Local Qwen3.6-27B-FP8, thinking off (Planner temperature 0.2, Supervisor 0.0) | as above |
+| `qwen_32k_nothink` | Local Qwen3.6-27B-FP8, thinking off (Planner temperature 0.2, Supervisor 0.0); the recommended Qwen profile | as above |
 
 All four request at most 32,768 output tokens per call with a 600 s timeout; the
 Claude profiles use medium effort.
@@ -705,8 +705,9 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
 - **Scheduling.** While the LLMs deliberate, free workers can start queued AF2
   evaluations and design launches that were already approved; when that queue is
   empty, the controller can repeat the setup behind the most recent new SU once and,
-  while a decision is being made, fill free workers with copies of setups that
-  produced a new SU in the last two hours. The LLMs see the worker capacity expected
+  while a decision is being made or a failed decision waits to retry, fill free
+  workers with copies of setups that produced a new SU in the last two hours. The
+  LLMs see the worker capacity expected
   until the next decision, and standby offers are capped at twice the worker count.
   The Foldseek clustering that runs before each decision and the structural-root
   clustering run in parallel, each with up to 8 threads (half of the CPUs). If

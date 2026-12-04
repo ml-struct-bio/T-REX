@@ -61,7 +61,9 @@ SCOPE_COMPLEXA_INLINE = {
     **SCOPE, "numerator": "strict canonical rows of the whole archive (POST drain L included), clustered per TM: "
                           "canonical L rows of non-Complexa designs and Complexa finals judged strict by "
                           "Complexa's own launch-pinned AF2 check (no L); admitted L closed without a complete "
-                          "evaluation is not in it and is counted in drain.admitted_L_unevaluated"}
+                          "evaluation is not in it and is counted in drain.admitted_L_unevaluated, which counts "
+                          "admitted L obligations only (Complexa finals without a complete inline verdict are "
+                          "not counted there)"}
 
 
 

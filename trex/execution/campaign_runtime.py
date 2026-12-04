@@ -623,7 +623,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         entries.append((RecordRef(origin, 'result', result.result_id, digest(row)), row))
     from .. import assessment_memory
     # A controller copy (SU repeat or idle fill) is not the question's own launch; it keeps no question open.
-    pending_hypotheses = {hid for (bid, batch) in state['batches'].items() if not summary['batches'][bid].get('obligation_closed', False) and not controller_copy(batch) for hid in candidate_hypothesis_ids(batch.get("approved_candidate"), archive_id=adapter.origin)}
+    pending_hypotheses = {hid for (bid, batch) in state['batches'].items() if not (summary['batches'][bid].get('obligation_closed', False) and summary['batches'][bid].get('batch_sealed', False)) and not controller_copy(batch) for hid in candidate_hypothesis_ids(batch.get("approved_candidate"), archive_id=adapter.origin)}
     pending_hypotheses.update((assessment_memory._request_hypothesis_id(r, archive_id=adapter.origin) for obs in state.get('advisory_observations', {}).values() if obs.get('status') in {'queued', 'running', 'held'} for r in obs.get('requests', [])))
     (outcomes, no_launches) = ({}, {'launches': 0, 'pending': 0, 'gpu_h': 0.0, 'evaluated': 0, 'strict': 0, 'su': 0})
     if launch_outcomes is not None:
@@ -636,7 +636,8 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
             for hid in candidate_hypothesis_ids(batch.get('approved_candidate'), archive_id=adapter.origin):
                 o = outcomes.setdefault(hid, dict(no_launches))
                 o['launches'] += 1
-                o['pending'] += not summary['batches'][bid].get('obligation_closed', False)
+                o['pending'] += not (summary['batches'][bid].get('obligation_closed', False)
+                                     and summary['batches'][bid].get('batch_sealed', False))
                 o['gpu_h'] = _sum_cost((o['gpu_h'], launch.get('gpu_h', 0.0)))
                 for k in ('evaluated', 'strict', 'su'):
                     o[k] += launch.get(k, 0)

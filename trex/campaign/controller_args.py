@@ -49,7 +49,7 @@ def controller_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--llm-profile",
         default=os.environ.get("TREX_LLM_PROFILE") or None,
-        help="named LLM profile (qwen_32k, sonnet55_32k_medium, opus5_32k_medium; historical presets remain available)",
+        help="named LLM profile (qwen_32k_nothink, qwen_32k, sonnet55_32k_medium, opus5_32k_medium; historical presets remain available)",
     )
     # Unset values resolve from the named profile or the provider defaults.
     parser.add_argument("--llm-timeout-s", type=float, default=_env("TREX_LLM_TIMEOUT_S", float))

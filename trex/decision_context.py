@@ -342,7 +342,8 @@ def evidence_view(evidence):
                                  ">= 1 SU and >= best_min_gpu_h recorded whose interval has the highest lower bound. "
                                  "evidence = below_best (interval upper bound < best family's lower bound), measured "
                                  "(>= 1 SU), not_ruled_out (0 SU, interval still reaches the best family's lower bound, "
-                                 "or never launched). A 0 from few evaluated designs is not evidence that a family is worse.",
+                                 "or never launched), unknown (any GPU-h component unrecorded, or the route table "
+                                 "unavailable). A 0 from few evaluated designs is not evidence that a family is worse.",
             **({} if "execution_realization" in report_only else {
             "execution_realization": "Recorded starts keep their existing non-chain dispatch scope. "
                              "Failure categories count whole-history raw-family failure records. "

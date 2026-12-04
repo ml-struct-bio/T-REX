@@ -2898,8 +2898,8 @@ class _TrancheLoop:
 
     def _dispatch_standby(self) -> None:
         """Fill otherwise free GPU slots from the ranked pool, then one confirmed SU repeat, then,
-        while a decision is in flight and nothing was queued, one idle fill per remaining free
-        worker (``idle_fill``)."""
+        while a decision is being made or a failed decision waits to retry and nothing was queued,
+        one idle fill per remaining free worker (``idle_fill``)."""
         pool = self.ready_pool
         if pool is None or self.llm_stop is not None or self.runner._outcome is not None:
             return
@@ -2946,6 +2946,7 @@ class _TrancheLoop:
             repeat = try_su_repeat(self.tranches, evidence, tick_id=evidence.tick_id)
             if repeat is not None:
                 committed_ids.append(repeat.candidate_id)
+                room -= 1
                 self.last_repeat_anchor = anchor
                 print(f"  [su_repeat] {repeat.candidate_id} from SU result {self.last_repeat_anchor}", flush=True)
         planning_waits = time.time() < getattr(self, "retry_planning_at", 0.0)  # a failed decision waits to retry

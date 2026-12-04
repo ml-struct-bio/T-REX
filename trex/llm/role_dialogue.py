@@ -76,9 +76,9 @@ def _role_time_exhausted(message, usage, *, failure_kind, recover):
 
 
 def _recoverable_timeout(exc):
-    from ..execution.deadline import PlanningDeadlineReached
+    from ..execution.deadline import PlanningDeadlineReached, dispatch_open
     detail = getattr(exc, "usage", {}) or {}
-    if (isinstance(exc, PlanningDeadlineReached)
+    if (isinstance(exc, PlanningDeadlineReached) or not dispatch_open()  # a call cut off at the planning deadline
             or detail.get("timeout_scope") == "planning_deadline_reached"
             or detail.get("resolved_model_status") == "mismatch"
             or detail.get("failure_kind") not in {None, "timeout"}):

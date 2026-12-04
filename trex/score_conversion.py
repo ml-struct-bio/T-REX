@@ -108,6 +108,7 @@ def pending_score_conversion_parents(
     for record in results:
         capability = registry.get(record.method_family)
         if (record.exit_status != "ok" or record.result_id in returned
+                or "inline_evaluation_status" in (record.bins or {})  # judged inline; never converted
                 or (capability is not None and capability.role == "refilter")):
             continue
         axes = record.metrics or {}

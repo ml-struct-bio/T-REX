@@ -336,3 +336,15 @@ def test_fills_while_a_failed_decision_waits_to_retry(hook):
     loop.retry_planning_at = time.time() + 600
     _TrancheLoop._dispatch_standby(loop)
     assert loop.dispatched == ["fill-1", "fill-2"] and hook.fills == ["tick005", "tick005"]
+
+
+def test_an_su_repeat_takes_one_of_the_free_workers(hook, monkeypatch):
+    """Three free workers, one SU repeat: two idle fills, never a fourth launch."""
+    from trex.controller import _TrancheLoop
+    from trex.execution import su_repeat
+    monkeypatch.setattr(su_repeat, "try_su_repeat",
+                        lambda adapter, evidence, *, tick_id: SimpleNamespace(candidate_id="repeat"))
+    loop = hook.make(free=3)
+    loop.last_repeat_anchor = None  # a new published founder
+    _TrancheLoop._dispatch_standby(loop)
+    assert loop.dispatched == ["repeat", "fill-1", "fill-2"]

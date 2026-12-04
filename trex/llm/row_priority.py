@@ -235,7 +235,7 @@ def index_legend(archive_id) -> dict:
     """Constant per archive: how to read an entry and cite it as an exact ref."""
     return {"columns": list(INDEX_COLUMNS), "archive_id": archive_id, "kind": "result",
             "metrics": "exact canonical L values; null = the row has no complete canonical L",
-            "route_id": "exact requested generator setup in evidence.route_ledger; null = no generator-route link; consult the full row for role and provenance",
+            "route_id": "exact requested generator setup in evidence.route_ledger; null = no generator-route link",
             "order": "priority: " + ", ".join(CLASSES) + "; entries are rows not sent in full"}
 
 

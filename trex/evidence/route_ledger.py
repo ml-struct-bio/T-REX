@@ -79,7 +79,7 @@ LEDGER_MEANING = ("Result input_rows.route_id links to this table; null means at
                   "summed); launches by "
                   "execution state; finals/L from the tranche ledger; strict/near-miss rows and owned SU (first "
                   "strict row of a SU cluster owns it) of the route's designs; canonical_evaluation_failed_axes = how many evaluated "
-                  "non-strict canonical L rows fail each strict axis (a row can fail several); "
+                  "non-strict canonical L or Complexa inline rows fail each strict axis (a row can fail several); "
                   "closed_without_finals_gpu_h = GPU-h of launches that ended with no final; "
                   "median_completed_launch_gpu_h = median GPU-h of launches that ended with finals (a lease "
                   "shorter than this rarely completes); execution_scope preserves the exact parent revision and frozen input when "
@@ -418,7 +418,7 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
                 root_row['su'] += 1
                 if launch:
                     launch['su'] += 1
-        elif L_row:
+        elif L_row or is_complexa_inline_record(r):
             for axis in failed_strict_axes(r):
                 row['canonical_evaluation_failed_axes'][axis] = row['canonical_evaluation_failed_axes'].get(axis, 0) + 1
         if not strict and is_near_miss_credit(r):

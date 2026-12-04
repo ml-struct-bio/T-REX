@@ -308,7 +308,7 @@ def _commit_copy(adapter, *, state, latest, discovery_tick, source, oid, budget,
                 or signature(evidence_path) != stamp or tuple(signature(p) for p in paths) != inputs
                 or current["obligations"][oid] != state["obligations"][oid]
                 or current["batches"][bid].get("approved_candidate") != to_jsonable(source)
-                or (deadline is not None and deadline - now < (native_cap + current["L_cap_gpu_h"]) * 3600)
+                or (deadline is not None and deadline - now < (current["batches"][bid]["charged_gpu_h"] + current["L_cap_gpu_h"]) * 3600)
                 or (still_valid is not None and not still_valid(current))):
             return None
         try:

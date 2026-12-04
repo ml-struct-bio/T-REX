@@ -58,8 +58,8 @@ class ContextHealthGuard:
                 event = {"kind": "persistent_llm_context_overflow", "model": record.model,
                          "role": record.role, "failed_call_ids": list(failures),
                          "context_budget": budget, "threshold": self.threshold,
-                         "action": "stop_dispatch_and_drain_workers",
-                         "resume_requires": "successful_same_role_context_replay"}
+                         "action": "planning fault: retried with a doubling delay (up to 900 s); dispatch continues",
+                         "resume_requires": "automatic_on_next_successful_call"}
                 path = archive.root / f"llm_context_stop_{time.time_ns()}.json"
                 temporary = path.with_suffix(".tmp")
                 temporary.write_text(json.dumps(event, indent=2) + "\n")

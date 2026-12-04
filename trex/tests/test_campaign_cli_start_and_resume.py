@@ -189,15 +189,15 @@ def test_call_records_carry_the_attempt_and_the_report_counts_reasks(campaign, m
     accounting = view['decision_call_accounting']
     assert accounting['by_role'][role]['re_asks'] == 1 and accounting['by_role'][other]['re_asks'] == 0
     assert accounting['totals']['re_asks'] == 1 and accounting['totals']['attempt_not_recorded'] == 0
-    assert 'Re-asks, in-call repairs, re-decisions and lookups (counted separately)' in render(view)
+    assert 'Re-asks, re-decisions and lookups (counted separately)' in render(view)
 
 def test_report_counts_reasks_repairs_and_lookups_separately():
     from trex.reporting.decisions import call_accounting
     calls = [{'role': 'planner', 'provider_usage': {'rejection_reinvocation': 0, 'context_calls': [{'lookup_kind': 'needs_context_refs'}, {}]}}, {'role': 'planner', 'provider_usage': {'rejection_reinvocation': 1, 'context_calls': [{}]}}, {'role': 'supervisor', 'provider_usage': {'rejection_reinvocation': 0, 'schema_repair': {'status': 'accepted'}, 'context_calls': [{'lookup_kind': 'needs_context_pages', 'lookup_refused': {'code': 'x'}}, {'lookup_kind': 'needs_context_refs'}, {}]}}, {'role': 'critic', 'provider_usage': {}}]
     result = call_accounting(calls)
-    assert result['totals'] == {'calls': 4, 're_asks': 1, 'in_call_repairs': 1, 're_decisions': 0, 'lookups': 3, 'attempt_not_recorded': 1}
-    assert result['by_role']['planner'] == {'calls': 2, 're_asks': 1, 'in_call_repairs': 0, 're_decisions': 0, 'lookups': 1, 'attempt_not_recorded': 0}
-    assert result['by_role']['supervisor'] == {'calls': 1, 're_asks': 0, 'in_call_repairs': 1, 're_decisions': 0, 'lookups': 2, 'attempt_not_recorded': 0}
+    assert result['totals'] == {'calls': 4, 're_asks': 1, 're_decisions': 0, 'lookups': 3, 'attempt_not_recorded': 1}
+    assert result['by_role']['planner'] == {'calls': 2, 're_asks': 1, 're_decisions': 0, 'lookups': 1, 'attempt_not_recorded': 0}
+    assert result['by_role']['supervisor'] == {'calls': 1, 're_asks': 0, 're_decisions': 0, 'lookups': 2, 'attempt_not_recorded': 0}
 
 @pytest.fixture(params=['su_per_worker_gpu_hour'])
 def definition(request, tmp_path):

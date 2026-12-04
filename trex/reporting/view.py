@@ -283,7 +283,7 @@ def render(view, output_dir=None):
               '<h2>5. History and integrity</h2>',
               block('Recorded progress history (all captured evidence ticks)',view['evidence_history']),
               block('Recorded LLM usage (abstain and fallback flags are separate)',summary['llm_usage']),
-              block('Re-asks, in-call repairs, re-decisions and lookups (counted separately)',view.get('decision_call_accounting')),
+              block('Re-asks, re-decisions and lookups (counted separately)',view.get('decision_call_accounting')),
               block('Recorded provider cost and allowance (unknown cost stays unresolved)',view.get('provider_cost')),
               block('Capture receipt', {k:view[k] for k in ('source_sha256','result_joins','parse_errors','snapshot_contract','captured_bytes','read_render_preparation_seconds')}),
               block('Reader limitations',view['limitations']), '</html>']

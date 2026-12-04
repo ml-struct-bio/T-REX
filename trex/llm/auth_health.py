@@ -55,8 +55,8 @@ class AuthenticationHealthGuard:
                     "threshold": self.threshold,
                     "failed_call_ids": list(self.failures),
                     "tick_id": record.tick_id,
-                    "action": "stop_dispatch_and_drain_workers",
-                    "resume_requires": "successful_authentication_smoke",
+                    "action": "planning fault: retried with a doubling delay (up to 900 s); dispatch continues",
+                    "resume_requires": "automatic_on_next_successful_call",
                 }
                 path = archive.root / f"llm_auth_stop_{time.time_ns()}.json"
                 atomic_json(path, event)

@@ -111,6 +111,27 @@ def test_a_transient_receipt_read_error_is_retried_not_annotated_as_missing(tmp_
     assert failed and "binder_scRMSD" in annotate_native_result(slot, record, campaign_seed=3).metrics
 
 
+@pytest.mark.parametrize("read", ["sha", "parse"])
+def test_a_transient_design_read_error_is_retried_not_annotated_as_missing(tmp_path, monkeypatch, read):
+    """An EIO on the final PDB (its sha read or its parse for the RMSD) is retried; the next pass measures the row."""
+    from pathlib import Path
+    from Bio.PDB import PDBParser
+    from trex.af2_protocol import annotate_native_result
+    from trex.identity import StorageWriteError
+    record, slot, _ = _row(tmp_path, monkeypatch)
+    owner, name = (Path, "read_bytes") if read == "sha" else (PDBParser, "get_structure")
+    original, failed = getattr(owner, name), []
+    def flaky(self, *args, **kwargs):  # one EIO on the first design read
+        if not failed:
+            failed.append(self)
+            raise OSError(5, "Input/output error")
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(owner, name, flaky)
+    with pytest.raises(StorageWriteError):
+        annotate_native_result(slot, record, campaign_seed=3)
+    assert failed and "binder_scRMSD" in annotate_native_result(slot, record, campaign_seed=3).metrics
+
+
 def test_inline_value_equals_the_canonical_L_value_for_the_same_prediction(tmp_path, monkeypatch):
     """The canonical L recomputes from its saved arrays (target then binder CA, as ColabDesign)."""
     from trex.af2_observation import ca_reference, recompute

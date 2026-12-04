@@ -40,7 +40,7 @@ def test_repeated_overflow_stops_but_not_first_transient(tmp_path):
         guard.check(archive)
     event = json.loads(next(tmp_path.glob("llm_context_stop_*.json")).read_text())
     assert len(event["failed_call_ids"]) == 3
-    assert event["action"] == "stop_dispatch_and_drain_workers"
+    assert event["action"] == "planning fault: retried with a doubling delay (up to 900 s); dispatch continues"
     ContextHealthGuard(archive, LOCAL_QWEN_MODEL).check(archive)  # resume ignores old calls
 
 

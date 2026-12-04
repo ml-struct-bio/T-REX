@@ -221,11 +221,13 @@ behind the most recent confirmed new SU once. It uses the same method, settings
 and execution parent, a fresh candidate ID, and a fresh reservation at the
 original generation cap plus the first canonical AF2 evaluation (the original initial
 round quota with Supervisor-directed tails). Existing retry,
-allocation and stop rules apply. The ledger identifies the source result and the
+allocation and stop rules apply. No copy is made when less allocation time
+remains than the source launch's charged generation GPU-hours plus one canonical
+AF2 evaluation cap. The ledger identifies the source result and the
 controller's reason for the new job. The next decision sees the running batch
 and can leave it running, extend its lease or stop it.
 
-While a decision is being made, if nothing is queued and no standby offer can start,
+While a decision is being made or a failed decision waits to retry, if nothing is queued and no standby offer can start,
 each remaining free worker can take one idle fill per pass. An idle fill copies a generation setup (method,
 settings and execution parent) behind a confirmed new SU published in the last two
 hours. Setups with the fewest controller copies go first. Among them, the highest

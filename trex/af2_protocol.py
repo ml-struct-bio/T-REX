@@ -209,7 +209,9 @@ def inline_binder_aligned_rmsd(receipt, pdb_path):
         if len(chains) < 2:
             return None, None
         coordinates, mapping = ca_reference(Path(pdb_path), ",".join(chains[:-1]), chains[-1])
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError) as exc:
+        if transient_failure(exc):  # retried by the next pass, never "missing"
+            raise StorageWriteError(f"read {pdb_path}: {type(exc).__name__}: {exc}") from exc
         return None, None
     binder = [c for c, m in zip(coordinates, mapping) if m["role"] == "binder"]
     if receipt.get("target_length") != len(mapping) - len(binder):
@@ -247,7 +249,9 @@ def annotate_native_result(slot, result, *, campaign_seed=None):
                 receipt = None
     except StorageWriteError:
         raise  # a transient receipt read is retried, never a row without its receipt
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError) as exc:
+        if transient_failure(exc):  # the final PDB read: retried by the next pass, never a row without it
+            raise StorageWriteError(f"read {artifact}: {type(exc).__name__}: {exc}") from exc
         receipt = None
     bins, metrics, artifacts = dict(result.bins), dict(result.metrics), dict(result.artifacts)
     from .campaign_profiles import COMPLEXA_INLINE_SCORE_SOURCE, complexa_inline_profile
