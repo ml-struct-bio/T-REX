@@ -44,10 +44,13 @@ def add_public_parsers(subparsers: argparse._SubParsersAction) -> None:
     setup.add_argument(
         "--asset-zip",
         type=Path,
-        help="import a previously downloaded T-REX-assets.zip instead of Google Drive",
+        help="import the assets from a mirror ZIP (scripts/manage_assets.py build-zip) "
+        "instead of downloading them from their upstream sources",
     )
     setup.add_argument(
-        "--drive-url", help="override the published Google Drive asset URL"
+        "--with-qwen",
+        action="store_true",
+        help="also install the Qwen3.6-27B-FP8 snapshot (about 31 GB; only for the local Qwen profiles)",
     )
     setup.add_argument(
         "--jobs",
@@ -102,9 +105,9 @@ def _setup(args: argparse.Namespace) -> int:
     setup_installation(
         root=_repository_root(),
         asset_root=args.asset_root,
-        drive_url=args.drive_url,
         asset_zip=args.asset_zip,
         jobs=args.jobs,
+        with_qwen=args.with_qwen,
     )
     return 0
 

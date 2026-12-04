@@ -240,10 +240,8 @@ def test_real_manifest_is_portable_and_has_expected_components():
         "complexa",
         "af2",
         "proteinmpnn",
-        "boltzgen",  # The published immutable ZIP retains its historical asset inventory.
         "qwen",
         "targets",
-        "colabdesign_bindcraft",
         "documentation",
     }
     text = assets.DEFAULT_MANIFEST.read_text()
@@ -322,7 +320,6 @@ def test_documentation_fetch_and_import_preserve_notices_and_setup(tmp_path):
     [
         ("setup/serving_requirements.lock.txt", "config/trex/serving_requirements.lock.txt"),
         ("setup/complexa_requirements.lock.txt", "config/trex/complexa_requirements.lock.txt"),
-        ("setup/bindcraft_requirements.lock.txt", "config/trex/bindcraft_requirements.lock.txt"),
         ("setup/complexa-dependencies.patch", "external/patches/complexa-dependencies.patch"),
         ("setup/bindcraft-production.patch", "external/patches/bindcraft-production.patch"),
     ],
@@ -360,23 +357,37 @@ def test_bundled_profiles_and_validation_scope_are_current():
         assert backend["fresh_install_validated"] is True
         assert backend["dependency_check"] == "passed: zero conflicts"
         assert backend["lock_sha256"] == docs[backend["lock"]]["sha256"]
-    assert backends["bindcraft"]["whole_job_completed"] is False
-    assert backends["boltzgen"]["whole_job_completed"] is True
+    # v1.1.0 installs no BindCraft (v1) or BoltzGen environment, and the bundle has no files for them.
+    assert set(backends) == {"complexa"}
+    assert not set(docs) & {"setup/bindcraft_requirements.lock.txt", "setup/boltzgen_requirements.lock.txt"}
     assert versions["validation_scope"]["immutable_final_release_replay"] is False
     assert "T-REX-publication/scripts" not in docs["SETUP.md"]["text"]
     assert "11 metadata" not in docs["SETUP.md"]["text"]
 
 
-def test_asset_release_file_counts_match_manifest():
+def test_every_asset_has_a_pinned_download_source():
+    """trex setup downloads every component from its upstream source; no file may lack one."""
     manifest = assets.load_manifest(assets.DEFAULT_MANIFEST)
-    release = json.loads(
-        (assets.REPO / "config/reproducibility/assets_release.json").read_text()
-    )
-    count = sum(len(component["files"]) for component in manifest["components"].values())
-    assert release["release"] == manifest["release"]
-    assert release["manifest_sha256"] == hashlib.sha256(
-        assets.DEFAULT_MANIFEST.read_bytes()
-    ).hexdigest()
-    assert release["manifest_files"] == count
-    # The manifest, checksum inventory and Git LFS attributes are ZIP metadata.
-    assert release["total_archive_files"] == count + 3
+    assert manifest["release"] == "1.1.0"
+    for name, component in manifest["components"].items():
+        for entry in component["files"]:
+            assert entry.get("url") or entry.get("text") is not None or (
+                "archive_member" in entry and component.get("archive_url")), (name, entry["path"])
+            if entry.get("url"):
+                assert entry["url"].startswith("https://"), entry["url"]
+
+
+def test_configure_connects_qwen_only_when_installed(tmp_path):
+    root, m, backends, env = setup_fixture(tmp_path)
+    qwen = root / m["components"]["qwen"]["files"][0]["path"]
+    qwen.unlink()
+    assets.configure(root, m, *backends, env)
+    assert "TREX_QWEN_MODEL_PATH" not in env.read_text()
+    qwen.write_bytes(b"synthetic asset")
+    env.unlink()
+    assets.configure(root, m, *backends, env)
+    assert "TREX_QWEN_MODEL_PATH" in env.read_text()
+    qwen.write_bytes(b"synthetic assex")  # same size, other bytes
+    env.unlink()
+    with pytest.raises(ValueError, match="SHA256"):
+        assets.configure(root, m, *backends, env)

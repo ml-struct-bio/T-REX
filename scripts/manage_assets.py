@@ -231,7 +231,7 @@ def fetch(
 
 
 def import_zip(root: Path, archive_path: Path, components: dict) -> None:
-    """Import only manifest-declared regular files from the release ZIP."""
+    """Import only manifest-declared regular files from an asset ZIP (see build-zip)."""
     with zipfile.ZipFile(archive_path) as archive:
         members = {}
         for info in archive.infolist():
@@ -265,77 +265,6 @@ def import_zip(root: Path, archive_path: Path, components: dict) -> None:
     print("ZIP import complete; all selected file hashes verified.", flush=True)
 
 
-def fetch_drive(
-    root: Path, components: dict, url: str, release_path: Path, cache: Path
-) -> None:
-    """Fetch a public Drive ZIP, verify the release hash, then import assets."""
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.hostname != "drive.google.com":
-        raise ValueError("Use the HTTPS Google Drive file sharing URL")
-    if "/folders/" in parsed.path or parsed.username or parsed.password:
-        raise ValueError("Provide the ZIP file link, not a folder link")
-    release = json.loads(release_path.read_text())
-    sha = release.get("sha256", "")
-    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha):
-        raise ValueError(
-            "The release manifest does not yet contain a verified ZIP SHA256"
-        )
-    size = release.get("size")
-    if type(size) is not int or size <= 0:
-        raise ValueError("Invalid release ZIP size")
-    missing = False
-    for component in components.values():
-        for entry in component["files"]:
-            dest = asset_path(root, entry["path"])
-            if dest.exists() or dest.is_symlink():
-                check_file(dest, entry)
-            else:
-                missing = True
-    if not missing:
-        print("All selected assets already present and hash-verified.")
-        return
-    cache.mkdir(parents=True, exist_ok=True)
-    download = cache / (sha + ".zip")
-    if download.is_symlink():
-        raise ValueError("Download cache archive must not be a symlink")
-    download_verified = False
-    if download.exists():
-        try:
-            check_file(download, {"size": size, "sha256": sha})
-            download_verified = True
-        except ValueError:
-            download.unlink()
-            print(f"Discarded invalid cached download: {download}", flush=True)
-    if not download.exists():
-        try:
-            import gdown
-        except ImportError as exc:
-            raise ValueError(
-                "Google Drive support requires: python -m pip install -e '.[assets]'"
-            ) from exc
-        try:
-            result = gdown.download(
-                url=url,
-                output=str(download),
-                resume=True,
-                use_cookies=False,
-                fuzzy=True,
-            )
-        except Exception as exc:
-            raise ValueError(
-                "Drive download failed "
-                f"({type(exc).__name__}: {exc}); check public file access, quota "
-                "and network, then retry"
-            ) from exc
-        if result is None:
-            raise ValueError(
-                "Drive download failed; check public download permission and retry"
-            )
-    if not download_verified:
-        check_file(download, {"size": size, "sha256": sha})
-    import_zip(root, download, components)
-
-
 def configure(
     root: Path,
     manifest: dict,
@@ -344,8 +273,11 @@ def configure(
     env_out: Path,
 ) -> None:
     """Connect asset files to existing backend checkouts; no environment installs."""
-    required = ("complexa", "af2", "proteinmpnn", "qwen", "targets")
-    components = selected_components(manifest, list(required))
+    required = ["complexa", "af2", "proteinmpnn", "targets"]
+    # The Qwen snapshot is needed only by the local Qwen profiles: connected when installed.
+    qwen = [asset_path(root, e["path"]) for e in manifest["components"]["qwen"]["files"]]
+    with_qwen = any(path.exists() or path.is_symlink() for path in qwen)
+    components = selected_components(manifest, required + ["qwen"] * with_qwen)
     for path in (complexa, community):
         if not path.is_dir():
             raise ValueError(f"Backend checkout does not exist: {path}")
@@ -390,9 +322,10 @@ def configure(
         "TREX_TARGET_ASSET_ROOT": root / "targets",
         "TREX_COMPLEXA_REPO": complexa,
         "TREX_LEGACY_COMPLEXA_REPO": community,
-        "TREX_QWEN_MODEL_PATH": root / "checkpoints/Qwen3.6-27B-FP8",
-        "TREX_MODEL_MANIFEST": REPO / "config/trex/qwen3_6_27b_fp8_model_manifest.json",
     }
+    if with_qwen:
+        values["TREX_QWEN_MODEL_PATH"] = root / "checkpoints/Qwen3.6-27B-FP8"
+        values["TREX_MODEL_MANIFEST"] = REPO / "config/trex/qwen3_6_27b_fp8_model_manifest.json"
     content = "# Asset paths only; configure backend executables separately.\n"
     content += (
         "\n".join(
@@ -428,10 +361,38 @@ def configure(
     )
 
 
+def build_zip(root: Path, components: dict, out: Path, *, manifest_path: Path) -> dict:
+    """Write a mirror ZIP of a verified asset folder (for import-zip): sorted members, fixed timestamps."""
+    verify(root, components)
+    entries = sorted((e for c in components.values() for e in c["files"]), key=lambda e: e["path"])
+    sums = "".join(f"{e['sha256']}  {e['path']}\n" for e in entries).encode()
+    extra = [("SHA256SUMS", sums), ("manifest.json", manifest_path.read_bytes())]
+    if out.exists():
+        raise ValueError(f"Refusing to overwrite {out}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = out.with_name(out.name + ".partial")
+    def info(name):
+        member = zipfile.ZipInfo("T-REX-assets/" + name, date_time=(1980, 1, 1, 0, 0, 0))
+        member.external_attr = (stat.S_IFREG | 0o644) << 16
+        member.compress_type = zipfile.ZIP_DEFLATED
+        return member
+    with zipfile.ZipFile(partial, "w", allowZip64=True, compresslevel=1) as archive:
+        for name, data in extra:
+            archive.writestr(info(name), data)
+        for entry in entries:
+            with asset_path(root, entry["path"]).open("rb") as source, \
+                    archive.open(info(entry["path"]), "w", force_zip64=True) as target:
+                for block in iter(lambda: source.read(CHUNK_SIZE), b""):
+                    target.write(block)
+    partial.rename(out)
+    return {"filename": out.name, "size": out.stat().st_size, "sha256": digest_file(out),
+            "manifest_files": len(entries), "total_archive_files": len(entries) + len(extra)}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for command in ("list", "fetch", "verify", "configure", "import-zip"):
+    for command in ("list", "fetch", "verify", "configure", "import-zip", "build-zip"):
         sub = subparsers.add_parser(command)
         sub.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
         if command != "list":
@@ -459,21 +420,10 @@ def main(argv: list[str] | None = None) -> int:
                 type=Path,
                 help="Copy from a local portable asset bundle",
             )
-            sources.add_argument(
-                "--drive-url", help="Public Google Drive ZIP file sharing URL"
-            )
-            sub.add_argument(
-                "--release-manifest",
-                type=Path,
-                default=REPO / "config/reproducibility/assets_release.json",
-            )
-            sub.add_argument(
-                "--download-cache",
-                type=Path,
-                help="Keep the downloaded ZIP here for reuse",
-            )
         if command == "import-zip":
             sub.add_argument("--archive", type=Path, required=True)
+        if command == "build-zip":
+            sub.add_argument("--out", type=Path, required=True)
         if command == "configure":
             sub.add_argument("--complexa-repo", type=Path, required=True)
             sub.add_argument("--community-repo", type=Path, required=True)
@@ -490,27 +440,17 @@ def main(argv: list[str] | None = None) -> int:
                 )
             print(manifest.get("scope", ""))
         elif args.command == "fetch":
-            if args.drive_url:
-                cache = (
-                    args.download_cache
-                    or args.root.resolve().parent / ".trex-downloads"
-                )
-                fetch_drive(
-                    args.root.resolve(),
-                    components,
-                    args.drive_url,
-                    args.release_manifest,
-                    cache,
-                )
-            else:
-                fetch(
-                    args.root.resolve(),
-                    components,
-                    base_url=args.base_url,
-                    source_dir=args.source_dir,
-                )
+            fetch(
+                args.root.resolve(),
+                components,
+                base_url=args.base_url,
+                source_dir=args.source_dir,
+            )
         elif args.command == "import-zip":
             import_zip(args.root.resolve(), args.archive, components)
+        elif args.command == "build-zip":
+            print(json.dumps(build_zip(
+                args.root.resolve(), components, args.out.absolute(), manifest_path=args.manifest), indent=1))
         elif args.command == "verify":
             verify(args.root.resolve(), components, size_only=args.size_only)
         else:

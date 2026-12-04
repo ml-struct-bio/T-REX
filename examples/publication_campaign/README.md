@@ -1,8 +1,8 @@
 # CD45 campaign example
 
 This folder is a complete, ready-to-copy campaign for CD45, one of the benchmark
-targets in the T-REX asset bundle. The step-by-step instructions are in the main
-README: [minimal first run](../../README.md#minimal-first-run-cd45).
+targets in the T-REX asset bundle. The step-by-step instructions are in the
+[first run](../../docs/first_run.md) guide.
 
 | File | Content | Edit? |
 |---|---|---|
@@ -71,7 +71,7 @@ for family in $(python -c 'from trex.campaign_profiles import SIMPLE_CONTROLLER_
 done
 ```
 
-Use the [standard prepare command](../../README.md#minimal-first-run-cd45) in the same shell,
+Use the [standard prepare command](../../docs/first_run.md) in the same shell,
 passing `--runtime-registry "$STUDY_DIR/runtime_registry.full.json"` and `"${required[@]}"`.
 These flags require all nine generators and redesigners to pass selection; canonical AF2 is
 checked separately. In the new run, `prepare_report.json` records selection and

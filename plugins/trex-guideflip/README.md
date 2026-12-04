@@ -31,6 +31,44 @@ The native runtime is an operator-owned JSON file with a `methods.guideflip` ent
   a passed receipt for every objective profile. Certified runs cannot use `af2_esmfold2_v1`: it
   then requires `execution.require_esmfold2: true`, which campaigns reject.
 
+### Weights
+
+T-REX does not redistribute weights; download them from upstream
+([ykiiiiii/GuideFlip](https://github.com/ykiiiiii/GuideFlip)).
+
+- ADFlip prior: shipped in the repository as `adflip/adflip_inference.pt` (15,983,280 B), so
+  the pinned checkout already contains it.
+- AF2 parameters: the upstream installer downloads the DeepMind release
+  `alphafold_params_2022-12-06.tar` and extracts its ten `params_model_{1..5}_multimer_v3.npz`
+  and `params_model_{1..5}_ptm.npz` files to `<checkout>/.cache/alphafold` (ignored by git).
+
+```bash
+git clone https://github.com/ykiiiiii/GuideFlip GuideFlip-6fbb2fd4
+git -C GuideFlip-6fbb2fd4 checkout 6fbb2fd48af208e2adc92901c90a97cbcd9cf252
+cd GuideFlip-6fbb2fd4 && bash installation/install.sh   # also creates the guideflip Conda environment
+```
+
+Then set `prior_checkpoint=<checkout>/adflip/adflip_inference.pt` and
+`af2_params=<checkout>/.cache/alphafold`. To reuse an existing AF2 parameter directory, for
+example the `af2` component that `trex setup` installs ([assets](../../docs/assets.md)), run
+`bash installation/install.sh --alphafold-params <af2_dir>` instead and set `af2_params` to it.
+To check the AF2 files against the SHA256 values T-REX records (from the T-REX checkout):
+
+```bash
+jq -r '.files[] | "\(.sha256)  \(.path)"' config/reproducibility/af2_parameters_manifest.json \
+  | (cd <af2_params> && sha256sum -c --ignore-missing -)
+```
+
+AF3 (`native_af3_v1` only): AF3 model weights are not publicly downloadable. Obtain them from
+Google DeepMind following the
+[official AF3 instructions](https://github.com/google-deepmind/alphafold3/blob/main/docs/installation.md)
+and their terms of use, then run `bash installation/install_af3.sh --model-dir <af3_weights>`.
+That installs AF3 at the revision GuideFlip pins (`608edb684db9f6fd0e677fea01c4cefc60f8a8aa`)
+and writes `installation/.guideflip-af3.json` with the `python`, `script` and `model_dir`
+values for the `af3` entry.
+
+GuideFlip and ADFlip are MIT; the AlphaFold2 parameters are CC BY 4.0 (DeepMind).
+
 For a prepared run, list this file in the runtime registry as
 `"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
 ([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the

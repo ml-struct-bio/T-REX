@@ -70,10 +70,17 @@ def prepare_source(repository, profile):
         capture_output=True,
         text=True,
     ).stdout.splitlines()
-    if set(changed) - {"pyproject.toml"}:
-        raise ValueError(
-            "Tracked backend changes outside dependency metadata; use a clean checkout"
-        )
+    extra = set(changed) - {"pyproject.toml"}
+    if extra:
+        # A rerun after `trex setup` finished: only the fully applied runtime overlay is accepted.
+        sys.path.insert(0, str(ROOT))
+        from trex.runtime_overlays import overlay_applied, overlay_files
+
+        if not (extra <= overlay_files("proteina_complexa")
+                and overlay_applied("proteina_complexa", repository)):
+            raise ValueError(
+                "Tracked backend changes outside dependency metadata; use a clean checkout"
+            )
     project = repository / "pyproject.toml"
     current = project.read_bytes()
     if hashlib.sha256(current).hexdigest() == profile["patched_pyproject_sha256"]:

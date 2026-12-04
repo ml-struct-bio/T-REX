@@ -91,7 +91,7 @@ The `assets` map must include a SHA256 for every file under `checkpoint_dir`,
 for every file directly in `jax_cudnn_dir`, and for the installed PXDesignBench files checked in
 `adapter.py`. The CUDA and CUTLASS paths (`cuda_home`, `nvidia_package_root`, `cuda_link_lib`,
 `cutlass_path`) are checked, not hashed. Complete first-run automatic
-downloads before use. Runtime preflight checks imports, source revision, a clean PXDesign
+downloads before use ([Weights](#weights) lists them). Runtime preflight checks imports, source revision, a clean PXDesign
 checkout, assets and the exact MSA queries. With `trex prepare --certify` it also requires a
 GPU receipt bound to this plugin and host revision.
 
@@ -117,6 +117,63 @@ Campaign `target.msa.<chain>` takes `unpaired`, optional `paired` and optional
 query-only chain; omission means `searched`. An absent paired alignment is represented by its
 query, never by fabricated homolog pairing. If the campaign sets `target.msa`, prepare replaces
 `target_msas` with records built from those alignments in a run-local copy of the runtime file.
+
+## Weights
+
+T-REX does not redistribute weights; download them from upstream. The URLs below are the ones
+the pinned PXDesign commit uses: `download_tool_weights.sh` (AF2, ProteinMPNN, CCD cache) and
+`URL` in `pxdesign/utils/infer.py` (checkpoints that upstream otherwise downloads on its first
+run). The PXDesign object-storage URLs carry no revision and upstream publishes no checksums for
+them, so record the SHA256 of every downloaded file in `assets`.
+
+```bash
+W=<tool_weights_root>    # af2/ and mpnn/
+D=<pxdesign_data>        # checkpoint/ and ccd/
+mkdir -p "$W/af2" "$W/mpnn" "$D/checkpoint" "$D/ccd"
+
+# AlphaFold2 parameters (all 15 params_model_*.npz plus LICENSE)
+curl -L -o "$W/alphafold_params_2022-12-06.tar" https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
+tar -xf "$W/alphafold_params_2022-12-06.tar" -C "$W/af2" && rm "$W/alphafold_params_2022-12-06.tar"
+
+# ProteinMPNN weights; upstream copies these three folders from a fresh clone, whose HEAD is this commit
+git clone https://github.com/dauparas/ProteinMPNN ProteinMPNN-8907e667
+git -C ProteinMPNN-8907e667 checkout 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57
+cp -r ProteinMPNN-8907e667/{ca_model_weights,soluble_model_weights,vanilla_model_weights} "$W/mpnn/"
+
+# PXDesign and Protenix v0.5.0 checkpoints
+for name in pxdesign_v0.1.0 protenix_base_default_v0.5.0 protenix_mini_default_v0.5.0 protenix_mini_tmpl_v0.5.0; do
+  curl -L -o "$D/checkpoint/$name.pt" "https://pxdesign.tos-cn-beijing.volces.com/release_model/$name.pt"
+done
+
+# CCD cache
+for name in components.v20240608.cif components.v20240608.cif.rdkit_mol.pkl clusters-by-entity-40.txt; do
+  curl -L -o "$D/ccd/$name" "https://pxdesign.tos-cn-beijing.volces.com/release_data/$name"
+done
+```
+
+Then set `tool_weights_root=<W>`, `af2_params_dir=<W>/af2`, `mpnn_weights_dir=<W>/mpnn`,
+`checkpoint_dir` and `protenix_checkpoint_dir` both to `<D>/checkpoint`, and `ccd_dir=<D>/ccd`.
+Use one checkpoint directory: upstream startup looks for the three Protenix checkpoints next to
+`pxdesign_v0.1.0.pt` (in `--load_checkpoint_dir`) and downloads any that are missing. It
+likewise downloads the three CCD files into `ccd_dir` (`PROTENIX_DATA_ROOT_DIR`) when they are
+absent. Expected sizes: `pxdesign_v0.1.0.pt` 556,554,618 B, `protenix_base_default_v0.5.0.pt`
+1,474,265,486 B, `protenix_mini_default_v0.5.0.pt` 537,049,294 B,
+`protenix_mini_tmpl_v0.5.0.pt` 537,487,513 B, `components.v20240608.cif` 427,767,290 B,
+`components.v20240608.cif.rdkit_mol.pkl` 125,903,802 B, `clusters-by-entity-40.txt`
+21,699,572 B, the AF2 archive 5,587,968,000 B. The AF2 files can be checked against the SHA256
+values T-REX records (from the T-REX checkout):
+
+```bash
+jq -r '.files[] | "\(.sha256)  \(.path)"' config/reproducibility/af2_parameters_manifest.json \
+  | (cd <tool_weights_root>/af2 && sha256sum -c -)
+```
+
+`vanilla_model_weights/v_48_020.pt` at that ProteinMPNN commit has SHA256
+`c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd` (6,681,301 B).
+
+Licences: AlphaFold2 parameters CC BY 4.0 (DeepMind); ProteinMPNN MIT; PXDesign is Apache 2.0
+and Protenix states Apache 2.0 for its code and model parameters. Check the upstream licences
+before use.
 
 ## Outputs
 

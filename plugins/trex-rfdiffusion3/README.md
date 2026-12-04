@@ -26,6 +26,35 @@ The native runtime is an operator-owned JSON file with a `methods.rfdiffusion3` 
   commit, which must match and have no local changes.
 - `gpu_qualification` when using `trex prepare --certify`.
 
+### Weights
+
+T-REX does not redistribute weights; download them from upstream.
+
+- RFdiffusion3 checkpoint: the pinned Foundry commit registers `rfd3` as
+  `https://files.ipd.uw.edu/pub/rfd3/rfd3_foundry_2025_12_01_remapped.ckpt`, saved as
+  `rfd3_latest.ckpt` (`src/foundry/inference_engines/checkpoint_registry.py`); upstream's
+  `foundry install rfd3 --checkpoint-dir <dir>` downloads the same file. The URL carries no
+  revision and the registry records no checksum (2,690,316,669 B), so record its SHA256 in
+  `assets`.
+- ProteinMPNN: `git clone` the official repository. Its weights are in the repository; commit
+  `8907e6671bfbfc92303b5f79c4b5e6ce47cdef57` (the latest commit, also used for T-REX's own
+  ProteinMPNN asset) has `vanilla_model_weights/v_48_020.pt` with SHA256
+  `c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd` (6,681,301 B).
+
+```bash
+mkdir -p <checkpoint_dir>
+curl -L -o <checkpoint_dir>/rfd3_latest.ckpt https://files.ipd.uw.edu/pub/rfd3/rfd3_foundry_2025_12_01_remapped.ckpt
+git clone https://github.com/dauparas/ProteinMPNN ProteinMPNN-8907e667
+git -C ProteinMPNN-8907e667 checkout 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57
+sha256sum ProteinMPNN-8907e667/vanilla_model_weights/v_48_020.pt
+```
+
+Then set `checkpoint=<checkpoint_dir>/rfd3_latest.ckpt`, `mpnn_repo` to the ProteinMPNN
+checkout and `mpnn_revision=8907e6671bfbfc92303b5f79c4b5e6ce47cdef57`.
+
+Foundry is BSD 3-Clause and ProteinMPNN is MIT; check the upstream terms for the RFdiffusion3
+weights before use.
+
 For a prepared run, list this file in the runtime registry as
 `"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
 ([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the

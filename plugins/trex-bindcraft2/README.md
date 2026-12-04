@@ -45,6 +45,41 @@ modified or untracked files, are rejected.
    `trex-backend validate`. Preflight checks the revision, clean checkout,
    interpreter and checkpoints; it does not run GPU inference.
 
+## Weights
+
+T-REX does not redistribute weights; download them from upstream.
+
+- ProteinMPNN: BindCraft2 ships its ProteinMPNN checkpoints in the repository, so the pinned
+  checkout already contains the file preflight checks,
+  `bindcraft/weights/proteinmpnn/weights_neutral/v_48_020.npz` (6,681,030 B).
+- AlphaFold2: the DeepMind release `alphafold_params_2022-12-06.tar` (5,587,968,000 B), the
+  archive BindCraft2 itself downloads (`ALPHAFOLD_PARAMETER_URL` in upstream
+  `bindcraft/model_weights.py`). Unpack it outside the checkout: preflight rejects a checkout
+  with untracked files, so do not put the parameters in `bindcraft/weights/alphafold/`.
+
+```bash
+git clone https://github.com/PacesaLab/BindCraft2 BindCraft2-d502f19a
+git -C BindCraft2-d502f19a checkout d502f19a187a1bc8c05e833ca9cbab7bc1934fe7
+mkdir -p <af2_dir>
+curl -L -o alphafold_params_2022-12-06.tar https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
+tar -xf alphafold_params_2022-12-06.tar -C <af2_dir> && rm alphafold_params_2022-12-06.tar
+```
+
+Set `TREX_BINDCRAFT2_AF2_PARAMS=<af2_dir>`; the archive unpacks its 15 `params_model_*.npz`
+files and `LICENSE` directly into it. Upstream `bindcraft fetch-weights` (run by its
+`install.sh`) downloads the same archive to `~/.cache/bindcraft/alphafold`
+(`$BINDCRAFT_WEIGHTS/alphafold` when that variable is set); that directory works too, as does
+the `af2` component that `trex setup` installs ([assets](../../docs/assets.md)). To check the
+files against the SHA256 values T-REX records, run from the T-REX checkout:
+
+```bash
+jq -r '.files[] | "\(.sha256)  \(.path)"' config/reproducibility/af2_parameters_manifest.json \
+  | (cd <af2_dir> && sha256sum -c -)
+```
+
+The AlphaFold2 parameters are CC BY 4.0 (DeepMind). The shipped ProteinMPNN weights are MIT
+(upstream `bindcraft/weights/README.md`).
+
 ## Enable in a campaign
 
 Add `bindcraft2` (and `structure_refilter`, which scores its designs) to
@@ -216,4 +251,4 @@ no GPU, model or LLM is used. Passing them does not show that GPU inference work
 BindCraft2 is distributed under the "BindCraft2 Source-Available License
 (Hosting-Restricted)"; see the upstream licence before use. AF2 and other model
 weights keep their own licences. This plugin does not redistribute upstream source
-or weights.
+or weights; see [Weights](#weights).

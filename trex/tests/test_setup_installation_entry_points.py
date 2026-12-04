@@ -120,12 +120,15 @@ def test_setup_installs_the_declared_serving_environment(tmp_path, monkeypatch):
     assert any(str(tmp_path / "config/trex/serving_requirements.lock.txt") in c for c in commands)
     assert (ROOT / "config/trex/serving_requirements.lock.txt").is_file()
     manifest = {"components": {"qwen": {"files": [{"path": "checkpoints/q/model.safetensors", "size": 1}]}}}
-    assert not setup._assets_complete(tmp_path, manifest)  # Qwen weights are part of the default set
+    assert not setup._assets_complete(tmp_path, manifest)
+    # Only the selected ZIPs' components are checked; the Qwen snapshot is optional.
+    assert setup._assets_complete(tmp_path, manifest, ["complexa", "af2"])
 
 
 def test_asset_configuration_writes_the_qwen_paths():
     source = (ROOT / "scripts/manage_assets.py").read_text()
-    assert '"qwen", "targets"' in source and '"TREX_QWEN_MODEL_PATH"' in source
+    # The Qwen paths are written when the Qwen snapshot is installed (test_asset_setup).
+    assert '"TREX_QWEN_MODEL_PATH"' in source and "with_qwen" in source
 
 
 def test_original_provider_extras_are_declared():
@@ -137,7 +140,8 @@ def test_original_provider_extras_are_declared():
     assert "openai>=1.45" in project["dependencies"]  # max_completion_tokens
     assert "tomli>=1.1; python_version < '3.11'" in project["dependencies"]
     assert project["optional-dependencies"]["providers"] == ["anthropic>=0.40", "google-genai>=1.0"]
-    assert {"diagnostics", "qwen", "assets", "dev"} <= set(project["optional-dependencies"])
+    assert {"diagnostics", "qwen", "dev"} <= set(project["optional-dependencies"])
+    assert "assets" not in project["optional-dependencies"]  # assets come from upstream; no Drive client
 
 
 # ----------------------------------------- OpenAI-compatible routing

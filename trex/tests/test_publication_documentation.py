@@ -52,6 +52,6 @@ def test_bundled_guides_keep_scope_without_internal_execution_history():
         for marker in INTERNAL_MARKERS:
             assert marker not in entry["text"], (entry["path"], marker)
     versions = json.loads(next(entry["text"] for entry in documents if entry["path"] == "VERSIONS.json"))
-    assert versions["observed_backend_environments"]["bindcraft"]["whole_job_completed"] is False
+    assert set(versions["observed_backend_environments"]) == {"complexa"}
     assert versions["validation_scope"]["full_48_hour_benchmark"] == "not tested"
     assert "provenance_note" not in versions["validation_scope"]

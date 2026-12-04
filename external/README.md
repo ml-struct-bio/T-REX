@@ -22,6 +22,6 @@ can be added as a plugin ([adding methods](../docs/adding_methods.md)).
 
 Backend repositories, environments, model weights and target assets keep their
 own licences. The patches modify upstream files; see the
-[modification notice](../README.md#third-party-tools-and-licences). Recorded
+[modification notice](../docs/third_party.md). Recorded
 revisions, checkpoint locations and configuration variables are in
 [installation](../docs/installation.md).

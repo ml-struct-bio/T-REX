@@ -381,7 +381,7 @@ git commit -m "Add example_generator plugin"
 ```
 
 Start from a copy of the CD45 example as in the
-[minimal first run](../README.md#minimal-first-run-cd45) (`$STUDY_DIR` with
+[minimal first run](first_run.md) (`$STUDY_DIR` with
 `CD45.pdb`, `installation.env` and `run.archive_root` filled in) and make three
 edits.
 
@@ -435,7 +435,7 @@ the printed hash:
                     "sha256": "<sha256sum output>"}
 ```
 
-Then check and prepare as in the README, adding `--require-method` so that prepare
+Then check and prepare as in the [first run](first_run.md), adding `--require-method` so that prepare
 fails if the method is not selected:
 
 ```bash
@@ -458,7 +458,7 @@ The prepared run loads the plugin from its frozen copy:
 
 Before a long campaign with a real method, run a short campaign and check that the
 command, the parsed records and the canonical AF2 hand-off work
-([monitor](../README.md#monitor-and-stop)).
+([monitor](running.md#monitor-and-stop)).
 
 ### What the LLMs see
 
