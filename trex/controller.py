@@ -1925,6 +1925,11 @@ def _main(
 
     global RUN_SEED
     RUN_SEED = int(args.seed)
+    # The configured SU TM is the single Foldseek threshold of every pool and the prompt label.
+    from . import diversity_profile
+    diversity_profile.configured_su_tm = float(args.foldseek_su_tm_score)
+    if cleanup_callbacks is not None:
+        cleanup_callbacks.append(lambda: setattr(diversity_profile, "configured_su_tm", None))
     print(f"[trex_controller] run_seed={RUN_SEED}", flush=True)
     print(
         "[trex_controller] runtime_paths="

@@ -110,17 +110,6 @@ def test_summary_and_log_name_the_zero_launch_cause():
 
 # --------------------------------------------------------------------------- C
 
-@pytest.mark.parametrize("policy", [{"foldseek_su_tm_score": 0.5},
-                                    {"foldseek_collapse_tm_score": 0.8},
-                                    {"foldseek_su_tm_score": 0.5, "foldseek_collapse_tm_score": 0.5}])
-def test_declared_profile_rejects_other_foldseek_thresholds_at_load(tmp_path, legacy, policy):
-    from trex.campaign.config import ConfigError, parse_campaign
-    run = {"max_wall_hours": 2.5, "worker_gpus": [0, 1], "llm_gpu": None}
-    with pytest.raises(ConfigError, match="tm_score_0_6 requires policy.foldseek_su_tm_score 0.6"):
-        parse_campaign(_campaign(tmp_path, run=run, execution=CAMPAIGN_EXECUTION, llm={"profile": "opus5_v1"},
-                                 policy=policy))
-
-
 def test_declared_profile_values_still_load(tmp_path, legacy):
     from trex.campaign.config import parse_campaign
     run = {"max_wall_hours": 2.5, "worker_gpus": [0, 1], "llm_gpu": None}

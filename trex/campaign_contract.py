@@ -83,19 +83,22 @@ def method_cards(families) -> list[dict]:
 
 
 def _target_frame_contract(campaign_context=None):
-    """Current target-frame instructions use the configured Proton floor, or its default."""
+    """Current target-frame instructions use the configured Proton floor, or its default,
+    and name the configured SU clustering TM."""
     context = campaign_context or {}
     from .method_view import method_entries
     from .campaign_objective import selected_goal_features
+    from .diversity_profile import su_tm_threshold, tm_label
+    su_tm = tm_label(su_tm_threshold())
     if 'proton' not in selected_goal_features(context):
-        return Template(_prompt_text('campaign_contract.CONTRACT_6_3')).substitute(proton_parent_rule='')
+        return Template(_prompt_text('campaign_contract.CONTRACT_6_3')).substitute(proton_parent_rule='', su_tm=su_tm)
     cap = method_entries(context).get('proton_pottsmpnn_redesign') or {}
     from .proton.parent_policy import criteria
     limits = criteria(cap.get('parent_criteria', (context.get('success_hierarchy') or {}).get('parent_criteria')))
     parent_text = Template(_prompt_text('campaign_contract.TARGET_FRAME_PROTON_PARENT')).substitute(
         plddt=format(limits['plddt_min'], '.17g'), ipae=format(limits['ipae_max_A'], '.17g'),
         rmsd=format(limits['binder_ca_rmsd_max_A'], '.17g')).rstrip('\n')
-    return (Template(_prompt_text('campaign_contract.CONTRACT_6_3')).substitute(proton_parent_rule=" " + parent_text)
+    return (Template(_prompt_text('campaign_contract.CONTRACT_6_3')).substitute(proton_parent_rule=" " + parent_text, su_tm=su_tm)
             + _prompt_text('campaign_contract.TARGET_FRAME_PROTON_ACTIONS'))
 
 

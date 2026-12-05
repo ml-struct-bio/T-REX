@@ -14,6 +14,7 @@ from __future__ import annotations
 from trex.decision_rule_profiles import a5x_decision_rules
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -100,6 +101,38 @@ def test_structural_profile_refuses_tm08_thresholds(tmp_path, monkeypatch):
     records = [_row("s0", _pdb(tmp_path / "s0.pdb"), STRICT)]
     with pytest.raises(ValueError, match="tm_score_0_6 requires"):
         cluster_evidence_results(_request(records, FoldseekConfig(min_tm_score=.8, collapse_tm_score=.8)))
+
+
+def test_a_configured_su_tm_is_the_single_threshold_everywhere(tmp_path, monkeypatch):
+    """A non-0.6 SU TM loads, and SU, near-miss, structural roots and the LLM labels all use it."""
+    from trex import diversity_profile
+    from trex.campaign.config import parse_campaign
+    from trex.decision_context import evidence_view
+    from trex.structural_roots import configured_profile, tm_threshold
+    from trex.tests.fixtures.cd45_example import copy_example
+    from trex.tests.fixtures.selector import _evidence
+    from trex.tick.summary import build_evidence_only_summary
+    path = copy_example(tmp_path / "cd45")
+    payload = yaml.safe_load(path.read_text())
+    payload["policy"].pop("foldseek_collapse_tm_score", None)
+    payload["policy"]["foldseek_su_tm_score"] = .75
+    path.write_text(yaml.safe_dump(payload))
+    policy = parse_campaign(path).policy
+    assert (policy.foldseek_su_tm_score, policy.foldseek_collapse_tm_score) == (.75, .75)
+    _profile(monkeypatch, "structural_campaign", "tm_score_0_6")
+    monkeypatch.setattr(diversity_profile, "configured_su_tm", .75)  # set by the controller from the policy
+    records = [_row("s0", _pdb(tmp_path / "s0.pdb"), STRICT), _row("n0", _pdb(tmp_path / "n0.pdb"), NEAR)]
+    seen = _cluster_calls(monkeypatch)
+    cluster_evidence_results(_request(records, FoldseekConfig(min_tm_score=.75, collapse_tm_score=.75)))
+    assert {kw["pool_scope"]: kw["min_tm_score"] for kw in seen} == {
+        "tm_score_0_6:all_scored": .75, "tm_score_0_6:canonical_strict": .75, "tm_score_0_6:near_miss": .75}
+    assert tm_threshold(configured_profile()) == .75
+    evidence = replace(_evidence("productive"), structural_diversity_profile="tm_score_0_6",
+                       task_context={"summary_ref": None})
+    assert evidence_view(evidence)["structural_tm_score"] == .75
+    assert build_evidence_only_summary(evidence=evidence, tick_id="t", target_id="x", all_result_count=1,
+                                       window_result_count=1, strict_total=0, strict_window=0
+                                       )["evidence"]["structural_tm_score"] == .75
 
 
 def test_su_tm08_profile_itself_clusters_every_pool_at_tm08(tmp_path, monkeypatch):

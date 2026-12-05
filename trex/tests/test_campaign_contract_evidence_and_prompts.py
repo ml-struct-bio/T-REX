@@ -102,6 +102,13 @@ def test_target_frame_prompts_keep_plan_contract_except_removed_proton_gates(mon
     assert 'A matched lambda-zero control is optional.' not in prompt
     assert 'pKa' not in prompt and 'token variants' not in prompt
 
+def test_target_frame_contract_names_the_configured_su_tm(monkeypatch):
+    from trex import diversity_profile
+    monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'target_frame_campaign')
+    monkeypatch.setattr(diversity_profile, 'configured_su_tm', 0.75)  # monkeypatch resets it after the test
+    prompt = campaign_contract.system_prompt('supervisor')
+    assert 'Structural clustering uses TM0.75;' in prompt and 'TM0.6' not in prompt
+
 def test_prior_prediction_forms_are_preserved_as_prose_without_invented_magnitude(campaign):
     (_, evidence) = campaign
     ref = evidence.task_context['input_rows'][0]['ref']

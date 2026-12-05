@@ -33,7 +33,7 @@ blocks:
     Compare only compatible observations; cite receipt IDs for numerical claims.
     Method descriptions explain mechanisms; they are not performance evidence.
     Use the current task_context.methods entries to decide which methods are executable.
-    Structural clustering uses TM0.6; keep strict, recent, near-miss and root scopes separate.
+    Structural clustering uses $su_tm; keep strict, recent, near-miss and root scopes separate.
     State relevant uncertainty and how the requested observation could change the next
     choice. Respect controller validation.
     Distinguish evidence for "worth testing" from evidence for "likely experimentally

@@ -7,6 +7,10 @@
                    and every campaign run that does not name another profile.
 ``su_tm08_v1``     the same single-threshold feedback at Foldseek TM 0.8 for every pool (SU, collapse/duplicate, near-miss pool, structural roots; fine
                    split off). No current campaign uses it; it remains a selectable profile.
+
+A running controller sets ``configured_su_tm`` to the run's ``policy.foldseek_su_tm_score``; that value
+then replaces the profile's TM for every pool (SU, near-miss pool, structural roots and the prompt label).
+The collapse/duplicate pool clusters at ``policy.foldseek_collapse_tm_score``, which defaults to the SU TM.
 """
 import os
 
@@ -21,6 +25,8 @@ PROFILE_THRESHOLDS = {
 }
 #: Normative false metadata: neither primary profile has an auxiliary fine-split pass.
 FINE_SPLIT = {TM06_ONLY: False, SU_TM08: False}
+#: The run's configured SU TM (set by the controller at start); None keeps the profile's values.
+configured_su_tm: float | None = None
 
 
 def active_profile() -> str:
@@ -45,8 +51,10 @@ tm06_only = single_threshold
 
 
 def thresholds(profile: str | None = None) -> dict:
-    """Foldseek TM per feedback pool of a single-threshold profile (``{}`` for ``legacy``)."""
-    return dict(PROFILE_THRESHOLDS.get(active_profile() if profile is None else profile, {}))
+    """Foldseek TM per feedback pool of a single-threshold profile (``{}`` for ``legacy``);
+    the configured SU TM, when set, for every pool."""
+    values = dict(PROFILE_THRESHOLDS.get(active_profile() if profile is None else profile, {}))
+    return dict.fromkeys(values, configured_su_tm) if values and configured_su_tm is not None else values
 
 
 def su_tm_threshold(profile: str | None = None) -> float | None:

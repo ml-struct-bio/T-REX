@@ -77,15 +77,15 @@ def cluster_evidence_results(
     # Derived sequence assignments belong to this refresh, including disabled/failed runs.
     for result in results:
         result.bins.pop(STRICT_SEQUENCE_CLUSTER_KEY, None)
-    # The active single-threshold profile declares one Foldseek TM per pool;
-    # the configured SU and collapse thresholds must equal it. ``tm06`` is a fixed
-    # name: it means "single-threshold feedback", whatever the profile's value.
+    # The active single-threshold profile uses one Foldseek TM for SU, the near-miss pool and
+    # structural roots (the run's configured SU TM, trex.diversity_profile.thresholds); the SU
+    # threshold here must equal it. The collapse pool uses its own configured threshold. ``tm06``
+    # is a fixed name: it means "single-threshold feedback", whatever the TM value.
     tm06 = tm06_only()
     profile = active_profile() if tm06 else None
     declared = profile_thresholds(profile) if tm06 else {}
-    if tm06 and (foldseek.min_tm_score != declared["su"] or foldseek.collapse_tm_score != declared["collapse"]):
-        raise ValueError(f"{profile} requires the declared thresholds su={declared['su']} and "
-                         f"collapse={declared['collapse']} (got {foldseek.min_tm_score}, {foldseek.collapse_tm_score})")
+    if tm06 and foldseek.min_tm_score != declared["su"]:
+        raise ValueError(f"{profile} requires the SU threshold {declared['su']} (got {foldseek.min_tm_score})")
     near_miss_tm_score = declared["near_miss_pool"] if tm06 else foldseek.collapse_tm_score
     if tm06:
         # Derived cache bins are not immutable raw observations. A failed refresh

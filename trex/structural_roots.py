@@ -4,8 +4,8 @@ The root pool is the binder-only design backbone of every de novo
 generator final (an original parent). Redesigns and canonical L observations
 inherit their origin parent's root through recorded lineage; a descendant's own
 evaluated structure never redefines its root. Clustering is Foldseek at the
-structural-diversity profile's root TM (``tm_score_0_6``: 0.6;
-``trex.diversity_profile.PROFILE_THRESHOLDS``) with
+structural-diversity profile's root TM (``tm_score_0_6``: 0.6, or the run's configured SU TM;
+``trex.diversity_profile.thresholds``) with
 the frozen command/options, sorted input order and a cache namespace separate
 from the strict, recent, near-miss and all-scored pools. This is not SU credit.
 
@@ -25,7 +25,7 @@ from .identity import RecordRef, digest
 from .execution.deadline import check_planning_work
 from .schemas import ResultRecord, to_jsonable
 
-from .diversity_profile import PROFILE_THRESHOLDS, TM06_ONLY
+from .diversity_profile import PROFILE_THRESHOLDS, TM06_ONLY, thresholds
 
 #: The default (target-frame) root profile and its values; other single-threshold profiles use
 #: :func:`pool_scope` / :func:`tm_threshold`.
@@ -39,10 +39,10 @@ def pool_scope(profile: str = PROFILE) -> str:
 
 
 def tm_threshold(profile: str = PROFILE) -> float:
-    """The structural-root Foldseek TM of a single-threshold profile."""
+    """The structural-root Foldseek TM of a single-threshold profile (the run's configured SU TM when set)."""
     if profile not in PROFILE_THRESHOLDS:
         raise ValueError("Unknown structural root clustering profile")
-    return PROFILE_THRESHOLDS[profile]["structural_root"]
+    return thresholds(profile)["structural_root"]
 
 
 def configured_profile() -> str:

@@ -434,22 +434,17 @@ def parse_campaign(
 
     policy_data = _object(payload.get("policy", {}), "policy")
     _reject_unknown(policy_data, _POLICY_KEYS, "policy")
-    # A profile that declares Foldseek thresholds fixes both here: omitted keys take the profile's
-    # value and a disagreeing file is refused at load, matching the runtime clustering guard
-    # (trex.tick.evidence_clustering). Profiles that declare none (e.g. ``legacy``) keep the defaults.
+    # An omitted SU TM takes the profile's value (0.60 when the profile declares none); an omitted
+    # collapse TM takes the SU TM. The runtime uses the SU TM for every single-threshold pool
+    # (SU, near-miss pool, structural roots; trex.diversity_profile.thresholds).
     from ..diversity_profile import PROFILE_THRESHOLDS
     _profile = getattr(execution, "structural_diversity_profile", "legacy")
-    _declared = PROFILE_THRESHOLDS.get(_profile, {})
-    su_tm = _number(policy_data, "foldseek_su_tm_score", _declared.get("su", 0.60), "policy")
-    collapse_tm = _number(policy_data, "foldseek_collapse_tm_score", _declared.get("collapse", 0.60), "policy")
+    su_tm = _number(policy_data, "foldseek_su_tm_score", PROFILE_THRESHOLDS.get(_profile, {}).get("su", 0.60), "policy")
+    collapse_tm = _number(policy_data, "foldseek_collapse_tm_score", su_tm, "policy")
     if not 0 < su_tm <= 1:
         raise ConfigError("policy.foldseek_su_tm_score must be in (0, 1]")
     if not 0 < collapse_tm <= 1:
         raise ConfigError("policy.foldseek_collapse_tm_score must be in (0, 1]")
-    if _declared and (su_tm, collapse_tm) != (_declared["su"], _declared["collapse"]):
-        raise ConfigError(f"execution.structural_diversity_profile {_profile} requires policy.foldseek_su_tm_score "
-                          f"{PROFILE_THRESHOLDS[_profile]['su']} and foldseek_collapse_tm_score "
-                          f"{PROFILE_THRESHOLDS[_profile]['collapse']}")
     mode_window = _integer(
         policy_data, "selector_mode_window_k",
         PolicyConfig.selector_mode_window_k, "policy"
