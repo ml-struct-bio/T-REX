@@ -1,10 +1,11 @@
 # First run (CD45)
 
 This run designs binders against CD45, one of the benchmark targets in the asset
-bundle, with a small setup: one worker GPU (the minimum), a two-hour allocation,
-Claude Code, and only built-in methods (Proteina-Complexa beam search,
-ProteinMPNN redesign and the canonical AF2 evaluation). It needs the
-[installation](../README.md#installation) and a working `claude auth status`. Two
+bundle, with the default method pool (BindCraft2, RFD4-Proteina, PXDesign, ProteinMPNN
+redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
+allocation and Claude Code. It needs the [installation](../README.md#installation),
+including the three plugins and the combined runtime file `$RUNTIME`, and a working
+`claude auth status`. Two
 hours on one GPU is an end-to-end check of the installation, not a benchmark.
 
 The example folder [examples/publication_campaign](../examples/publication_campaign/README.md)
@@ -19,6 +20,7 @@ CD45 structure from the asset bundle and the installation profile from your chec
 | `target.context.json` | Exact target sequence, its SHA256 and the SU-only objective |
 | `common.template.json` | Canonical evaluation attempt cap and outage limit |
 | `runtime_registry.json` | Execution contracts of the built-in Complexa modes and ProteinMPNN redesign |
+| `plugin_contracts.json` | Execution contracts of BindCraft2, RFD4-Proteina and PXDesign |
 | `installation.env.example` | Template for backend paths, the Claude Code path and `TMPDIR` |
 
 **1. Copy the example outside the checkout and add the structure.** `trex prepare`
@@ -51,7 +53,8 @@ and context in the example match exactly this file.
   `installation.env.example`. If your compute nodes reach the Claude service only
   through an environment module (for example a site HTTPS proxy module), also set
   `TREX_CLAUDE_PROXY_MODULE` to that module; `launch.sbatch` loads it before the
-  controller starts ([Claude Code CLI](claude-cli.md)).
+  controller starts ([Claude Code CLI](claude-cli.md)). Add the three
+  `TREX_BINDCRAFT2_*` paths ([BindCraft2](../plugins/trex-bindcraft2/README.md#4-configuration)).
 
 Nothing else needs to change for this run.
 
@@ -62,18 +65,25 @@ controller environment active. `--runs-root` must equal `run.archive_root`.
 RUNS_ROOT=/absolute/path/to/trex-runs   # the value of run.archive_root
 RUN_ID=cd45-first-run
 RUN_DIR="$RUNS_ROOT/$RUN_ID"
+# Runtime registry: built-in and plugin contracts plus the runtime file $RUNTIME
+jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
+  '.[0] * .[1] | del(.notes) | .methods_runtime = {path: $path, sha256: $sha}' \
+  "$STUDY_DIR/runtime_registry.json" "$STUDY_DIR/plugin_contracts.json" \
+  > "$STUDY_DIR/runtime_registry.full.json"
 trex campaign profile --config "$STUDY_DIR/campaign.yaml"
 trex prepare --config "$STUDY_DIR/campaign.yaml" \
-  --runtime-registry "$STUDY_DIR/runtime_registry.json" \
+  --runtime-registry "$STUDY_DIR/runtime_registry.full.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
   --runs-root "$RUNS_ROOT" --run-id "$RUN_ID" \
+  --require-method bindcraft2 --require-method rfd4_proteina --require-method pxdesign \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
   --account YOUR_SLURM_ACCOUNT --partition YOUR_GPU_PARTITION --gpu-type h100
 ```
 
 `trex campaign profile` prints the target identity. `trex prepare` writes and checks the
 run directory and prints `"status": "prepared"`; if it fails, fix the cause and use a new
-`RUN_ID` ([details](running.md#trex-prepare)). `launch.sbatch` always requests
+`RUN_ID` ([details](running.md#trex-prepare)). Each `--require-method` makes prepare fail
+unless that plugin method is selected. `launch.sbatch` always requests
 `--gres=gpu:<type>:<count>`; set `--gpu-type` to your cluster's GPU type name. `--provider-max-attempts` caps the number of LLM calls.
 
 **4. Launch.**
@@ -100,9 +110,7 @@ With four allocated GPUs, Claude can use all four as workers. For
 local Qwen use workers `['0', '1', '2']`, serving GPU `'3'` and
 `run.charged_worker_gpus: 3`, as in [the Qwen fields](../examples/publication_campaign/qwen.fields.yaml).
 Set `run.max_wall_hours` to the desired duration in hours and request at least one
-CPU per worker with `--cpus-per-task`. Add the other built-in Complexa search modes
-(`complexa_best_of_n`, `complexa_fk_steering`, `complexa_mcts`) to
-`run.enabled_families`; their contracts are already in `runtime_registry.json`.
-For all nine generation and redesign methods plus canonical AF2, use the
-[full method pool setup](../examples/publication_campaign/README.md#prepare-the-full-method-pool).
-It includes the four plugin execution contracts and checks that every requested method was selected.
+CPU per worker with `--cpus-per-task`. The built-in Complexa search modes
+(`complexa_beam`, `complexa_best_of_n`, `complexa_fk_steering`, `complexa_mcts`) are
+outside the default pool; add them to `run.enabled_families` to use them. Their
+contracts are already in `runtime_registry.json`.

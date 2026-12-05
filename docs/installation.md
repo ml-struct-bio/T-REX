@@ -324,7 +324,7 @@ the checkout with the controller environment active:
 ```bash
 set -a; source installation.env; set +a
 trex-validate --target cd45 --asset-root /absolute/path/to/T-REX-assets/targets \
-  --enabled-families complexa_beam,proteinmpnn_redesign,structure_refilter \
+  --enabled-families proteinmpnn_redesign,structure_refilter \
   --require-backends --verify-backend-revisions
 ```
 

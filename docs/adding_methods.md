@@ -379,7 +379,7 @@ git commit -m "Add example_generator plugin"
 ```
 
 Start from a copy of the CD45 example as in the
-[minimal first run](first_run.md) (`$STUDY_DIR` with
+[first run](first_run.md) (`$STUDY_DIR` with
 `CD45.pdb`, `installation.env` and `run.archive_root` filled in) and make three
 edits.
 

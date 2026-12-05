@@ -1,13 +1,24 @@
 # CPU archive-analysis example
 
-From the repository root, after `python -m pip install -e .`:
+The demo needs no GPU, model weights, LLM account or backend installation. From a
+fresh clone, with Python 3.10–3.12:
 
 ```bash
+git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
+cd T-REX
+python3 -m venv .venv-reader
+source .venv-reader/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
 python examples/analysis_demo/run_demo.py --out ./demo-output
 trex-analyze validate --archive-root ./demo-output/archive
 trex-analyze summary --archive-root ./demo-output/archive
 trex-analyze trace --archive-root ./demo-output/archive --limit 10
+trex status ./demo-output/archive
+trex report ./demo-output/archive ./demo-output/report
 ```
+
+Open `demo-output/report/index.html` in a browser.
 
 Choose a new output directory for each run. Existing files are preserved.
 The example uses the installed package and existing analysis/export commands;

@@ -41,6 +41,11 @@ def copy_example(directory: Path, *, archive_root: Path | None = None, absolute:
     write_cd45_pdb(directory / "CD45.pdb")
     config = directory / "campaign.yaml"
     text = config.read_text()
+    # Tests run without the plugin packages: replace the example's plugin generators
+    # (BindCraft2, RFD4-Proteina, PXDesign) with the built-in Complexa beam search.
+    plugins = "    - bindcraft2\n    - rfd4_proteina\n    - pxdesign\n"
+    assert text.count(plugins) == 1
+    text = text.replace(plugins, "    - complexa_beam\n")
     assert text.count(ARCHIVE_PLACEHOLDER) == 1
     config.write_text(text.replace(ARCHIVE_PLACEHOLDER, str(archive_root or directory / "runs")))
     if absolute:

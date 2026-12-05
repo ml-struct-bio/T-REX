@@ -1,4 +1,5 @@
-# Minimal first T-REX campaign on CD45: one worker GPU, two hours, Claude Code CLI.
+# First T-REX campaign on CD45 with the default method pool: one worker GPU, two hours,
+# Claude Code CLI. The pool needs the BindCraft2, RFD4-Proteina and PXDesign plugins.
 # Before use, copy this folder outside the T-REX checkout, copy CD45.pdb into it
 # (see README.md) and replace the one path marked REPLACE below.
 schema: trex.campaign
@@ -15,8 +16,10 @@ run:
   seed: 0
   worker_gpus: ['0']                 # standard layout: ['0', '1', '2', '3'] with max_wall_hours: 12
   llm_gpu: null                      # Claude Code CLI uses no local GPU
-  enabled_families:
-    - complexa_beam
+  enabled_families:                  # the default method pool
+    - bindcraft2
+    - rfd4_proteina
+    - pxdesign
     - proteinmpnn_redesign
     - structure_refilter             # canonical AF2 evaluation; always required
 llm:
@@ -56,6 +59,7 @@ execution:
   complexa_mcts_initial_default: native_generic
   sequence_only_hotspots: null
   official_binder_defaults: true
+  bindcraft2_settings_mode: adaptive # the LLMs may set all BindCraft2 contract parameters
   complexa_max_batch_size: null
   automatic_observation: null        # no optional cross-model predictions
   adaptive_timeout:

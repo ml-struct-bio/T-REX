@@ -93,7 +93,7 @@ def test_new_default_pool_matches_approved_authoring_fragment():
     import yaml
     from trex.campaign_profiles import SIMPLE_CONTROLLER_FAMILIES
     root = Path(__file__).resolve().parents[2]
-    approved = yaml.safe_load((root / 'examples/publication_campaign/simple_controller.fields.yaml').read_text())
+    approved = yaml.safe_load((root / 'examples/publication_campaign/campaign.yaml').read_text())
     assert list(SIMPLE_CONTROLLER_FAMILIES) == approved['run']['enabled_families']
     assert not {'boltzgen', 'rfdiffusion3'} & set(SIMPLE_CONTROLLER_FAMILIES)
 

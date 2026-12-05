@@ -70,16 +70,20 @@ cutoff values. The changes, by topic:
 
 **Methods and evaluation**
 
-- **Methods and plugins.** Built in: the four Proteina-Complexa search modes,
-  ProteinMPNN redesign and canonical AF2 evaluation. BindCraft2, RFD4-Proteina,
-  PXDesign and ESMFold2-design are plugins under `plugins/` that belong to the default
-  pool; RFdiffusion3, GuideFlip and Protenix are optional plugins outside it;
+- **Methods and plugins.** The default pool is BindCraft2, RFD4-Proteina and PXDesign
+  (plugins under `plugins/`) with the built-in ProteinMPNN redesign and canonical AF2
+  evaluation. The four Proteina-Complexa search modes are built in but outside the default
+  pool; ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are optional plugins;
   `trex-backend init --package` starts a new one
   ([adding methods](adding_methods.md)).
 - **Evaluation.** Strict success comes from one AF2 evaluation per design: the
   canonical AF2 protocol for designs admitted for evaluation, or Complexa's own AF2
   check for Complexa designs under the default profile
-  ([canonical AF2 evaluation](definitions.md#canonical-af2-evaluation)).
+  ([canonical AF2 evaluation](definitions.md#canonical-af2-evaluation)). The cutoffs are
+  unchanged. v1.0.0 used AlphaFold-Multimer v3 model_1 and measured scRMSD after
+  superposing the target; v1.1.0 draws one of the five models per evaluation
+  ([AF2 model choice](reproducibility.md#af2-model-choice)), superposes the binder on
+  itself as in Complexa's benchmark, and evaluates and credits identical sequences once.
 - **Which designs are evaluated.** v1.0.0 allowed 4 AF2 evaluations per route, raised to 8, 16,
   32, 64 and beyond only after improvement; v1.1.0 reserves each launch's first N unique sequences
   (`evaluation_tranche_size`) and by default evaluates the rest as budget allows. With

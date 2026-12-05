@@ -1,10 +1,10 @@
 # Method plugins
 
-The [first run](first_run.md) needs no plugin. Other methods are separate packages under
-`plugins/`; install the ones you select into the controller environment and install
-their native runtime as described in each README. For the full method pool (nine generators and
-redesigners plus canonical AF2), prepare the native runtime registry and target alignment for PXDesign as described in the
-[full-pool example](../examples/publication_campaign/README.md#prepare-the-full-method-pool).
+Plugin methods are separate packages under `plugins/`; install the ones you select into the
+controller environment and install their native runtime as described in each README. The
+default method pool needs BindCraft2, RFD4-Proteina and PXDesign; the
+[Quick Start](../README.md#quick-start) builds its runtime registry and the PXDesign target
+alignment ([runtime registry for the plugins](../examples/publication_campaign/README.md#runtime-registry-for-the-plugins)).
 
 | Family | Package | README |
 |---|---|---|

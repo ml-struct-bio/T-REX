@@ -8,9 +8,7 @@ STRUCTURAL_BINDER_PROFILE = "canonical_af2_binder_aligned"
 #: AF2-Multimer model per judgement, and Complexa designs judged by Complexa's own AF2 check.
 STRUCTURAL_DEFAULT_PROFILE = "canonical_af2_structural"
 SIMPLE_CONTROLLER_FAMILIES = (
-    "complexa_beam", "complexa_best_of_n", "complexa_fk_steering", "complexa_mcts",
-    "bindcraft2", "rfd4_proteina", "pxdesign", "esmfold2_design",
-    "proteinmpnn_redesign", "structure_refilter")
+    "bindcraft2", "rfd4_proteina", "pxdesign", "proteinmpnn_redesign", "structure_refilter")
 BINDER_ALIGNED_PROFILES = frozenset({STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE})
 #: Observation profiles a structural campaign may select (its default and the explicit alternative).
 STRUCTURAL_PROFILES = frozenset({STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE})

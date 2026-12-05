@@ -208,7 +208,7 @@ with its cited evidence.
 ## Worked example: CD45 with an affinity goal
 
 Start from a copy of the CD45 example prepared as in the
-[minimal first run](first_run.md) (`$STUDY_DIR` with
+[first run](first_run.md) (`$STUDY_DIR` with
 `CD45.pdb`, `installation.env` and `run.archive_root` filled in).
 
 **1. Write the goal list** next to `campaign.yaml`:
