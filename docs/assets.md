@@ -18,11 +18,10 @@ redistributed from a T-REX server.
 | `documentation` | <0.001 GB | Guides, version records, citations, notices and the installation inputs in `setup/` | Written from the manifest |
 | `qwen` | 30.89 GB | Qwen3.6-27B-FP8 model snapshot; only for the local Qwen profiles (`trex setup --with-qwen`) | Hugging Face, fixed revision |
 
-`trex setup` installs the first five components (about 12.7 GB) and `qwen` only with
+`trex setup` installs the first five components and `qwen` only with
 `--with-qwen`. The targets are BetV1, CbAgo, CD45, HER2, SC2RBD, IL7RA and PD-L1, the
 seven primary benchmark targets; the `her2aav` target label refers to the human HER2
-structure. Allow about 13 GB of free space for the core components and 31 GB more for
-Qwen, plus the software environments and campaign outputs.
+structure.
 
 Weights of the optional method plugins (BindCraft2, RFD4-Proteina, PXDesign,
 ESMFold2 and others) are not part of this collection; each plugin README gives its

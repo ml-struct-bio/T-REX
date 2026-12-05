@@ -4,7 +4,9 @@ Cite T-REX using the code repository's `CITATION.cff`. Also credit the software,
 models and data used in your work. The repositories below are official sources.
 The software revisions of this release are recorded in
 [config/reproducibility/](../config/reproducibility/); model snapshots are recorded in
-the asset collection's `VERSIONS.json` and `manifest.json` (asset release `1.1.0`).
+the asset collection's `VERSIONS.json` and in
+[config/reproducibility/assets_manifest.json](../config/reproducibility/assets_manifest.json)
+(asset release `1.1.0`).
 A citation does not replace a license.
 
 | Component | Official source | Research reference |

@@ -17,8 +17,9 @@ cutoff values. It changes how a campaign is prepared, run, evaluated and read ou
   it is committed.
 - **Methods and plugins.** Built in: the four Proteina-Complexa search modes,
   ProteinMPNN redesign and canonical AF2 evaluation. BindCraft2, RFD4-Proteina,
-  PXDesign, ESMFold2, RFdiffusion3, GuideFlip and Protenix are optional plugins under
-  `plugins/`; `trex-backend init --package` starts a new one
+  PXDesign and ESMFold2-design are plugins under `plugins/` that belong to the default
+  pool; RFdiffusion3, GuideFlip and Protenix are optional plugins outside it;
+  `trex-backend init --package` starts a new one
   ([adding methods](adding_methods.md)).
 - **Evaluation.** Strict success comes from one AF2 evaluation per design: the
   canonical AF2 protocol for designs admitted for evaluation, or Complexa's own AF2

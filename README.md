@@ -67,7 +67,7 @@ v1.0.0 campaign files and commands do not run unchanged. All changes and how to 
 
 **Requirements.** Linux x86_64 with NVIDIA GPUs and Slurm (recorded validation used
 NVIDIA H100 80 GB); storage visible from login and compute nodes; `git`, `git-lfs`,
-`cmake`, a C++ compiler, `rustc` 1.68 or later and `uv` 0.11.1 for `trex setup`; an
+`cmake`, a C++ compiler, `rustc` and `uv` 0.11.1 for `trex setup`; an
 NVIDIA driver compatible with CUDA 12.8; and an LLM: a Claude subscription for Claude
 Code, or one additional GPU for a local Qwen model. Run the installer on a host with
 outbound network access. Full list: [requirements](docs/installation.md#requirements).
@@ -94,12 +94,12 @@ uv run --locked --python 3.12.13 trex setup \
 ```
 
 It checks out the pinned backend sources, downloads the Complexa, AF2 and ProteinMPNN
-weights and the seven benchmark target structures (about 13 GB) from their pinned
+weights and the seven benchmark target structures from their pinned
 upstream sources and verifies every file's SHA256, links the weights, creates the
 controller environment `.venv-serving` and the Complexa/AF2/ProteinMPNN environment,
 builds Foldseek and MMseqs2, writes `installation.env` (the backend paths) and, last,
 applies the reviewed Complexa runtime overlay. `--with-qwen` adds the Qwen3.6-27B-FP8
-snapshot (about 31 GB). An interrupted setup can be rerun. Details, cache locations
+snapshot. An interrupted setup can be rerun. Details, cache locations
 and a manual installation: [installation](docs/installation.md), [assets](docs/assets.md).
 
 **3. Activate the controller environment and check the installation** (no GPU, no

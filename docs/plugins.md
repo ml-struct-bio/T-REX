@@ -2,8 +2,8 @@
 
 The [first run](first_run.md) needs no plugin. Other generators are separate packages under
 `plugins/`; install the ones you select into the controller environment and install
-their native runtime as described in each README. For the nine-family run, prepare
-the native runtime registry and target alignment for PXDesign as described in the
+their native runtime as described in each README. For the full method pool (nine generators and
+redesigners plus canonical AF2), prepare the native runtime registry and target alignment for PXDesign as described in the
 [full-pool example](../examples/publication_campaign/README.md#prepare-the-full-method-pool).
 
 | Family | Package | README |

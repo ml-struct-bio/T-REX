@@ -99,8 +99,8 @@ any archive:
 python scripts/llm_health.py /absolute/path/to/archive --min-ok 1 --json
 ```
 
-Health requires at least one actual call per role; skipped and reused decisions
-are not calls. Valid abstentions and fallback records are reported separately.
+Health requires at least one actual call per role (`--min-calls`, default 1) and,
+with `--min-ok 1`, every call to parse; skipped and reused decisions are not calls. Valid abstentions and fallback records are reported separately.
 
 ## Isolation and records
 
@@ -109,8 +109,9 @@ the user prompt. Safe mode, empty tool and MCP lists, disabled skills and hooks,
 noninteractive permissions and disabled session persistence prevent the model from
 executing tools. A reported tool use, internal multi-turn continuation or model
 substitution is recorded as a rejected response. Timeouts kill the whole
-subprocess group. Permanent failures fall back to T-REX's deterministic fallback;
-there is no fallback to another model.
+subprocess group. After a permanent failure the decision starts no new work;
+approved work keeps running and planning is retried. There is no fallback to another
+model or to rule-based allocation.
 
 With thinking capture, `provider_usage.thinking_summaries` keeps the summaries the
 CLI exposes; redacted blocks are counted without storing their contents. These are

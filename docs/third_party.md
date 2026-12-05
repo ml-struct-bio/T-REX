@@ -18,7 +18,7 @@ below only where this repository records them; otherwise see the upstream licenc
 | Protenix | [bytedance/Protenix](https://github.com/bytedance/Protenix) | See the upstream licence |
 | ESMFold2, ESM-C | [Biohub/esm](https://github.com/Biohub/esm) | See the upstream licence |
 | Boltz-2 | [jwohlwend/boltz](https://github.com/jwohlwend/boltz) | See the upstream licence |
-| ArcRefine | [ken-osumi/ArcRefine](https://github.com/ken-osumi/ArcRefine) | PolyForm Noncommercial 1.0.0 for FoldArc-authored code; commercial use needs permission from FoldArc |
+| ArcRefine | [ken-osumi/ArcRefine](https://github.com/ken-osumi/ArcRefine) | See the upstream licence |
 | Proton-PottsMPNN | [christian-creator/ProtonPottsMPNN](https://github.com/christian-creator/ProtonPottsMPNN) | See the upstream licence |
 | GuideFlip | see its [plugin README](../plugins/trex-guideflip/README.md) | See the upstream licence |
 | Foldseek | [steineggerlab/foldseek](https://github.com/steineggerlab/foldseek) | See the upstream licence |

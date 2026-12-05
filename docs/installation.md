@@ -10,16 +10,13 @@ existing installation or for troubleshooting. Software versions are recorded in
 - Linux x86_64 with NVIDIA GPUs and Slurm. Recorded validation used NVIDIA H100 80 GB.
 - Storage visible from both login and compute nodes for the checkout, environments,
   model weights and runs.
-- For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc` 1.68 or later
+- For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`
   and `uv` 0.11.1.
 - On the GPU nodes: an NVIDIA driver compatible with CUDA 12.8. Serving a local Qwen
   model also needs a CUDA toolkit (`nvcc`); see [LLM access](llm_access.md).
 - Run the installer on a host with outbound network access for Git checkouts,
   package downloads and weights. A network-enabled login node can prepare the
   shared installation for the compute nodes.
-- Allow about 13 GB for the core assets and 31 GB more with `--with-qwen`, plus
-  space for the software environments, optional methods and run outputs. See
-  [assets](assets.md).
 - An LLM: a Claude subscription for Claude Code, or one additional GPU for a local
   Qwen model ([LLM access](llm_access.md)).
 
@@ -67,11 +64,11 @@ can be rerun after an interruption:
    and applies `external/patches/bindcraft-production.patch` to BindCraft. The
    BindCraft checkout only supplies the DSSP and DAlphaBall executables that
    Complexa uses; no BindCraft environment is installed.
-2. Downloads the core assets (about 13 GB) from their pinned upstream sources: the
+2. Downloads the core assets from their pinned upstream sources: the
    Complexa, AF2 and ProteinMPNN weights and the seven benchmark target structures
    such as CD45. It verifies every file's SHA256 and links the weights into the
-   backend checkouts. `--with-qwen` also downloads the Qwen3.6-27B-FP8 snapshot (about
-   31 GB) from Hugging Face, which only the local Qwen profiles need. `--asset-zip`
+   backend checkouts. `--with-qwen` also downloads the Qwen3.6-27B-FP8 snapshot from
+   Hugging Face, which only the local Qwen profiles need. `--asset-zip`
    imports the same files from a site mirror ZIP instead. Contents, sources and
    mirrors: [assets](assets.md).
 3. Creates `.venv-serving` (Python 3.12.13, vLLM 0.19.0, T-REX itself). This is the
@@ -207,7 +204,7 @@ sources before generation:
 ```
 
 After [connecting the assets](assets.md#connect-assets-to-backend-checkouts), check
-the environment inside a GPU allocation with at least 64 GB host memory:
+the environment inside a GPU allocation:
 
 ```bash
 external/Proteina-Complexa/.venv/bin/python scripts/check_complexa_env.py \
@@ -246,7 +243,7 @@ receipt, the predicted binder Cα coordinates in `src/proteinfoundation/` (see t
 
 Revision preflight compares these files with the
 reviewed hashes in [campaign_stack.json](../config/reproducibility/campaign_stack.json),
-so it fails until the overlay is applied. `trex prepare`, `trex preflight` and
+so it fails until the overlay is applied. `trex prepare`, `trex campaign preflight` and
 `trex design` (except `--dry-run`) always run it; `trex-validate` runs it with
 `--verify-backend-revisions`. In a manual installation, apply the overlay after
 `scripts/setup_complexa_env.py`, which refuses a Complexa checkout with tracked

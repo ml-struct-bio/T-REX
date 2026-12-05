@@ -29,8 +29,8 @@ by hash from `llm_call_records.jsonl`).
 The installation profiles pin compatible dependencies for separate environments:
 [serving_environment.json](../config/reproducibility/serving_environment.json),
 [complexa_environment.json](../config/reproducibility/complexa_environment.json)
-and the lock files in `config/trex/` (`bindcraft_requirements.lock.txt` is kept only
-because the published asset bundle pins it; no T-REX environment uses it). Backend
+and the lock files in `config/trex/` (`bindcraft_requirements.lock.txt` is a historical
+record; no T-REX environment or asset bundle uses it). Backend
 source revisions installed by
 `trex setup` are in [production_stack.json](../config/reproducibility/production_stack.json);
 the patched backend overlays and their base commits are in
@@ -38,7 +38,7 @@ the patched backend overlays and their base commits are in
 `trex-validate --target <target> --enabled-families ... --require-backends
 --verify-backend-revisions` ([check the installation](installation.md#check-the-installation))
 checks the installed backend revisions against the reviewed pins; `trex prepare`,
-`trex preflight` and `trex design` (except `--dry-run`) always run the same check.
+`trex campaign preflight` and `trex design` (except `--dry-run`) always run the same check.
 
 ## Configuration and output semantics
 

@@ -52,7 +52,7 @@ Current campaign examples and LLM inputs use descriptive names:
 
 | Field | Examples | Meaning |
 | --- | --- | --- |
-| Observation `protocol_id` | `canonical_af2_structural`, `mouse_af2_refold`, `protenix_target_comparison` | The frozen measurement contract |
+| Observation `protocol_id` | `mouse_af2_refold`, `esmfold2_complex_prediction`, `protenix_target_comparison` | The frozen measurement contract |
 | Observation `kind` | `af2_refold`, `mouse_refold`, `complex_prediction`, `energy_decomposition` | The requested operation |
 | Campaign profile | `structural_campaign`, `llm_adaptive`, `sequence_evaluation_batches` | The existing campaign policy |
 
@@ -68,7 +68,8 @@ when tracing an observation. See the [protocol registry](../trex/observations/pr
 ## Candidate review records
 
 A Supervisor candidate review uses `candidate_id`, `mode`, `evidence_refs`,
-`global_rank` and `reasoning_trace`. In the current Supervisor output contract,
+`global_rank`, `reasoning_trace` and, when the controller grants a start,
+`startup_grant`. In the current Supervisor output contract,
 the rank is a positive JSON integer and the trace explains the priority and
 what the action is expected to achieve or clarify.
 

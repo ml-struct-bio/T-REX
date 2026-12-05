@@ -130,7 +130,7 @@ take effect when at least one secondary goal is set. Two groups exist:
 | Group | Measures | Inputs (`diagnostics` object of the target context) |
 |---|---|---|
 | `ph_geometry` | Contacts between the listed target histidines and binder acidic residues, and the binder's titratable interface residues; optional PROPKA estimates need the `diagnostics` extra | `histidine_positions` (reference positions that must be histidines), optional `ph_values` (two increasing values, default `[6.5, 7.4]`), `histidine_pka_assumptions` |
-| `mouse_conservation` | Whether target residues in contact with the binder are conserved in an ortholog | `mouse_sequence` and `mouse_sequence_sha256`; optional `mouse_residue_mapping` (0-based target index to 0-based ortholog index, as strings to integers; without it a global sequence alignment is used); `mouse_by_chain` for multichain targets |
+| `mouse_conservation` | Whether target residues in contact with the binder are conserved in an ortholog | `mouse_sequence` and `mouse_sequence_sha256`; optional `mouse_residue_mapping` (0-based target index to 0-based ortholog index, as strings to integers; without it a global sequence alignment is used); `mouse_by_chain` for multichain targets, where each entry requires its own `mouse_residue_mapping` |
 
 Select them with `diagnostics.enabled_groups` in the target context, or with
 `variant.target_goals.diagnostics.enabled_groups`; a variant uses only its own

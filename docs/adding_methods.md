@@ -11,8 +11,9 @@ add a method.
 
 This page walks through a complete toy plugin, then lists the full contract. The
 plugins under [`plugins/`](../plugins) are working adapters for real methods; the
-closest to the toy is [BindCraft2](../plugins/trex-bindcraft2/README.md), which
-builds the same `BackendAdapter` from a v1 `method.json`.
+closest to the toy is [BindCraft2](../plugins/trex-bindcraft2/README.md), a v1
+`method.json` plugin that builds its `BackendAdapter` directly (without
+`adapter_from_manifest`).
 
 ## How T-REX finds a method
 
@@ -39,16 +40,17 @@ selected plugin from that copy (it sets `TREX_BACKEND_PLUGINS` for the run itsel
 so the package must live under `plugins/` and be committed. Native model code,
 environments and weights are not part of the package; you install them separately.
 
-Adding a method takes six steps:
+Adding a method takes seven steps:
 
 1. `trex-backend init --package` writes the package skeleton and a copy of the
    repository `LICENSE`.
-2. `method.json` declares the role, the parameters the LLMs may set and their bounds.
-3. `adapter.py` implements the hooks: check the installation, validate the target,
+2. Add or point to the native tool.
+3. `method.json` declares the role, the parameters the LLMs may set and their bounds.
+4. `adapter.py` implements the hooks: check the installation, validate the target,
    build the command, parse the outputs.
-4. Plugin tests run the hooks on CPU.
-5. Install the package and check that T-REX loads it.
-6. Enable the family in `campaign.yaml` and give it an execution contract in the
+5. Plugin tests run the hooks on CPU.
+6. Install the package and check that T-REX loads it.
+7. Enable the family in `campaign.yaml` and give it an execution contract in the
    runtime registry.
 
 ## Worked example: a toy generator
