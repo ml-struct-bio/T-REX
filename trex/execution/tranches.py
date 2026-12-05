@@ -753,7 +753,7 @@ def drain_complete(barrier) -> bool:
 
     The barrier keeps the safety flag ``blocks_planning`` separate from
     ``outstanding_L``. Callers that mean "has the admitted work finished?" (a
-    fixed-qualification exit, the POST drain receipt, a qualification loop) ask
+    fixed-qualification exit, the allocation cutoff, a qualification loop) ask
     this; callers that mean "may new generation start?" ask ``blocks_planning``.
     """
     return not (barrier.get("outstanding_L") or barrier.get("blocks_planning"))

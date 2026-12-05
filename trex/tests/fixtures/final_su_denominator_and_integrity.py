@@ -6,7 +6,8 @@ import stat
 from types import SimpleNamespace
 from trex.archive import Archive
 from trex.evaluation_policy import ResolvedEvaluationPolicy, legacy_baseline, record_binding
-from trex.campaign_entry import DRAIN_SCHEMA
+from trex.execution import cutoff
+from trex.identity import digest
 from trex.schemas import ResultRecord
 
 
@@ -27,18 +28,23 @@ def _record(rid="r1", *, canonical=True, artifacts=None):
                         artifacts=artifacts or {}, bins=dict(STRICT_BINS) if canonical else {})
 
 
-def _run(tmp_path, *, profile="canonical_af2_binder_aligned", drained=True):
+def _run(tmp_path, *, profile="canonical_af2_binder_aligned"):
+    """An allocation-cutoff run; ``_close_cutoff`` records its closed cutoff over the current inputs."""
     (tmp_path / "archive").mkdir()
-    (tmp_path / "post").mkdir()
     (tmp_path / "target_constraint.json").write_text(json.dumps(
         {"target_id": "T", "target_class": "protein", "chain_ids": ["A"], "hotspots": []}))
-    if drained:
-        (tmp_path / "post" / "drain_1.json").write_text(json.dumps(
-            {"schema": DRAIN_SCHEMA, "status": "drained", "started_at": 1.0}))
     if profile is not None:
-        (tmp_path / "archive" / "tranche_controller_config.json").write_text(json.dumps({"observation_profile": profile,
+        (tmp_path / "archive" / "tranche_controller_config.json").write_text(json.dumps({
+            "observation_profile": profile, "completion_policy": cutoff.POLICY,
             "resolved_evaluation_policy": ResolvedEvaluationPolicy(profile, legacy_baseline()).document()}))
     return Archive(tmp_path / "archive")
+
+
+def _close_cutoff(tmp_path):
+    """A closed cutoff receipt over the run's current inputs (as ``cutoff.close`` writes it)."""
+    receipt = {"schema": cutoff.SCHEMA, "status": "closed", "inputs": cutoff.inputs(tmp_path / "archive")}
+    receipt["sha256"] = digest(receipt)
+    (tmp_path / "archive" / cutoff.FILE).write_text(json.dumps(receipt))
 
 
 def _cluster(results, *, only_result_ids, **_):

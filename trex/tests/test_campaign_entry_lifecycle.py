@@ -134,26 +134,6 @@ from trex.tests.fixtures.campaign_entry_lifecycle import (  # noqa: F401
 )
 
 
-def test_drain_status_reads_the_latest_receipt(tmp_path, capsys):
-    from trex import campaign_entry as ce
-    run = tmp_path / 'run'
-    (run / 'post').mkdir(parents=True)
-    args = SimpleNamespace(run=run)
-    assert ce.drain_status(args) == 3 and 'no_drain_receipt' in capsys.readouterr().out
-
-    def receipt(name, status, started, schema=ce.DRAIN_SCHEMA):
-        (run / 'post' / name).write_text(json.dumps({'schema': schema, 'status': status, 'started_at': started}))
-    receipt('drain_1.json', 'drained', 100.0)
-    assert ce.drain_status(args) == 0
-    receipt('drain_2.json', 'incomplete', 200.0)
-    assert ce.drain_status(args) == 3
-    receipt('drain_3.json', 'drained', 300.0)
-    assert ce.drain_status(args) == 0
-    receipt('drain_4.json', 'running', 400.0)
-    assert ce.drain_status(args) == 3
-    receipt('drain_5.json', 'drained', 500.0, schema='other')
-    assert ce.drain_status(args) == 3 and 'invalid_receipt' in capsys.readouterr().out
-
 def test_export_gate_names_both_operator_choices():
     from trex.proton.tau_operator import export_gate
     totals = {'offered': 3, 'L_complete': 2, 'L_pending': 1, 'canonical_evaluation_incomplete': 0, 'not_evaluated': 0}
@@ -347,7 +327,7 @@ def test_evaluator_closure_drift_still_blocks(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='Native runtime differs'):
         resolve(MethodRegistry.discover(), campaign, verifier=verifier, isolate_drift=True)
 
-def test_resume_and_drain_need_one_executable_core_method_fresh_start_stays_strict(bridge, tmp_path, monkeypatch):
+def test_resume_needs_one_executable_core_method_fresh_start_stays_strict(bridge, tmp_path, monkeypatch):
     from trex.archive import Archive
     from trex.execution import campaign_runtime, tranche_controller
     from trex.tests.fixtures.proton_lane_failure_boundaries import production_config

@@ -406,7 +406,7 @@ def test_prepare_then_explicit_review_activates_only_that_run(prepared_fixture):
     (code, run) = run_prepare('ready_run', extra={'acceptance': passed, 'llm_provider': provider})
     assert code == 0
     with pytest.raises(ValueError, match='not approved'):
-        ce.drain(SimpleNamespace(run=run, worker_gpus='0', max_wall_h=1.0))
+        ce._check_approval(run, json.loads((run / 'run_manifest.json').read_text()))
     for reviewer in ('', 'auto', 'a b'):
         with pytest.raises(ce.PrepareError, match='reviewer'):
             ce.approve(SimpleNamespace(run=run, reviewer=reviewer, note=None))

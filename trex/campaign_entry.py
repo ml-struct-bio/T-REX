@@ -9,8 +9,6 @@ One documented command path from checked-in configuration to a launchable run::
     trex approve               explicit reviewer -> reviewed activation after
                                re-validating everything in the frozen source
     trex verify-run            internal: the same validation inside the snapshot env
-    trex drain                 POST: drain admitted L before export
-    trex drain-status          exit 0 only if the latest drain receipt is drained
     trex readout               CPU accounting of a settled allocation cutoff
     trex campaign profile      print the target/constraint identity receipts must bind
     trex campaign method-receipt  reviewed method qualification receipt from actual evidence
@@ -64,7 +62,6 @@ MANIFEST_SCHEMA = "trex.run-manifest.v1"
 REPORT_SCHEMA = "trex.prepare-report.v1"
 APPROVAL_SCHEMA = "trex.run-approval.v1"
 VERIFICATION_SCHEMA = "trex.run-verification.v1"
-DRAIN_SCHEMA = "trex.post-drain.v1"
 METHOD_RECEIPT_SCHEMA = "trex.method-qualification.v1"
 PROVIDER_RECEIPT_SCHEMA = "trex.claude-provider-qualification.v1"
 # There is no built-in run location; prepare requires --runs-root or --run-root, and a
@@ -84,10 +81,10 @@ FILES = {
     "controller_config": "controller_config.json", "activation_draft": "activation.draft.json",
     "activation": "activation.json", "observation_protocols": "observation_protocols.json",
     "proton_config": "proton_config.json", "operational_values": "operational_values.json",
-    "resolved_methods": "resolved_methods.json", "launch": "launch.sbatch", "post_drain": "post_drain.sbatch",
+    "resolved_methods": "resolved_methods.json", "launch": "launch.sbatch",
     "approval": "approval.json",
     "executables": "runtime_executables.json",
-    "final_su": "final_su.json",  # written by `trex drain` once drained, or by `trex readout` (allocation cutoff)
+    "final_su": "final_su.json",  # written by `trex readout` (allocation cutoff)
 }
 # Run-profile variables owned by prepare or by the campaign file (never by an
 # installation profile): a profile setting one of these is a configuration error.
@@ -1414,13 +1411,11 @@ def _slurm_time(hours: float) -> str:
     return f"{minutes // 1440}-{(minutes % 1440) // 60:02d}:{minutes % 60:02d}:00"
 
 
-def _sbatch_header(run: Path, launch: Launch, *, name: str, hours: float, log: str,
-                   serving_gpu: bool = True) -> list:
-    """``serving_gpu=False`` (the POST drain, no LLM call) requests the worker GPUs only."""
+def _sbatch_header(run: Path, launch: Launch, *, name: str, hours: float, log: str) -> list:
     return ["#!/bin/bash", f"#SBATCH --job-name={name}", f"#SBATCH --account={launch.account}",
             f"#SBATCH --partition={launch.partition}", "#SBATCH --nodes=1", "#SBATCH --ntasks=1",
             f"#SBATCH --gres=gpu:{launch.gpu_type}:"
-            f"{len(launch.worker_gpus) + (serving_gpu and launch.llm_gpu is not None)}",
+            f"{len(launch.worker_gpus) + (launch.llm_gpu is not None)}",
             f"#SBATCH --cpus-per-task={launch.cpus_per_task}", f"#SBATCH --mem={launch.mem_gb}G",
             f"#SBATCH --time={_slurm_time(hours)}", f"#SBATCH --output={run}/logs/{log}-%j.log",
             f"#SBATCH --chdir={run}", "set -euo pipefail"]
@@ -1613,7 +1608,7 @@ def write_launch_scripts(run: Path, launch: Launch, *, python: str, foldseek: st
                          af2_compilation_cache: bool = False, owned_local_server: bool = False) -> dict:
     """Results are exported from the archive with ``trex export``; no export script is written.
     ``claude_proxy``: the run's LLM is the Claude CLI, so the launch loads the installation
-    profile's TREX_CLAUDE_PROXY_MODULE when set; POST scripts make no LLM call.
+    profile's TREX_CLAUDE_PROXY_MODULE when set.
     ``owned_local_server``: the run starts its own local LLM server (llm.server), so the
     restart loop does not restart a controller signal death (``controller_restart_lines``)."""
     out = {}
@@ -1627,28 +1622,8 @@ def write_launch_scripts(run: Path, launch: Launch, *, python: str, foldseek: st
                        if af2_compilation_cache else []),
                      *controller_restart_lines(launch.max_wall_h, owned_local_server=owned_local_server), ""]
     (run / FILES["launch"]).write_text("\n".join(launch_lines))
-    drain_hours = max(1.0, min(launch.max_wall_h, 12.0))
-    drain_lines = _sbatch_header(run, launch, name=f"{job_prefix}-post-{run.name}"[:64], hours=drain_hours,
-                                 log="post_drain", serving_gpu=False)
-    # The POST allocation holds only the worker GPUs, so its logical indices are 0..n-1.
-    drain_gpus = ",".join(str(index) for index in range(len(launch.worker_gpus)))
-    drain_lines += ["# POST: stop new generation, then drain admitted canonical L before export.",
-                    "# Allocation/time are an operator choice for the POST job; adjust with sbatch options.",
-                    *_run_environment_lines(run, python),
-                    # The POST drain check excludes the Claude binary (no LLM call).
-                    '"$PY" -m trex.cli verify-run --run "$RUN" --stage drain',
-                    '"$PY" scripts/tranche_operator.py --archive-root "$RUN/archive" stop-generation '
-                    '--note "POST drain before export"',
-                    f'exec "$PY" -m trex.cli drain --run "$RUN" --worker-gpus '
-                    f'{drain_gpus} --max-wall-h {drain_hours}', ""]
-    if allocation_cutoff:
-        drain_lines = ["#!/bin/bash", "set -euo pipefail",
-                       "echo 'No separate POST GPU drain is authorized; resume the same campaign or use CPU readout.' >&2",
-                       "exit 2", ""]
-    (run / FILES["post_drain"]).write_text("\n".join(drain_lines))
-    for key in ("launch", "post_drain"):
-        (run / FILES[key]).chmod(0o750)
-        out[key] = _ref(run / FILES[key])
+    (run / FILES["launch"]).chmod(0o750)
+    out["launch"] = _ref(run / FILES["launch"])
     return out
 
 
@@ -2010,7 +1985,7 @@ def prepare(args) -> int:
 
 def _fail_run(run: Path, report: dict) -> None:
     """A failed preparation keeps only its report; nothing launchable remains."""
-    for name in (FILES["launch"], FILES["post_drain"], FILES["activation_draft"],
+    for name in (FILES["launch"], FILES["activation_draft"],
                  FILES["controller_config_draft"], FILES["controller_config"], FILES["activation"], FILES["campaign"]):
         if (run / name).exists():
             (run / name).rename(run / (name + ".failed"))
@@ -2103,7 +2078,7 @@ def run_verification(run: Path, *, stage: str, python: str) -> dict:
     if path.is_file():
         value = _json(path)
     elif stage not in {"draft", "approved"} and result.returncode == 0:
-        value = {"status": "passed", "errors": []}  # launch/drain/export write no file
+        value = {"status": "passed", "errors": []}  # launch/export write no file
     else:
         value = {"status": "failed", "errors": [result.stderr[-4000:] or result.stdout[-4000:]]}
     value["returncode"] = result.returncode
@@ -2124,10 +2099,7 @@ def _manifest_files_unchanged(run: Path, manifest: dict, keys=None) -> list:
 
 
 def verify_run(args) -> int:
-    """Internal stage check inside the frozen snapshot (draft | approved | launch | drain | export).
-
-    ``drain`` (POST) is the launch check without the Claude CLI binary: the POST drain
-    makes no LLM call, so a pruned or changed pinned Claude version must not block it."""
+    """Internal stage check inside the frozen snapshot (draft | approved | launch | export)."""
     run = Path(args.run).resolve()
     out = run / f"verification_{args.stage}.json"
     result = {"schema": VERIFICATION_SCHEMA, "stage": args.stage, "run": str(run), "status": "failed",
@@ -2143,9 +2115,9 @@ def verify_run(args) -> int:
             problems.append("frozen source runtime closure changed")
         if problems:
             raise ValueError(problems)
-        if args.stage in {"launch", "drain", "export"}:
+        if args.stage in {"launch", "export"}:
             result["summary"] = _check_approval(run, manifest)
-            if args.stage in {"launch", "drain"}:
+            if args.stage == "launch":
                 result["summary"]["configuration"] = _verify_configuration(run, manifest, stage=args.stage)
             elif 'executables' in manifest.get('files', {}):
                 check_runtime_executables(run, required=True, names={'foldseek_binary', 'mmseqs_binary'})
@@ -2190,9 +2162,7 @@ def _verify_configuration(run: Path, manifest: dict, *, stage: str) -> dict:
     from .execution.acceptance_scope import reuses_target_qualification
     campaign, env = _campaign_env(run)
     if 'executables' in manifest.get('files', {}):
-        bound = set(_json(run / FILES['executables'])['executables'])
-        check_runtime_executables(run, required=stage != 'draft',
-                                  names=bound - {'claude_binary'} if stage == 'drain' else None)
+        check_runtime_executables(run, required=stage != 'draft')
     config_name = FILES["controller_config_draft"] if stage == "draft" else FILES["controller_config"]
     config = _json(run / config_name)
     with applied_environment(env):
@@ -2335,7 +2305,7 @@ def approve(args) -> int:
                 "note": args.note or "", "host": socket.gethostname(), "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
                 "run_manifest_sha256": file_sha256(run / FILES["manifest"]),
                 "files": {key: _ref(run / FILES[key]) for key in ("activation", "controller_config", "campaign",
-                                                                  "runtime_profile", "launch", "post_drain",
+                                                                  "runtime_profile", "launch",
                                                                   "resolved_methods")},
                 "verification": _ref(verification_path),
                 "submit": f"sbatch {run / FILES['launch']}",
@@ -2358,233 +2328,6 @@ def approve(args) -> int:
     return 0
 
 
-# ---------------------------------------------------------------------------
-# POST: drain admitted canonical L before export
-# ---------------------------------------------------------------------------
-
-class _DrainInterrupted(BaseException):
-    """A stop signal ends the POST drain through its cleanup, never mid-file."""
-
-
-def drain(args) -> int:
-    """Dispatch only committed work of a stopped campaign until it is drained.
-
-    Committed work = admitted canonical L, admitted advisory observations and the
-    tau-calibration repeats committed with already reserved Stage A blocks
-    (the controller admits them once each member's canonical L is complete and
-    writes the calibration receipt; they drain like L). No planning or generation.
-
-    The drain holds the archive's controller lock, stops at the allocation end
-    (SLURM_JOB_END_TIME / TREX_ALLOCATION_DEADLINE_EPOCH), and a stop signal, the
-    deadline or an error ends running work through the controller's worker drain
-    (stopped, parsed and settled as an administrative interrupt) before the receipt
-    is finalized; nothing is left ``running``.
-
-    Once the receipt says drained, ``final_su.json`` (``trex.final_su.compute``) is written
-    in the run directory with the Foldseek binary pinned at prepare (``status: unknown`` with the
-    reason when it cannot be computed, e.g. a malformed acknowledgement file; the exit code is the
-    drain's)."""
-    import signal
-    import threading
-    from functools import partial
-    from .archive import Archive
-    from .campaign.environment import applied_environment
-    from .campaign.runtime import RuntimePaths, WorkerSlot
-    from .execution.deadline import allocation_deadline
-    from .execution.tranche_controller import TrancheController
-    from .schemas import ActionCandidate, TargetConstraint
-    run = Path(args.run).resolve()
-    manifest = _json(run / FILES["manifest"])
-    _check_approval(run, manifest)
-    from .execution import cutoff
-    if cutoff.enabled(_json(run / FILES["controller_config"])):
-        raise PrepareError("This campaign uses its original allocation only; run CPU readout, not POST GPU drain")
-    campaign, env = _campaign_env(run)
-    workers = [g.strip() for g in args.worker_gpus.split(",") if g.strip()]
-    wall = _number(args.max_wall_h, "--max-wall-h")
-    if not workers or len(set(workers)) != len(workers):
-        raise PrepareError("--worker-gpus must list unique GPU indices")
-    post = run / "post"
-    post.mkdir(exist_ok=True)
-    receipt = {"schema": DRAIN_SCHEMA, "run": str(run), "status": "running", "started_at": time.time(),
-               "job_id": os.environ.get("SLURM_JOB_ID"), "host": socket.gethostname(), "worker_gpus": workers,
-               "scope": ("admitted canonical L, admitted advisory observations and committed tau-calibration "
-                         "repeats; no planning or generation")}
-    path = post / f"drain_{os.environ.get('SLURM_JOB_ID', int(time.time()))}.json"
-    atomic_json(path, receipt)
-    config = _json(run / FILES["controller_config"])
-    constraint = TargetConstraint(**_json(run / FILES["target_constraint"]))
-    pool, stop_reason, handlers, lock_fd = [], [], {}, None
-    allocation_before = os.environ.get("TREX_ALLOCATION_DEADLINE_EPOCH")
-
-    def request_stop(signum, frame):
-        stop_reason.append(f"POST drain received signal {signum}")
-        # As in the controller's handler: lease watchers and worker termination then end
-        # within ~30 s, inside the scheduler's kill wait, so the cleanup below completes.
-        os.environ["TREX_ALLOCATION_DEADLINE_EPOCH"] = str(time.time() + 30)
-        for sig in handlers:
-            signal.signal(sig, signal.SIG_IGN)  # a second signal never interrupts the cleanup
-        raise _DrainInterrupted(stop_reason[0])
-    if threading.current_thread() is threading.main_thread():
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            handlers[sig] = signal.signal(sig, request_stop)
-    from . import controller
-    try:
-        with applied_environment({**env, "TREX_LLM_AUDIT_DIR": str(run / "archive" / "llm_inputs")}):
-            archive = Archive(run / "archive")
-            lock_fd = controller._acquire_controller_lock(archive.root)  # never beside a live controller
-            chain_seq = [0]
-            try:
-                adapter = TrancheController(archive, target=constraint, target_pdb=campaign.target.pdb_path,
-                                            config=config)
-                state = adapter.ledger.read()
-                if not state.get("scientific_stop_requested"):
-                    raise PrepareError("POST drain requires a recorded generation stop: "
-                                       "scripts/tranche_operator.py --archive-root <run>/archive stop-generation --note ...")
-                controller.TARGET_PDB_PATH = Path(campaign.target.pdb_path)
-                controller.TARGET_CHAIN_IDS = tuple(constraint.chain_ids)
-                controller.TARGET_RES_COUNT = len(config["target_profile"]["residue_mapping"])
-                controller.RUN_SEED = campaign.config.run.seed
-                frozen_seed = getattr(adapter, "campaign_seed", None)
-                if frozen_seed is not None and frozen_seed != controller.RUN_SEED:
-                    raise PrepareError("run.seed differs from the frozen canonical evaluation seed of this campaign")
-                pending, retries, deferred = [], {}, set()
-                # Same order as the controller resume: salvage finished worker receipts, then
-                # refuse unresolved claims (operator: tranche_operator.py resolve-held / release-claimed).
-                controller._recover_worker_outputs(archive, constraint, chain_seq)
-                adapter.assert_recovery_settled()
-                adapter.recover_auxiliary_attempts()  # as the resume: observations held, canaries closed
-                adapter.qualify_evaluator(Path(config["evaluator_qualification_report"]) if config.get("evaluator_qualification_report") else None)
-                receipt["before"] = adapter.ledger.summary()
-                paths = RuntimePaths.from_environment()
-                pool = [WorkerSlot(i, gpu) for i, gpu in enumerate(workers)]
-                dispatch = partial(controller._dispatch_candidate_to_gpu, runtime_paths=paths)
-                deadline = allocation_deadline(wall) - 300
-                receipt["deadline"] = deadline
-                round_id = 0
-                while True:
-                    controller.supervise_worker_slots(pool, archive=archive, target=constraint,
-                                                      auto_chain_sequence=chain_seq,
-                                                      dependencies=controller._worker_supervision_dependencies(),
-                                                      campaign_deadline=deadline)
-                    held = [slot for slot in pool if slot.busy and getattr(slot, "settlement_error", "")]
-                    if held:
-                        # As in the controller loop: a worker the ledger refused to settle
-                        # stops the drain at once instead of holding it to the allocation deadline.
-                        from .execution.worker_accounting import SettlementIntegrityError
-                        errors = "; ".join(f"{slot.cand.candidate_id}: {slot.settlement_error}" for slot in held)
-                        for slot in held:
-                            slot.free()
-                        raise SettlementIntegrityError("Finished worker(s) not settled in the tranche ledger: " + errors)
-                    # Blinded completions, committed calibration repeats and the receipt (drain like L).
-                    adapter.service_ph_tau()
-                    adapter.queue_evaluations(pending)
-                    by_id = {c.candidate_id: c for c in archive.iter_records(ActionCandidate)}
-                    round_id += 1
-                    started = controller._dispatch_pending_to_free_slots(
-                        pool, pending, by_id, archive=archive, target=constraint,
-                        target_pdb=str(campaign.target.pdb_path), archive_root=archive.root, round_id=round_id,
-                        dispatch_fn=dispatch, dispatch_retries=retries, dispatch_defer_seen=deferred)
-                    if not pending and not any(slot.busy for slot in pool):
-                        break
-                    if time.time() >= deadline:
-                        raise TimeoutError("POST drain allocation deadline reached with admitted L outstanding")
-                    if pending and not started and not any(slot.busy for slot in pool):
-                        raise RuntimeError("admitted L cannot be dispatched (inspect tranche_operator.py status)")
-                    time.sleep(5)
-                # This receipt answers "did the admitted L drain?", not "may
-                # planning run?", so it reads outstanding L together with the safety terms.
-                from .execution.tranches import drain_complete
-                adapter.quarantine_settled_incompletes()  # settled closures do not hold the drain
-                barrier = adapter.ledger.barrier()
-                receipt.update(after=adapter.ledger.summary(), barrier=barrier,
-                               status="drained" if drain_complete(barrier) else "incomplete")
-            finally:
-                busy = [slot.gpu_id for slot in pool if slot.busy]
-                if busy:
-                    # Stop, parse and settle (administrative interrupt: no canonical attempt is used).
-                    controller.drain_worker_slots(
-                        pool, grace_seconds_per_slot=0.0, archive=archive, target=constraint,
-                        auto_chain_sequence=chain_seq, dependencies=controller._worker_supervision_dependencies(),
-                        campaign_deadline=time.time(), operator_shutdown_reason=stop_reason[0] if stop_reason else "")
-                    receipt["terminated_at_exit"] = busy
-    except _DrainInterrupted as exc:
-        receipt.update(status="failed", error=f"interrupted: {exc}")  # not drained; the next drain resumes
-    except BaseException as exc:
-        receipt.update(status="failed", error=f"{type(exc).__name__}: {exc}")
-        raise
-    finally:
-        for sig, handler in handlers.items():
-            signal.signal(sig, handler)
-        if stop_reason:  # the handler shortened it for the cleanup only
-            if allocation_before is None:
-                os.environ.pop("TREX_ALLOCATION_DEADLINE_EPOCH", None)
-            else:
-                os.environ["TREX_ALLOCATION_DEADLINE_EPOCH"] = allocation_before
-        if lock_fd is not None:
-            os.close(lock_fd)
-        receipt["finished_at"] = time.time()
-        atomic_json(path, receipt)
-    summary = {"status": receipt["status"], "receipt": str(path)}
-    if receipt["status"] == "drained":
-        # The reported final SU, from the drained archive, with the prepare-pinned Foldseek.
-        from . import final_su
-        check_runtime_executables(run, required=True, names={"foldseek_binary"})
-        foldseek = _json(run / FILES["executables"])["executables"]["foldseek_binary"]["path"]
-        with applied_environment(env):
-            try:
-                result = final_su.compute(run, foldseek_binary=foldseek)
-            except (ValueError, TypeError) as exc:
-                # The receipt is already drained; an unknown result replaces an
-                # earlier final_su.json instead of leaving it stale (e.g. a malformed acknowledgement).
-                result = final_su.not_computed(exc)
-        atomic_json(run / FILES["final_su"], result)
-        summary.update(final_su=str(run / FILES["final_su"]), final_su_status=result["status"])
-        if result["status"] != "final":  # The command's own reason for this status
-            print(f"WARNING: final_su.json status is {result['status']}: {final_su.status_warning(result)}",
-                  file=sys.stderr)
-    print(json.dumps(summary, indent=2))
-    return 0 if receipt["status"] == "drained" else 3
-
-
-def latest_drain_receipt(run: Path) -> tuple[Path | None, dict]:
-    """The newest POST drain receipt of a run (``post/drain_*.json`` by ``started_at``)."""
-    newest = None
-    for path in (Path(run) / "post").glob("drain_*.json"):
-        try:
-            value = _json(path)
-        except (OSError, ValueError):
-            value = None
-        value = value if isinstance(value, dict) else {"status": "unreadable"}
-        started = value.get("started_at")
-        when = started if type(started) in (int, float) else path.stat().st_mtime
-        if newest is None or (when, path.name) > newest[0]:
-            newest = ((when, path.name), path, value)
-    return (None, {}) if newest is None else newest[1:]
-
-
-def drain_status(args) -> int:
-    """``trex drain-status``: exit 0 only if the latest POST drain receipt is ``drained``."""
-    run = Path(args.run).resolve()
-    from .execution import cutoff
-    config = _json(run / FILES["controller_config"]) if (run / FILES["controller_config"]).is_file() else {}
-    if cutoff.enabled(config):
-        receipt = cutoff.read(run / "archive")
-        print(json.dumps({"run": str(run), "completion_policy": cutoff.POLICY, **receipt}, indent=2))
-        return 0 if receipt["status"] == "closed" else 3
-    path, receipt = latest_drain_receipt(run)
-    status = ("no_drain_receipt" if path is None else
-              "invalid_receipt" if receipt.get("schema") != DRAIN_SCHEMA else receipt.get("status"))
-    print(json.dumps({"run": str(run), "receipt": None if path is None else str(path), "status": status,
-                      "started_at": receipt.get("started_at"), "finished_at": receipt.get("finished_at"),
-                      "barrier": receipt.get("barrier")}, indent=2, sort_keys=True))
-    if status != "drained":
-        print(f"REFUSED: export requires the latest POST drain receipt to be drained (latest: {status}); run "
-              "post_drain.sbatch (trex drain) until it reports drained", file=sys.stderr)
-        return 3
-    return 0
-
-
 def readout(args) -> int:
     """CPU-only final accounting over a verified, fixed allocation cutoff."""
     from . import controller, final_su
@@ -2595,7 +2338,8 @@ def readout(args) -> int:
     if not (run / "archive").is_dir():
         raise PrepareError(f"{run} has no archive: the run has not been launched")
     if not cutoff.enabled(_json(run / FILES["controller_config"])):
-        raise PrepareError("Historical campaign: use its recorded POST drain/readout procedure")
+        raise PrepareError("This run records no allocation cutoff (completion_policy is not allocation_cutoff); "
+                           "readout applies only to allocation-cutoff runs")
     lock = controller._acquire_controller_lock(run / "archive")
     started, cpu_started = time.time(), time.process_time()
     try:
@@ -2835,18 +2579,8 @@ def add_parsers(commands) -> None:
 
     v = commands.add_parser("verify-run", help="(internal) validate a run inside its frozen source")
     v.add_argument("--run", type=Path, required=True)
-    v.add_argument("--stage", choices=("draft", "approved", "launch", "drain", "export"), required=True)
+    v.add_argument("--stage", choices=("draft", "approved", "launch", "export"), required=True)
     v.set_defaults(command_handler=verify_run)
-
-    d = commands.add_parser("drain", help="POST: drain admitted canonical L of a stopped run before export")
-    d.add_argument("--run", type=Path, required=True)
-    d.add_argument("--worker-gpus", required=True)
-    d.add_argument("--max-wall-h", type=float, required=True)
-    d.set_defaults(command_handler=drain)
-
-    ds = commands.add_parser("drain-status", help="POST: exit 0 only if the run's latest drain receipt is drained")
-    ds.add_argument("--run", type=Path, required=True)
-    ds.set_defaults(command_handler=drain_status)
 
     ro = commands.add_parser("readout", help="CPU accounting of a settled allocation cutoff, without extra GPU work")
     ro.add_argument("--run", type=Path, required=True)

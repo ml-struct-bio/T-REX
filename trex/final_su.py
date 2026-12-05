@@ -1,4 +1,4 @@
-"""One final SU recomputation of a drained campaign archive.
+"""One final SU recomputation of a campaign archive.
 
 The live ``run_su_count`` is the last evidence tick's value: canonical L evaluated after the
 drain has no later tick, and per-tick values move as the strict pool is re-clustered (measured
@@ -9,11 +9,9 @@ alignment type 1, ``trex.foldseek_clusterer.cluster_archive_pdbs``), at the run'
 (``foldseek_su_tm_score`` as the run recorded it, the TM the export uses) and as a sweep at
 0.5, 0.6 and 0.8. Read-only: nothing in the archive changes.
 
-``trex drain`` writes ``final_su.json`` once its receipt says drained. As for an
-undrained export, a result computed while the latest POST drain receipt is not
-``drained`` is marked ``provisional_not_drained``; a drained one is ``final``. Under an
-allocation cutoff ``trex readout`` writes it instead, as ``final_at_cutoff`` (closed,
-unchanged cutoff) or ``provisional_cutoff``.
+``trex readout`` writes ``final_su.json`` for an allocation-cutoff run, as ``final_at_cutoff``
+(closed, unchanged cutoff) or ``provisional_cutoff``. A run that records no allocation cutoff
+has nothing that confirms its admitted L finished, so its result is ``provisional_no_cutoff``.
 
 Every unreadable ResultRecord/ActionCandidate row is located (file, byte
 offset, SHA256 of its bytes, reason). An operator who reviewed such rows lists them in
@@ -49,16 +47,16 @@ UNREADABLE_REASONS = frozenset({"json_decode", "non_object", "schema_drift"})
 ACKNOWLEDGEMENTS = "final_su_acknowledgements.json"
 ACKNOWLEDGEMENT_SCHEMA = "trex.final-su-acknowledgements.v1"
 ACKNOWLEDGEMENT_ENTRY = ("file", "offset", "line_sha256", "reason")
-SCOPE = {"numerator": "strict canonical L rows of the whole archive (POST drain L included), clustered per TM; "
+SCOPE = {"numerator": "strict canonical L rows of the whole archive, clustered per TM; "
                       "admitted L closed without a complete evaluation is not in it and is counted in "
                       "drain.admitted_L_unevaluated",
          "denominator": "campaign worker-wall GPU-h: controller elapsed wall time at the campaign stop x worker "
-                        "GPUs; the POST drain is not included"}
+                        "GPUs"}
 
 
 #: Scope under a profile whose Complexa finals are judged by Complexa's own AF2 check.
 SCOPE_COMPLEXA_INLINE = {
-    **SCOPE, "numerator": "strict canonical rows of the whole archive (POST drain L included), clustered per TM: "
+    **SCOPE, "numerator": "strict canonical rows of the whole archive, clustered per TM: "
                           "canonical L rows of non-Complexa designs and Complexa finals judged strict by "
                           "Complexa's own launch-pinned AF2 check (no L); admitted L closed without a complete "
                           "evaluation is not in it and is counted in drain.admitted_L_unevaluated, which counts "
@@ -127,7 +125,7 @@ def _observation_profile(run: Path) -> tuple[str, str]:
 
 
 def _foldseek_pin(run: Path, foldseek_binary: str) -> dict:
-    """The binary used here against the one prepare bound (as the drain command checks)."""
+    """The binary used here against the one prepare bound."""
     import shutil
     from .af2_observation import file_sha256
     try:
@@ -218,11 +216,11 @@ def _unreadable_rows(root: Path, skips: dict) -> list[dict]:
 
 
 class AcknowledgementError(ValueError):
-    """``final_su_acknowledgements.json`` is malformed (the drain reports it as unknown)."""
+    """``final_su_acknowledgements.json`` is malformed (the result is reported as unknown)."""
 
 
 def not_computed(exc: Exception) -> dict:
-    """The ``final_su.json`` of a drained run whose final SU could not be computed.
+    """The ``final_su.json`` of a run whose final SU could not be computed.
 
     The reported fields read as "no SU" (never a stale earlier result); ``status_warning`` names the
     reason. Re-run ``python -m trex.final_su`` once the cause is fixed."""
@@ -314,7 +312,7 @@ def _unreadable_decision(snapshots, acknowledgement) -> tuple[list[str], list[di
 
 
 def status_warning(out: dict) -> str | None:
-    """Why ``out`` is not a final SU (None when it is); the standalone and the drain commands print it."""
+    """Why ``out`` is not a final SU (None when it is); the standalone command prints it."""
     if out["status"] == "unknown":
         return f"no final SU is reported: {'; '.join(out['unknown_reasons'])}"
     if out["status"] == "clustering_incomplete":
@@ -322,11 +320,10 @@ def status_warning(out: dict) -> str | None:
                 "(re-run `python -m trex.final_su` once Foldseek covers every strict row)")
     if out["status"] == "provisional_cutoff":
         return "Allocation cutoff unavailable or changed; computed SU is provisional, not a request for extra GPU work"
-    if out["status"] not in {"final", "final_at_cutoff"}:
-        return (f"the latest POST drain receipt is {out['drain']['status']} (admitted L outstanding: "
-                f"{out['drain']['admitted_L_outstanding']}; inputs changed while computing: "
-                f"{out['drain']['inputs_changed_during_computation']}); this final SU is provisional_not_drained "
-                "(POST: trex drain)")
+    if out["status"] != "final_at_cutoff":
+        return (f"the run records no allocation cutoff, so nothing confirms its admitted L finished (admitted L "
+                f"outstanding: {out['drain']['admitted_L_outstanding']}; inputs changed while computing: "
+                f"{out['drain']['inputs_changed_during_computation']}); this final SU is provisional_no_cutoff")
     return None
 
 
@@ -367,13 +364,13 @@ def _structure_hashes(results, strict, provenance) -> tuple[list[str], dict]:
 def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, cluster=None) -> dict:
     """Final SU of ``run_dir`` at each TM of ``TM_SWEEP``; ``cluster`` replaces Foldseek in tests.
 
-    Status precedence: unknown > clustering_incomplete > provisional_not_drained
-    > final. Unknown: unreadable ResultRecord/ActionCandidate rows not acknowledged in either
-    snapshot, a strict structure whose bytes differ from its evaluation hash, or a Foldseek binary
-    other than the prepared pin. Provisional: no drained receipt, admitted L outstanding, or a
-    relevant archive/ledger change (archive identity included) between the two snapshots.
-    With an allocation cutoff, a result that is not unknown and has a headline SU is
-    ``final_at_cutoff`` (closed, unchanged cutoff and unchanged inputs) or ``provisional_cutoff``.
+    Status precedence: unknown > clustering_incomplete > final_at_cutoff / provisional_cutoff /
+    provisional_no_cutoff. Unknown: unreadable ResultRecord/ActionCandidate rows not acknowledged in
+    either snapshot, a strict structure whose bytes differ from its evaluation hash, or a Foldseek
+    binary other than the prepared pin. With an allocation cutoff, a result that is not unknown and
+    has a headline SU is ``final_at_cutoff`` (closed, unchanged cutoff and unchanged inputs: no
+    relevant archive/ledger change, archive identity included, between the two snapshots) or
+    ``provisional_cutoff``. Without one it is ``provisional_no_cutoff``.
     """
     from .archive import Archive
     from .campaign.environment import applied_environment
@@ -452,11 +449,6 @@ def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, clust
     for evidence in archive.iter_records(EvidenceSummary):
         live = {"tick_id": evidence.tick_id, "run_su_count": evidence.run_su_count,
                 "su_basis": getattr(evidence, "su_basis", None)}
-    # The drain-status rule (latest POST drain receipt) decides final vs provisional.
-    from .campaign_entry import DRAIN_SCHEMA, latest_drain_receipt
-    receipt_path, receipt = latest_drain_receipt(run)
-    drain = ("no_drain_receipt" if receipt_path is None else
-             "invalid_receipt" if receipt.get("schema") != DRAIN_SCHEMA else receipt.get("status"))
     # A failed or partial Foldseek pass is unknown, not zero (as the live SU): the
     # headline is reported only when the objective TM clustered every strict row.
     headline = by_tm[f"{objective:g}"]
@@ -464,17 +456,16 @@ def compute(run_dir, *, foldseek_binary: str, timeout_seconds: int = 3600, clust
         for row in by_tm.values():
             row["su"] = None
     status = ("unknown" if unknown else "clustering_incomplete" if headline["su"] is None else
-              "provisional_not_drained" if drain != "drained" or outstanding or changed_inputs else "final")
+              "provisional_no_cutoff")
     cutoff_after = cutoff.read(run / "archive") if cutoff_before is not None else None
     if cutoff_before is not None and not unknown and headline["su"] is not None:
         status = ("final_at_cutoff" if cutoff_before.get("status") == "closed"
                   and cutoff_before == cutoff_after and not changed_inputs else "provisional_cutoff")
-    su = headline["su"] if status in {"final", "provisional_not_drained", "final_at_cutoff", "provisional_cutoff"} else None
+    su = headline["su"] if status in {"provisional_no_cutoff", "final_at_cutoff", "provisional_cutoff"} else None
     denominator = _denominator(run, target.target_id)
     gpu_h = denominator["allocated_worker_gpu_h_total"]
     return {"schema": SCHEMA, "status": status, "unknown_reasons": unknown,
-            "drain": {"receipt": None if receipt_path is None else str(receipt_path), "status": drain,
-                      "admitted_L_outstanding": outstanding, "inputs_changed_during_computation": changed_inputs,
+            "drain": {"admitted_L_outstanding": outstanding, "inputs_changed_during_computation": changed_inputs,
                       **unevaluated},
             "archive_id": first.archive_id,
             "unreadable_archive_rows": unreadable,

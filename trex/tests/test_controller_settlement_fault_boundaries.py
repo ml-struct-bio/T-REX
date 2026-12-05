@@ -8,8 +8,6 @@
 - An unreadable ResultRecord row holds the worker instead of dropping its output (a restart
   refuses the same archive).
 - A process group outliving its leader keeps the watcher's kill reason and end.
-- The POST drain stops at a settlement integrity error and runs the resume's
-  recover_auxiliary_attempts.
 - The LLM-facing cost basis says that charged GPU-h include running workers.
 """
 import errno
@@ -31,7 +29,7 @@ from trex.identity import StorageWriteError
 from trex.schemas import ResultRecord
 from trex.tests.fixtures.campaign_control import campaign  # noqa: F401 - pytest fixture
 from trex.tests.fixtures.target_frame_canonical_observation import saved_observation  # noqa: F401 - pytest fixture
-from trex.tests.fixtures.final_su_denominator_and_integrity import _executable, _pin, _structure_run
+from trex.tests.fixtures.final_su_denominator_and_integrity import _close_cutoff, _executable, _pin, _structure_run
 from trex.tests.fixtures.controller_settlement_storage_retry import EIO, _claimed_L, _rows
 from trex.tests.fixtures.controller_settlement_error_classification import _supervise
 from trex.tests.fixtures.controller_settlement_write_failures import _finished, _native
@@ -135,6 +133,7 @@ def test_an_unreadable_prepared_pin_is_unknown_not_a_legacy_run(tmp_path, monkey
         path.write_text('{"executables": ')
     elif manifest == "legacy_no_foldseek_key":
         path.write_text(json.dumps({"executables": {"claude_binary": {"status": "bound"}}}))
+    _close_cutoff(tmp_path)
     original = Path.read_text
 
     def read_text(p, *args, **kwargs):
@@ -145,7 +144,7 @@ def test_an_unreadable_prepared_pin_is_unknown_not_a_legacy_run(tmp_path, monkey
     code = final_su.main([str(tmp_path), "--foldseek", str(wrong)])
     out = json.loads(capsys.readouterr().out)
     if manifest.startswith("legacy"):
-        assert out["status"] == "final" and out["su"] == 1 and code == 0
+        assert out["status"] == "final_at_cutoff" and out["su"] == 1 and code == 0
         assert out["foldseek_pin"]["status"] == "unverified_no_prepare_pin"
     else:
         assert out["status"] == "unknown" and out["su"] is None and code != 0
@@ -255,35 +254,6 @@ def test_a_watcher_still_ending_the_group_keeps_the_settlement_pending(bridge, t
     finally:
         release.set()
         watcher.join(5)
-
-
-# ---------------------------------------------------------------- POST drain and auxiliary recovery
-
-def test_the_post_drain_stops_at_a_settlement_integrity_error_and_recovers_auxiliary_attempts(tmp_path,
-                                                                                                  monkeypatch):
-    """The drain does not poll a refused busy slot until its deadline (TimeoutError)."""
-    from trex import campaign_entry as ce
-    from trex.execution.worker_accounting import SettlementIntegrityError
-    from trex.tests.fixtures import release_lifecycle_config as lifecycle
-    run, calls = lifecycle._drain_fixture(tmp_path, monkeypatch)
-    recovered = []
-    monkeypatch.setattr(lifecycle._FakeAdapter, "recover_auxiliary_attempts",
-                        lambda self: recovered.append(1) or {}, raising=False)
-    passes = {"n": 0}
-
-    def supervise(pool, **kwargs):
-        passes["n"] += 1
-        if passes["n"] > 5:  # the drain must not keep polling the refused worker to its deadline
-            raise AssertionError("POST drain kept polling a worker the ledger refused to settle")
-        for slot in pool:
-            if slot.busy and passes["n"] == 2:
-                slot.cand = SimpleNamespace(candidate_id="L-1")  # a running L attempt
-                slot.settlement_error = "SettlementIntegrityError: fixture ledger refusal"
-    monkeypatch.setattr(controller, "supervise_worker_slots", supervise)
-    with pytest.raises(SettlementIntegrityError, match="fixture ledger refusal"):
-        ce.drain(SimpleNamespace(run=run, worker_gpus="0", max_wall_h=1.))
-    assert passes["n"] == 2 and recovered == [1]
-    assert "fixture ledger refusal" in lifecycle._receipt(run)["error"]
 
 
 # ---------------------------------------------------------------- LLM cost basis

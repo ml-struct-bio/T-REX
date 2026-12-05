@@ -251,7 +251,7 @@ def test_a_deterministic_ledger_error_is_recorded_once_and_left_unsettled(bridge
 
 
 def test_a_settled_closure_does_not_hold_the_loop_exit(bridge, monkeypatch):
-    """The loop's own drain exit quarantines settled incompletes first (as the POST drain)."""
+    """The loop's own drain exit quarantines settled incompletes first."""
     import time as time_module
     from trex.campaign.runtime import ControllerLoopConfig
     tranches, candidate, _ = bridge

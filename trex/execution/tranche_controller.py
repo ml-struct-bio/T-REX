@@ -417,7 +417,7 @@ class TrancheController:
             # drift never blocks core start/resume.
             core = {f: c for f, c in caps.items() if method_lane(f) == "core"}
             # A fresh start stays strict (every core method must be executable); a
-            # resume (restart, POST drain) of an existing campaign ledger needs at least one
+            # resume (restart) of an existing campaign ledger needs at least one
             # executable core method: a drifted family stays non-executable with its typed
             # reason and is re-verified every tick.
             resuming = TrancheLedger(archive.root).path.exists()
@@ -1469,8 +1469,9 @@ class TrancheController:
     def quarantine_settled_incompletes(self) -> list[str]:
         """Auto-quarantine of settled terminal incompletes (L and blocking observations) only.
 
-        Shared by ``maintain`` and the POST drain judgment (an ``administrative_no_budget``
-        closure must not hold ``drain_complete``). It never admits, releases or dispatches work.
+        Called by ``maintain`` and before the sequence-tranche drain check (an
+        ``administrative_no_budget`` closure must not hold ``drain_complete``). It never admits,
+        releases or dispatches work.
         """
         from ..observations.ledger import auto_quarantine as observation_quarantine
         return self.ledger.auto_quarantine() + observation_quarantine(self.ledger)
@@ -1551,7 +1552,7 @@ class TrancheController:
         """Tau-calibration hook: record blinded lambda>0 completions, admit the tau calibration
         repeats committed by reserved Stage A blocks (pH lane, canonical-L dispatch priority)
         and write the calibration receipt (trex.proton.tau_calibration). Called by
-        ``maintain`` and by the POST drain (repeats are committed work and drain like L).
+        ``maintain`` (repeats are committed work and drain like L).
         Lane failures are reported, never raised into the core loop."""
         if not self.config.get("proton"):
             return None

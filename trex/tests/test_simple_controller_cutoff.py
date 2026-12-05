@@ -1,7 +1,6 @@
 from trex.tests.fixtures.cutoff_deadline import bind_deadline
 import json
 import time
-from types import SimpleNamespace
 from dataclasses import replace
 
 import pytest
@@ -77,19 +76,6 @@ def test_final_su_can_be_final_for_cutoff_with_pending_measurements(tmp_path, mo
     assert out["status"] == "provisional_cutoff"
 
 
-def test_new_export_gate_accepts_cutoff_not_fake_drained(campaign, bridge, capsys):
-    from trex.campaign_entry import drain_status
-    adapter, _ = campaign
-    queued_evaluation(bridge)
-    run = adapter.archive.root.parent
-    (run / "controller_config.json").write_text(json.dumps({"completion_policy": cutoff.POLICY}))
-    assert drain_status(SimpleNamespace(run=run)) == 3
-    receipt = cutoff.close(adapter, deadline=time.time(), reason="cutoff")
-    assert drain_status(SimpleNamespace(run=run)) == 0
-    assert receipt["canonical_statuses"].get("queued")
-    assert not (run / "post").exists()
-
-
 def test_claimed_work_cannot_be_called_closed(campaign, bridge):
     adapter, _ = campaign
     queued_evaluation(bridge)
@@ -139,8 +125,6 @@ def test_cutoff_settles_candidate_writer_or_reports_unresolved(harness, campaign
     _, candidate = built(evidence)
     loop = harness.make("async")
     loop.archive, loop.target, loop.tranches = adapter.archive, adapter.target, adapter
-    run = adapter.archive.root.parent
-    (run / "controller_config.json").write_text(json.dumps({"completion_policy": cutoff.POLICY}))
     release = threading.Event()
     started = threading.Event()
 
@@ -167,11 +151,9 @@ def test_cutoff_settles_candidate_writer_or_reports_unresolved(harness, campaign
                        for c in adapter.archive.iter_records(type(candidate)))
             assert cutoff.read(adapter.archive.root) == receipt
         else:
-            from trex.campaign_entry import drain_status
             assert receipt["unresolved_decision"] == {"tick_id": "late-planner"}
             assert loop.runner.job == {"tick_id": "late-planner", "result_count_at_start": 3}
             assert cutoff.read(adapter.archive.root) == receipt
-            assert drain_status(SimpleNamespace(run=run)) != 0
     finally:
         release.set()
         _finish(loop)

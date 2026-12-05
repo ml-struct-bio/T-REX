@@ -194,8 +194,8 @@ def campaign_summary(root: Path) -> dict[str, Any]:
     if su_rate is None and worker_wall and su_count is not None and worker_wall > 0:
         su_rate = float(su_count) / worker_wall
     provenance_files = sorted(path.name for path in root.glob("run_provenance*.json"))
-    # Values are reported unchanged with a scope label; a drained run's final SU is final_su.json.
-    live_scope = "live (not final): the latest evidence tick; the final SU of a drained run is final_su.json"
+    # Values are reported unchanged with a scope label; a run's final SU is final_su.json (trex readout).
+    live_scope = "live (not final): the latest evidence tick; the final SU of a run is final_su.json (trex readout)"
 
     return {
         "schema": SUMMARY_SCHEMA,

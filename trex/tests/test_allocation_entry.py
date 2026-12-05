@@ -69,7 +69,7 @@ def test_allocation_killed_before_controller_begin_is_charged_after_gap(bridge, 
 def test_prepared_batch_records_entry_before_verification_and_does_not_submit(tmp_path):
     from trex.campaign_entry import Launch, write_launch_scripts
     # The production script's ordering is the boundary that failed-startup
-    # accounting depends on; the post-drain script does not acquire this entry.
+    # accounting depends on.
     run = tmp_path / "run"
     run.mkdir()
     launch = Launch(("0", "1", "2", "3"), 12., 48., 10, 0, 4, 16, "fixture", "gpu", "a100")
@@ -82,4 +82,3 @@ def test_prepared_batch_records_entry_before_verification_and_does_not_submit(tm
     assert script.index(marker) < script.index("trex.cli verify-run")
     assert script.index(marker) < script.index('-m trex.cli design')
     assert "\nsbatch " not in script
-    assert marker not in (run / "post_drain.sbatch").read_text()

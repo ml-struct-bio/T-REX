@@ -4,10 +4,10 @@ CPU-only fixtures (Foldseek faked), reusing the helpers of test_final_su_denomin
 - Rows that become unreadable while clustering make the result unknown (both snapshots' skips).
 - The archive identity is a snapshot input: a change while computing keeps the result provisional,
   and the reported identity is the one the rows were read under.
-- Admitted L closed without a complete evaluation does not hold the drain but is listed.
+- Admitted L closed without a complete evaluation does not hold the result but is listed.
 - The ledger is read without its lock, so a frozen read-only run directory can be recomputed.
 - A non-finite metric in a strict row does not crash the change detection.
-- The text summary labels its SU values as live; the drain command prints why a result is not final.
+- The text summary labels its SU values as live.
 - A tranche config without ``observation_profile`` resolves as every tranche reader resolves it.
 - Every unreadable row is located; only an exact operator acknowledgement (file, offset, line
   hash, reason) stops it forcing unknown, a stale or malformed acknowledgement does not pass, and an
@@ -17,13 +17,12 @@ import hashlib
 import json
 import stat
 import uuid
-from types import SimpleNamespace
 
 import pytest
 
 from trex import final_su
 from trex.identity import archive_uuid
-from trex.tests.fixtures.final_su_denominator_and_integrity import _cluster, _record, _run
+from trex.tests.fixtures.final_su_denominator_and_integrity import _close_cutoff, _cluster, _record, _run
 
 
 # --------------------------------------------------------------------------- both snapshots' skips
@@ -49,6 +48,7 @@ def test_an_archive_identity_change_while_computing_keeps_the_result_provisional
     archive = _run(tmp_path)
     archive.append(_record("r1"))
     original = archive_uuid(archive.root, create=True)
+    _close_cutoff(tmp_path)
     calls = []
     def replacing(results, **kwargs):
         if not calls:
@@ -57,14 +57,14 @@ def test_an_archive_identity_change_while_computing_keeps_the_result_provisional
         calls.append(1)
         return _cluster(results, **kwargs)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=replacing)
-    assert out["status"] == "provisional_not_drained"
+    assert out["status"] == "provisional_cutoff"
     assert out["drain"]["inputs_changed_during_computation"] is True
     assert out["archive_id"] == original  # the identity the rows were read under
 
 
 # --------------------------------------------------------------------------- administrative closures are listed
 
-def test_admitted_L_closed_without_evaluation_is_listed_and_does_not_hold_the_drain(tmp_path):
+def test_admitted_L_closed_without_evaluation_is_listed_and_does_not_hold_the_result(tmp_path):
     from trex.observations import ledger as observation_ledger
     from trex.tests.fixtures.tranches_ledger_liveness import add_observation
     from trex.tests.fixtures.tranches_administrative_interrupt_ceiling import _interrupt, _ledger_with_obligation, _tighten_ceiling
@@ -81,11 +81,11 @@ def test_admitted_L_closed_without_evaluation_is_listed_and_does_not_hold_the_dr
     observation_ledger.finish(ledger, obs_id, token="o1", cumulative_gpu_h=.004, failure_reason="allocation ended",
                               failure_class="administrative_interrupt")
     assert ledger.auto_quarantine() == [oid] and observation_ledger.auto_quarantine(ledger) == [obs_id]
+    _close_cutoff(tmp_path)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=_cluster)
-    assert out["status"] == "final" and out["su"] == 0  # unchanged: a budget-exhausted campaign can finish
+    assert out["status"] == "final_at_cutoff" and out["su"] == 0  # unchanged: a budget-exhausted campaign can finish
     assert out["drain"]["admitted_L_unevaluated"] == {"administrative_no_budget": 1}
     assert out["drain"]["advisory_observations_unevaluated"] == {"administrative_no_budget": 1}
-    assert "admitted_L_unevaluated" in out["scope"]["numerator"]
 
 
 # --------------------------------------------------------------------------- lock-free ledger read
@@ -102,16 +102,17 @@ def test_the_final_su_reads_the_ledger_of_a_read_only_run_without_its_lock(tmp_p
     archive = _run(tmp_path)
     archive.append(_record("r1"))
     ledger = make_ledger(archive.root)
+    _close_cutoff(tmp_path)
     if not with_lock:
         ledger.lock.unlink()
         out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=_cluster)
-        assert out["status"] == "final" and not ledger.lock.exists()  # no lock file is created
+        assert out["status"] == "final_at_cutoff" and not ledger.lock.exists()  # no lock file is created
     _set_writable(tmp_path, False)
     try:
         out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=_cluster)
     finally:
         _set_writable(tmp_path, True)
-    assert out["status"] == "final" and out["su"] == 1
+    assert out["status"] == "final_at_cutoff" and out["su"] == 1
 
 
 # --------------------------------------------------------------------------- non-finite values
@@ -121,8 +122,9 @@ def test_a_non_finite_metric_in_a_strict_row_does_not_crash_the_snapshot(tmp_pat
     record = _record("r1")
     record.metrics["ipSAE"] = float("nan")  # not a strict-gate metric
     archive.append(record)
+    _close_cutoff(tmp_path)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=_cluster)
-    assert out["status"] == "final" and out["su"] == 1
+    assert out["status"] == "final_at_cutoff" and out["su"] == 1
 
 
 # --------------------------------------------------------------------------- text summary label
@@ -134,35 +136,6 @@ def test_the_text_summary_labels_its_su_values_as_live(tmp_path, capsys):
     assert analysis.main(["summary", "--archive-root", str(archive.root)]) == 0
     (line,) = [text for text in capsys.readouterr().out.splitlines() if text.startswith("Endpoint:")]
     assert "live (not final)" in line and "final_su.json" in line
-
-
-# --------------------------------------------------------------------------- drain command message
-
-@pytest.mark.parametrize("result, expected", [
-    ({"status": "unknown", "unknown_reasons": ["Foldseek binary /x is not the prepared pin"]},
-     "Foldseek binary /x is not the prepared pin"),
-    ({"status": "provisional_not_drained", "unknown_reasons": [],
-      "drain": {"status": "drained", "admitted_L_outstanding": False, "inputs_changed_during_computation": True}},
-     "inputs changed while computing: True"),
-])
-def test_the_drain_command_prints_why_the_final_su_is_not_final(tmp_path, monkeypatch, capsys, result, expected):
-    from trex import campaign_entry as ce
-    from trex import controller
-    from trex.tests.fixtures.release_lifecycle_config import _drain_fixture, _receipt
-    run, _ = _drain_fixture(tmp_path, monkeypatch)
-    monkeypatch.setattr(controller, "supervise_worker_slots", lambda pool, **kwargs: [slot.free() for slot in pool])
-    foldseek = tmp_path / "pinned" / "foldseek"
-    foldseek.parent.mkdir()
-    foldseek.write_text("#!/bin/sh\n")
-    foldseek.chmod(0o755)
-    (run / ce.FILES["executables"]).write_text(json.dumps({"schema": "trex.runtime-executables.v1", "executables": {
-        "foldseek_binary": {**ce._ref(foldseek), "status": "bound", "declared": "foldseek"}}}))
-    monkeypatch.setattr(final_su, "compute", lambda run_dir, **kwargs: {"schema": final_su.SCHEMA, "su": None, **result})
-    code = ce.drain(SimpleNamespace(run=run, worker_gpus="0", max_wall_h=1.))
-    err = capsys.readouterr().err
-    assert _receipt(run)["status"] == "drained" and code == 0  # the exit code is unchanged
-    assert result["status"] in err and expected in err
-    assert "Foldseek covers every strict row" not in err
 
 
 # --------------------------------------------------------------------------- tranche default profile
@@ -206,9 +179,10 @@ def test_an_unacknowledged_unreadable_row_is_unknown_with_its_exact_position(tmp
 def test_an_acknowledged_unreadable_row_no_longer_forces_unknown(tmp_path):
     archive, row = _torn_tail(tmp_path)
     identity = archive_uuid(archive.root, create=True)
+    _close_cutoff(tmp_path)
     path = _acknowledge(tmp_path, row)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=_cluster)
-    assert out["status"] == "final" and out["su"] == 2 and out["unknown_reasons"] == []
+    assert out["status"] == "final_at_cutoff" and out["su"] == 2 and out["unknown_reasons"] == []
     assert out["archive_id"] == identity  # the acknowledgement is outside archive/
     acknowledged = out["acknowledged_unreadable_rows"]
     assert acknowledged["reviewer"] == "reviewer" and acknowledged["path"] == str(path)

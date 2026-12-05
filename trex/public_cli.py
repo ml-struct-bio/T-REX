@@ -96,7 +96,7 @@ def add_public_parsers(subparsers: argparse._SubParsersAction) -> None:
     export.add_argument("--overwrite", action="store_true")
     export.set_defaults(command_handler=_export)
 
-    # Prepared-run lifecycle: prepare, approve, verify-run, drain, drain-status, readout.
+    # Prepared-run lifecycle: prepare, approve, verify-run, readout.
     # Export, tau, PH-P1, method-receipt and profile are under `trex campaign`.
     add_campaign_entry_parsers(subparsers)
 

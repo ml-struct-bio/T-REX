@@ -1,5 +1,5 @@
 """CLI command layout: the prepared-run lifecycle is top level
-(``trex prepare/approve/verify-run/drain/drain-status/readout``); tau, ph-p1-receipt,
+(``trex prepare/approve/verify-run/readout``); tau, ph-p1-receipt,
 method-receipt and profile are ``trex campaign`` subcommands; an unknown top-level command is rejected.
 
 Each command parses to its handler with the arguments of its parser builder.
@@ -23,8 +23,6 @@ TOP_LEVEL = {
                             "--run-id", "run-id", "--run-root", "/tmp/run-id", "--dry-run"]),
     "approve": ("approve", ["--run", "/tmp/run", "--reviewer", "someone"]),
     "verify-run": ("verify_run", ["--run", "/tmp/run", "--stage", "launch"]),
-    "drain": ("drain", ["--run", "/tmp/run", "--worker-gpus", "0,1", "--max-wall-h", "2"]),
-    "drain-status": ("drain_status", ["--run", "/tmp/run"]),
     "readout": ("readout", ["--run", "/tmp/run"]),
 }
 
@@ -160,23 +158,16 @@ def _launch():
     return ce.Launch(("0", "1", "2", "3"), 12., 48., 10, 0, 4, 16, "fixture", "gpu", "a100")
 
 
-@pytest.mark.parametrize("allocation_cutoff", [False, True])
-def test_generated_scripts_use_the_new_commands(tmp_path, allocation_cutoff):
+def test_generated_scripts_use_the_new_commands(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
     ce.write_launch_scripts(run, _launch(), python="/fixture/python", foldseek="/fixture/foldseek",
-                            dry_run=True, allocation_cutoff=allocation_cutoff)
+                            dry_run=True, allocation_cutoff=True)
     launch = (run / ce.FILES["launch"]).read_text()
-    drain = (run / ce.FILES["post_drain"]).read_text()
     assert '"$PY" -m trex.cli verify-run --run "$RUN" --stage launch' in launch
     assert "(written by `trex prepare`; never submitted by it)" in launch
     # Results are exported with `trex export`; prepare writes no export script.
     assert not (run / "post_export.sh").exists()
-    if allocation_cutoff:
-        assert "use CPU readout" in drain
-    else:
-        assert '"$PY" -m trex.cli verify-run --run "$RUN" --stage drain' in drain
-        assert 'exec "$PY" -m trex.cli drain --run "$RUN" --worker-gpus 0,1,2,3' in drain
 
 
 def test_run_verification_invokes_top_level_verify_run(tmp_path, monkeypatch):

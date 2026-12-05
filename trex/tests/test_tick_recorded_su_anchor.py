@@ -1,4 +1,4 @@
-"""The SU anchor dated by its record, final-SU drain and acknowledgement handling, the in-flight
+"""The SU anchor dated by its record, final-SU acknowledgement handling, the in-flight
 GPU-h set of the progress checkpoint, the PXDesign official MSA and the drain kill reason.
 
 ``ticks_since_last_su`` counts from the same record anchor as ``gpu_h_since_last_su`` (the
@@ -279,45 +279,6 @@ def test_an_unhashable_acknowledgement_entry_is_a_value_error(tmp_path, changes)
     _acknowledgement(tmp_path, **changes)
     with pytest.raises(ValueError, match="Invalid or duplicate final SU acknowledgement entry"):
         final_su.compute(tmp_path, foldseek_binary="unused", cluster=_cluster)
-
-
-def _drain_run(tmp_path, monkeypatch):
-    from trex import campaign_entry as ce
-    from trex import controller
-    from trex.tests.fixtures.release_lifecycle_config import _drain_fixture
-    run, _ = _drain_fixture(tmp_path, monkeypatch)
-    monkeypatch.setattr(controller, "supervise_worker_slots", lambda pool, **kwargs: [slot.free() for slot in pool])
-    foldseek = tmp_path / "pinned" / "foldseek"
-    foldseek.parent.mkdir()
-    foldseek.write_text("#!/bin/sh\n")
-    foldseek.chmod(0o755)
-    (run / ce.FILES["executables"]).write_text(json.dumps({"schema": "trex.runtime-executables.v1", "executables": {
-        "foldseek_binary": {**ce._ref(foldseek), "status": "bound", "declared": "foldseek"}}}))
-    (run / ce.FILES["final_su"]).write_text(json.dumps({"status": "final", "su": 9, "stale": True}))  # earlier drain
-    return run
-
-
-@pytest.mark.parametrize("raw", [
-    {"schema": final_su.ACKNOWLEDGEMENT_SCHEMA, "reviewer": "rev", "acknowledged_at": "yesterday", "entries": []},
-    {"schema": final_su.ACKNOWLEDGEMENT_SCHEMA, "reviewer": "rev", "acknowledged_at": "2026-10-19T00:00:00",
-     "entries": [{"file": ["result_records.jsonl"], "offset": 0, "line_sha256": "a" * 64, "reason": "json_decode",
-                  "note": "n"}]},
-    "{not json"])
-def test_a_malformed_acknowledgement_after_a_drained_receipt_writes_an_unknown_final_su(
-        tmp_path, monkeypatch, capsys, raw):
-    from trex import campaign_entry as ce
-    from trex.tests.fixtures.release_lifecycle_config import _receipt
-    run = _drain_run(tmp_path, monkeypatch)
-    (run / final_su.ACKNOWLEDGEMENTS).write_text(raw if isinstance(raw, str) else json.dumps(raw))
-    code = ce.drain(SimpleNamespace(run=run, worker_gpus="0", max_wall_h=1.))
-    assert _receipt(run)["status"] == "drained" and code == 0  # the drain's own exit code
-    out = json.loads((run / ce.FILES["final_su"]).read_text())
-    assert out["schema"] == final_su.SCHEMA and out["status"] == "unknown" and "stale" not in out
-    assert out["su"] is None and out["by_tm"] == {} and out["run_su_per_allocated_worker_gpu_h_total"] is None
-    (reason,) = out["unknown_reasons"]
-    assert reason.startswith("acknowledgement file invalid: ") and final_su.ACKNOWLEDGEMENTS in reason
-    assert json.loads(capsys.readouterr().out)["final_su_status"] == "unknown"
-    assert final_su.status_warning(out).startswith("no final SU is reported: acknowledgement file invalid")
 
 
 # =========================================================================== checkpoint in-flight GPU-h

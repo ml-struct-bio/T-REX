@@ -6,7 +6,8 @@ CPU-only fixtures (Foldseek faked or a stub executable).
 - A TM row reports SU only when its pass is complete; a missing headline exits nonzero.
 - Unreadable archive rows, a structure that changed since evaluation, a Foldseek binary other
   than the prepared pin or an ambient profile cannot produce a final SU.
-- Archive or ledger changes during the computation, or outstanding L, keep it provisional.
+- Archive or ledger changes during the computation keep it provisional; a metadata-only ledger
+  revision is not an input change.
 """
 import hashlib
 import json
@@ -22,7 +23,6 @@ import pytest
 from trex import controller, final_su
 from trex.archive import Archive
 from trex.evaluation_policy import ResolvedEvaluationPolicy, legacy_baseline, record_binding
-from trex.campaign_entry import DRAIN_SCHEMA
 from trex.schemas import ActionCandidate, ResultRecord
 from trex.tests.fixtures.tranche_loop_async import harness  # noqa: F401 - pytest fixture
 
@@ -31,6 +31,7 @@ from trex.tests.fixtures.final_su_denominator_and_integrity import (  # noqa: F4
     STRICT_POLICY,
     _record,
     _run,
+    _close_cutoff,
     _cluster,
     _structure_run,
     _pin,
@@ -54,8 +55,9 @@ def test_a_partial_pass_reports_no_su_at_any_tm_and_the_cli_fails(tmp_path, monk
 
 def test_an_empty_strict_pool_is_a_known_zero(tmp_path):
     _run(tmp_path)
+    _close_cutoff(tmp_path)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=_cluster)
-    assert out["status"] == "final" and out["su"] == 0
+    assert out["status"] == "final_at_cutoff" and out["su"] == 0
 
 
 # --------------------------------------------------------------------------- input integrity
@@ -115,21 +117,24 @@ def test_the_foldseek_binary_must_be_the_prepared_pin(tmp_path):
     pinned = _executable(tmp_path / "foldseek_pinned", "#!/bin/sh\nexit 0\n")
     other = _executable(tmp_path / "foldseek_other", "#!/bin/sh\nexit 1\n")
     _pin(tmp_path, pinned)
+    _close_cutoff(tmp_path)
     out = final_su.compute(tmp_path, foldseek_binary=str(other), cluster=_cluster)
-    assert out["status"] == "unknown" and out["su"] is None  # checked by the computation itself, not only by the drain command
+    assert out["status"] == "unknown" and out["su"] is None  # checked by the computation itself, not only by readout
     assert out["foldseek_pin"]["status"] == "differs_from_prepare_pin"
     out = final_su.compute(tmp_path, foldseek_binary=str(pinned), cluster=_cluster)
-    assert out["status"] == "final" and out["foldseek_pin"]["status"] == "verified"
+    assert out["status"] == "final_at_cutoff" and out["foldseek_pin"]["status"] == "verified"
     (tmp_path / "runtime_executables.json").unlink()
+    _close_cutoff(tmp_path)
     out = final_su.compute(tmp_path, foldseek_binary=str(other), cluster=_cluster)
-    assert out["status"] == "final" and out["foldseek_pin"]["status"] == "unverified_no_prepare_pin"
+    assert out["status"] == "final_at_cutoff" and out["foldseek_pin"]["status"] == "unverified_no_prepare_pin"
 
 
-# --------------------------------------------------------------------------- snapshot and drain state
+# --------------------------------------------------------------------------- snapshot state
 
 def test_an_append_during_clustering_keeps_the_result_provisional(tmp_path):
     archive = _run(tmp_path)
     archive.append(_record("r1"))
+    _close_cutoff(tmp_path)
     calls = []
     def appending(results, **kwargs):
         if not calls:
@@ -137,7 +142,7 @@ def test_an_append_during_clustering_keeps_the_result_provisional(tmp_path):
         calls.append(1)
         return _cluster(results, **kwargs)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=appending)
-    assert out["status"] == "provisional_not_drained" and out["su"] == 1
+    assert out["status"] == "provisional_cutoff" and out["su"] == 1
 
 
 def _ledger_run(tmp_path):
@@ -147,25 +152,26 @@ def _ledger_run(tmp_path):
     return make_ledger(archive.root)
 
 
-def test_a_metadata_only_ledger_revision_does_not_unsettle_a_drained_result(tmp_path):
+def test_a_metadata_only_ledger_revision_is_not_an_input_change(tmp_path):
     ledger = _ledger_run(tmp_path)
     def touching(results, **kwargs):
         ledger._mutate("probe_metadata", {}, lambda state: state.__setitem__("paused_routes", {"x": "note"}))
         return _cluster(results, **kwargs)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=touching)
-    assert out["status"] == "final" and out["su"] == 1
+    assert out["drain"]["inputs_changed_during_computation"] is False and out["su"] == 1
 
 
-def test_outstanding_or_newly_admitted_L_keeps_the_result_provisional(tmp_path):
+def test_newly_admitted_L_keeps_the_result_provisional(tmp_path):
     from trex.tests.fixtures.sequence_tranches import reserve, row
     ledger = _ledger_run(tmp_path)
+    _close_cutoff(tmp_path)
     def admitting(results, **kwargs):
         if not ledger.read()["batches"]:
             reserve(ledger)
             ledger.offer("g", rows=[row(ledger, 0)])
         return _cluster(results, **kwargs)
     out = final_su.compute(tmp_path, foldseek_binary="unused", cluster=admitting)
-    assert out["status"] == "provisional_not_drained" and out["su"] == 1
+    assert out["status"] == "provisional_cutoff" and out["su"] == 1
 
 
 # --------------------------------------------------------------------------- denominator
@@ -196,7 +202,7 @@ def test_resume_and_final_su_read_the_same_cumulative_cutoff(tmp_path):
     assert out["allocated_worker_gpu_h_total"] == pytest.approx(7.5)
     assert out["run_su_per_allocated_worker_gpu_h_total"] == pytest.approx(1 / 7.5)
     assert out["denominator"]["basis"] == "campaign_stop_cutoff"
-    assert "worker-wall" in out["scope"]["denominator"]
+    assert "worker-wall" in out["scope"]["denominator"].lower()
 
 
 def test_a_periodic_checkpoint_is_an_estimate_and_missing_timing_keeps_the_su(tmp_path):

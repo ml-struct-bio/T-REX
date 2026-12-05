@@ -351,13 +351,11 @@ def test_no_proxy_module_unless_named_and_never_for_non_claude_launches(tmp_path
     run = tmp_path / "qwen_run"
     run.mkdir()
     ce.write_launch_scripts(run, _launch(), python="/opt/py", foldseek=None, dry_run=True)
-    for name in ("launch", "post_drain"):
-        assert not proxy_lines((run / ce.FILES[name]).read_text())
+    assert not proxy_lines((run / ce.FILES["launch"]).read_text())
     run = tmp_path / "claude_run"
     run.mkdir()
     ce.write_launch_scripts(run, _launch(), python="/opt/py", foldseek=None, dry_run=True, claude_proxy=True)
     assert 'module load "$TREX_CLAUDE_PROXY_MODULE"' in (run / ce.FILES["launch"]).read_text()
-    assert not proxy_lines((run / ce.FILES["post_drain"]).read_text())  # the POST drain makes no LLM call
 
 
 def test_prepare_records_a_hint_when_a_claude_run_names_no_proxy_module(target_campaign, tmp_path,
@@ -421,28 +419,6 @@ def test_failed_launch_verification_is_logged_and_ends_with_exit_2(tmp_path):
     assert "launch verification failed (exit 2); controller not started" in log
 
 
-def test_post_drain_verifies_without_the_claude_binary(tmp_path, monkeypatch):
-    from trex.tests.fixtures.campaign_entry_lifecycle import _launch
-    run = tmp_path / "run"
-    run.mkdir()
-    ce.write_launch_scripts(run, _launch(), python="/opt/py", foldseek=None, dry_run=True, claude_proxy=True)
-    assert "verify-run --run \"$RUN\" --stage drain" in (run / ce.FILES["post_drain"]).read_text()
-    assert "--stage launch" in (run / ce.FILES["launch"]).read_text()
-    (run / ce.FILES["executables"]).write_text(json.dumps({"executables": {
-        name: {"status": "bound"} for name in ("foldseek_binary", "mmseqs_binary", "claude_binary")}}))
-    checked = {}
-
-    def check(run_, *, required, names=None):
-        checked.update(required=required, names=names)
-        raise RuntimeError("stop after the executable check")
-    monkeypatch.setattr(ce, "check_runtime_executables", check)
-    monkeypatch.setattr(ce, "_campaign_env", lambda run_: (None, {}))
-    for stage, expected in (("drain", {"foldseek_binary", "mmseqs_binary"}), ("launch", None)):
-        with pytest.raises(RuntimeError, match="stop after"):
-            ce._verify_configuration(run, {"files": {"executables": {}}}, stage=stage)
-        assert checked == {"required": True, "names": expected}
-
-
 def test_launch_stage_verification_result_comes_from_its_exit_status(tmp_path):
     run = tmp_path / "run"
     (run / "source").mkdir(parents=True)
@@ -463,7 +439,7 @@ def _approvable_run(tmp_path):
     body = {"schema": 'trex.tranche-controller', "mode": "campaign_production"}
     atomic_json(run / ce.FILES["activation_draft"], {"status": "draft", "config_sha256": digest(body)})
     atomic_json(run / ce.FILES["controller_config_draft"], {**body, "production_activation": {}})
-    for key in ("campaign", "runtime_profile", "launch", "post_drain", "resolved_methods"):
+    for key in ("campaign", "runtime_profile", "launch", "resolved_methods"):
         (run / ce.FILES[key]).write_text(f"{key} fixture\n")
     atomic_json(run / ce.FILES["manifest"], {"status": "prepared", "files": {}, "python": "/opt/py"})
     return run
@@ -488,104 +464,6 @@ def test_approve_dry_runs_the_launch_check_and_withdraws_on_failure(tmp_path, mo
             assert not (run / ce.FILES[name]).exists()  # nothing approved; kept under approval/rejected_*
         assert list((run / "approval").glob("rejected_*/verification_launch.json"))
     assert stages == ["approved", "launch"]  # the launch-stage check runs once on CPU before submission
-
-
-# --------------------------------------------------------------------------- POST drain
-
-from trex.tests.fixtures.release_lifecycle_config import _FakeAdapter, _drain_fixture, _receipt  # noqa: F401
-
-
-def test_stop_signal_settles_running_work_and_finalizes_the_receipt(tmp_path, monkeypatch):
-    import os
-    import signal
-    from types import SimpleNamespace
-    from trex import controller
-
-    def stop(n):
-        if n == 2:  # an L attempt is running
-            os.kill(os.getpid(), signal.SIGTERM)
-    import time
-    run, calls = _drain_fixture(tmp_path, monkeypatch, on_supervise=stop)
-    monkeypatch.delenv("TREX_ALLOCATION_DEADLINE_EPOCH", raising=False)
-    before = signal.getsignal(signal.SIGTERM)
-    assert ce.drain(SimpleNamespace(run=run, worker_gpus="0", max_wall_h=1.)) == 3
-    receipt = _receipt(run)
-    assert receipt["status"] == "failed" and receipt["error"] == "interrupted: POST drain received signal 15"
-    assert receipt["finished_at"] >= receipt["started_at"] and receipt["terminated_at_exit"] == ["0"]
-    (drained,) = calls["drained"]
-    assert drained["busy"] == ["0"] and drained["operator_shutdown_reason"] == "POST drain received signal 15"
-    # Termination waits are bounded to ~30 s (inside the scheduler's kill wait), only for the cleanup.
-    assert 0 < float(drained["allocation"]) - time.time() <= 30
-    assert "TREX_ALLOCATION_DEADLINE_EPOCH" not in os.environ
-    assert signal.getsignal(signal.SIGTERM) == before
-    os.close(controller._acquire_controller_lock(run / "archive"))  # the drain released the archive lock
-
-
-def test_deadline_is_the_allocation_end_and_running_work_is_settled(tmp_path, monkeypatch):
-    import time
-    from types import SimpleNamespace
-    run, calls = _drain_fixture(tmp_path, monkeypatch)
-    monkeypatch.setenv("SLURM_JOB_END_TIME", str(time.time() + 60))  # 1 h requested, 1 min allocated
-    with pytest.raises(TimeoutError, match="allocation deadline"):
-        ce.drain(SimpleNamespace(run=run, worker_gpus="0", max_wall_h=1.))
-    receipt = _receipt(run)
-    assert receipt["status"] == "failed" and receipt["deadline"] < time.time()
-    (drained,) = calls["drained"]
-    assert drained["busy"] == ["0"] and drained["operator_shutdown_reason"] == ""  # campaign_drain_deadline
-
-
-def test_drain_refuses_an_archive_with_a_live_controller(tmp_path, monkeypatch):
-    import os
-    from types import SimpleNamespace
-    from trex import controller
-    run, _ = _drain_fixture(tmp_path, monkeypatch)
-    fd = controller._acquire_controller_lock(run / "archive")
-    try:
-        with pytest.raises(SystemExit, match="active controller"):
-            ce.drain(SimpleNamespace(run=run, worker_gpus="0", max_wall_h=1.))
-    finally:
-        os.close(fd)
-    assert _receipt(run)["status"] == "failed"
-
-
-@pytest.mark.parametrize("barrier, status", [({}, "drained"), ({"outstanding_L": 1}, "incomplete")])
-def test_drain_writes_final_su_once_drained_with_the_pinned_foldseek(tmp_path, monkeypatch, barrier, status):
-    from types import SimpleNamespace
-    from trex import controller, final_su
-    run, _ = _drain_fixture(tmp_path, monkeypatch)
-    monkeypatch.setattr(_FakeAdapter, "barrier", lambda self: barrier)
-    monkeypatch.setattr(controller, "supervise_worker_slots",
-                        lambda pool, **kwargs: [slot.free() for slot in pool])  # the admitted L completes
-    foldseek = tmp_path / "pinned" / "foldseek"
-    foldseek.parent.mkdir()
-    foldseek.write_text("#!/bin/sh\n")
-    foldseek.chmod(0o755)
-    (run / ce.FILES["executables"]).write_text(json.dumps({"schema": "trex.runtime-executables.v1", "executables": {
-        "foldseek_binary": {**ce._ref(foldseek), "status": "bound", "declared": "foldseek"}}}))
-    seen = []
-
-    def compute(run_dir, *, foldseek_binary, **kwargs):  # the standalone command's function
-        seen.append((foldseek_binary, ce.latest_drain_receipt(run_dir)[1]["status"]))
-        return {"schema": final_su.SCHEMA, "status": "final", "su": 7}
-    monkeypatch.setattr(final_su, "compute", compute)
-    code = ce.drain(SimpleNamespace(run=run, worker_gpus="0", max_wall_h=1.))
-    assert _receipt(run)["status"] == status and code == (0 if status == "drained" else 3)
-    if status == "drained":
-        assert seen == [(str(foldseek), "drained")]  # computed after the receipt was finalized
-        assert json.loads((run / ce.FILES["final_su"]).read_text())["su"] == 7
-    else:
-        assert seen == [] and not (run / ce.FILES["final_su"]).exists()
-
-
-def test_post_drain_allocates_only_worker_gpus(tmp_path):
-    from trex.tests.fixtures.campaign_entry_prepare_and_approve import LAUNCH
-    launch = ce.parse_launch(**{**LAUNCH, "worker_gpus": "1,2,3", "llm_gpu": "0", "worker_budget_gpu_h": 144.})
-    run = tmp_path / "run"
-    run.mkdir()
-    ce.write_launch_scripts(run, launch, python="/opt/py", foldseek=None, dry_run=True)
-    assert "#SBATCH --gres=gpu:h100:4" in (run / ce.FILES["launch"]).read_text()  # workers + serving GPU
-    post = (run / ce.FILES["post_drain"]).read_text()
-    assert "#SBATCH --gres=gpu:h100:3" in post and "--worker-gpus 0,1,2 " in post
 
 
 # --------------------------------------------------------------------------- lease watcher stop reason

@@ -1,6 +1,5 @@
-"""The final SU recomputation of a drained archive (Foldseek faked)."""
+"""The final SU recomputation of an archive (Foldseek faked)."""
 import ast
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,24 +46,6 @@ def test_final_su_imports_no_live_tick_module():
                 if isinstance(node, ast.ImportFrom)]
     imported += [alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names]
     assert not [name for name in imported if name == "trex.tick" or name.startswith("trex.tick.")]
-
-
-@pytest.mark.parametrize("receipt, status", [(None, "provisional_not_drained"),
-                                             ("incomplete", "provisional_not_drained"), ("drained", "final")])
-def test_standalone_final_su_is_provisional_until_drained(tmp_path, monkeypatch, capsys, receipt, status):
-    """Like an undrained export, an undrained archive's final SU stays provisional."""
-    from trex.campaign_entry import DRAIN_SCHEMA
-    cluster, _ = _archive(tmp_path, monkeypatch, su_tm=0.6)
-    if receipt is not None:
-        (tmp_path / "post").mkdir()
-        (tmp_path / "post" / "drain_1.json").write_text(json.dumps(
-            {"schema": DRAIN_SCHEMA, "status": receipt, "started_at": 1.0}))
-    monkeypatch.setattr("trex.foldseek_clusterer.cluster_archive_pdbs", cluster)
-    assert final_su.main([str(tmp_path), "--out", str(tmp_path / "final_su.json")]) == 0
-    out = json.loads((tmp_path / "final_su.json").read_text())
-    assert out["status"] == status and out["drain"]["status"] == (receipt or "no_drain_receipt")
-    assert out["su"] == 2  # the recomputation itself is unchanged
-    assert ("provisional_not_drained" in capsys.readouterr().err) is (status != "final")
 
 
 @pytest.mark.parametrize("failure", ["failed", "partial"])

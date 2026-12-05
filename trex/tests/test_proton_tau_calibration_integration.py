@@ -370,7 +370,7 @@ def test_unbound_modern_receipt_is_configuration_class_and_refused_at_fresh_star
 # --------------------------------------------------------------------------- 5. one loop
 
 def test_calibration_repeats_share_the_canonical_l_loop_and_drain(blinded):
-    from trex import campaign_entry, controller as main
+    from trex import controller as main
     c, parent, group, arms = blinded
     signature = blinding.planning_signature(c.controller.ledger.read())
     c.controller.maintain()
@@ -388,13 +388,11 @@ def test_calibration_repeats_share_the_canonical_l_loop_and_drain(blinded):
     before = blinding.planning_signature(c.controller.ledger.read())
     assert c.controller.maintain()["ph_tau"]["receipt"]["status"] == "written"
     assert blinding.planning_signature(c.controller.ledger.read()) != before  # receipt ends a planning backoff
-    # The controller's ready-L dispatch, stop exit and the POST drain use the same hooks.
+    # The controller's ready-L dispatch and stop exit use the same hooks.
     from trex.execution import cutoff
     loop = inspect.getsource(main._TrancheLoop)
     assert "canonical_priority_ids(self.pending" in loop and "cutoff.drained(tranches" in loop
     assert "calibration_outstanding(state)" in inspect.getsource(cutoff.drained)
-    drain = inspect.getsource(campaign_entry.drain)
-    assert drain.index("adapter.service_ph_tau()") < drain.index("adapter.queue_evaluations(pending)")
     assert "tau_signature(state)" in inspect.getsource(main._tranche_planning_signature)
 
 

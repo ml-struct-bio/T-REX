@@ -165,7 +165,7 @@ def main(argv=None):
                    help="; ".join(f"{k}: {v}" for k, v in sorted(CLAIMED_RELEASE_ABSENCE.items())))
     c.add_argument("--remote-fence", help="fencing evidence for a worker recorded on another node")
     g = sub.add_parser("stop-generation")
-    g.add_argument("--note", required=True, help="why generation stops (e.g. POST drain before export)")
+    g.add_argument("--note", required=True, help="why generation stops (e.g. end of the campaign before export)")
     args = parser.parse_args(argv)
     root = args.archive_root.resolve()
     if not (root / "sequence_tranches.json").is_file():
