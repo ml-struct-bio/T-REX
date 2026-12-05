@@ -17,10 +17,10 @@ registry, the run directory and the controller settings.
 ## Common points
 
 - `--config`, `--runtime-registry`, `--installation-profile`, `--run-id`, either
-  `--runs-root` or `--run-root`, and the Slurm values `--provider-max-attempts`,
-  `--cpus-per-task`, `--mem-gb`, `--account`, `--partition` are required. Worker GPUs,
-  the LLM GPU, wall time and seed come from `campaign.yaml` unless given on the
-  command line; the worker GPU-hour budget defaults to workers × wall time.
+  `--runs-root` or `--run-root`, `--provider-max-attempts` (the LLM call cap)
+  and the Slurm values `--cpus-per-task`, `--mem-gb`, `--account`, `--partition`
+  are required. Worker GPUs, the LLM GPU, wall time and seed come from
+  `campaign.yaml` unless given on the command line; the worker GPU-hour budget defaults to workers × wall time.
 - The run directory must not exist; prepare never overwrites a run.
 - The installation profile holds only installation paths; prepare rejects keys
   that it sets itself.
@@ -89,9 +89,9 @@ never guesses a missing field:
 | Field | Content |
 |---|---|
 | `native_parameters` | Parameter → rule: `{"type": "integer", "minimum": a, "maximum": b}`, `{"minimum": a, "maximum": b}` for real values, or `{"enum": [...]}`. Optional `"required": true`. Each rule must lie inside the method's declared native API; the LLM can only choose values inside these ranges |
-| `output_bound_semantics` | `{"kind": "bounded_initial_tranche", "initial_unique_limit": n}` reserves the campaign’s `evaluation_tranche_size`; `n` (1–16) records the declared limit. `{"kind": "qualified_exact_parameter_bound", "parameter": "<count parameter>", "default": n}` also bounds the reservation by the method’s output count: the explicit value of that parameter, else the integer `default`. For PXDesign, both the raw sample count and `return_topk` bound it. |
+| `output_bound_semantics` | `{"kind": "bounded_initial_tranche", "initial_unique_limit": n}` reserves the campaign’s `evaluation_tranche_size`; `n` (1–16) records the declared limit. `{"kind": "qualified_exact_parameter_bound", "parameter": "<count parameter>", "default": n}` also bounds the reservation by the method’s output count: the explicit value of that parameter, else the integer `default`. |
 | `control_support` | `{"stop": bool, "extend_current_process_lease": bool, "checkpoint_resume": bool, "change_running_sample_count": bool}`: which Supervisor controls the running job supports |
-| `length_domain` | `{"minimum": a, "maximum": b}` binder lengths the method accepts; must overlap `execution.binder_length_limits`. Required for generators that need one. For a method that takes one exact binder length (PXDesign, ESMFold2-design), prepare checks only this domain; the exact length is enforced at dispatch (`trex/length_policy.py`), which refuses a launch without one integer `binder_length` inside the domains |
+| `length_domain` | `{"minimum": a, "maximum": b}` binder lengths the method accepts; must overlap `execution.binder_length_limits`. Required for generators that need one. For a method that takes one exact binder length (PXDesign, ESMFold2-design), prepare checks only this domain; dispatch refuses a launch without one integer `binder_length` inside the domains |
 
 When the Planner omits an optional setting, a single value fixed by the campaign
 takes precedence. Otherwise the worker uses its default if the contract allows it.
@@ -139,7 +139,7 @@ example `PYTHONPATH`, `TREX_REPO_ROOT`, `TREX_BACKEND_PLUGINS`, `TREX_METHODS_RU
 | `installation.env`, `installation.source.env`, `runtime.env`, `runtime_executables.json` | Frozen installation values and the bound executables (with hashes) |
 | `native_inputs/` | Generated native inputs, such as the Complexa target configuration |
 | `launch.sbatch` | The campaign job |
-| `post_drain.sbatch`, `methods_runtime.json` (when the registry names one), `observation_protocols.json`, `proton_config.json`, `operational_values.json`, `controller_config.draft.json`, `activation.draft.json` | Further files written by prepare; `run_manifest.json` lists them under `files` |
+| `methods_runtime.json` (when the registry names one), `observation_protocols.json`, `proton_config.json`, `operational_values.json`, `controller_config.draft.json`, `activation.draft.json` | Further files written by prepare; `run_manifest.json` lists them under `files` |
 | `approval.json` | Written by `trex approve` ([optional certification](#optional-certification)) |
 | `logs/controller-<jobid>.log`, `logs/controller_restarts.log` | Controller output and restart decisions |
 | `archive/` | All campaign records ([outputs and analysis](outputs-and-analysis.md)) |
@@ -155,9 +155,7 @@ intentional end, a stop signal or a context-integrity stop (exit 3) is not resta
 an LLM authentication or context stop does not end the controller. A run
 that starts its own local LLM server (`llm.server`) is not restarted after a SIGKILL
 or SIGSEGV (exit code 137 or 139), because the orphaned server keeps its port.
-`post_drain.sbatch` is not used for these runs: it only reports that no separate GPU
-drain is authorized; resubmit `launch.sbatch` to continue the same campaign, or read
-out on CPU. Do not edit files in a prepared run; prepare a new run instead.
+Do not edit files in a prepared run; prepare a new run instead.
 
 ## Optional certification
 
@@ -176,8 +174,8 @@ prepared without `--certify` need no approval.
 
 ## Controller settings
 
-The controller configuration in `RUN_DIR/controller_config.json` holds the options
-below. In a campaign prepared from `common.template.json`, the template sets
+The controller configuration in `RUN_DIR/controller_config.json` holds, among others,
+the options below. In a campaign prepared from `common.template.json`, the template sets
 `evaluator_outage_consecutive_failures` (2 in the example),
 `execution.evaluator_canary` in the campaign YAML sets `evaluator_canary`, `execution.evaluation_reservation` selects the
 evaluation reservation policy, the
@@ -188,11 +186,7 @@ keep their defaults.
 |---|---|---|---|
 | `evaluator_outage_consecutive_failures` | integer 1..1024 | `1` | Consecutive evaluator-wide failures of canonical AF2 after which new generation stops until an evaluation succeeds again |
 | `evaluator_canary` | `{min_interval_s ≥ 60, max_per_outage}` | `min_interval_s = max(600, attempt cap)` | While the evaluator is marked unhealthy, one accounting-only evaluation of the registry's canary input runs at a time; a verified result restores health |
-| `zero_approval_replan_after_s` | number > 0 | `60` | After a planning round that approved nothing, the next round waits for a relevant state change or this many seconds |
-| `planning_mode` | `async` or `sync` | `async` | `async`: LLM calls run in the background while workers keep being collected and dispatched; at most one decision is in flight |
-| `evaluation_reservation` | `cap` or `measured` | `cap` | Reserve the per-attempt cap for canonical evaluation. The experimental measured policy prices core evaluations from this run’s observed costs. See [File formats](file_formats.md). |
-| `recent_window_h` | number > 0 (hours) | `1.5` | Wall-time window for "recent" evidence (new SU, recent rates, near misses) shown to the LLMs |
-| `context_budget_kb` | number > 0 (KB) | `100` | Byte target of the dynamic LLM context per call; the whole-request limit still applies |
+| `evaluation_reservation` | `cap` or `measured` | `cap` | Reserve the per-attempt cap for canonical evaluation. The experimental measured policy prices core evaluations from this run’s observed costs. |
 | `proton.release_unused_if_no_eligible_parent_after_gpu_h` | number ≥ 0 | not released | Return unused Proton GPU reservation after this many spent worker GPU-hours when no eligible parent exists |
 | `proton.release_on_lane_unavailable_after_s` | number ≥ 0 (s) | not released | Return unused Proton reservation after the Proton tool has been recoverably unavailable this long |
 | `proton.release_on_lane_unavailable_max_gap_s` | number > 0 (s) | previous value / 4 | Maximum gap between two observations of that unavailability before the timer restarts |
@@ -211,61 +205,11 @@ With the default `automatic` tail policy, further unique sequences can be evalua
 When the full tail cannot fit, idle workers can evaluate a smaller affordable subset
 after the first evaluation completes. Only evaluated sequences can earn SU.
 
-Both roles see the free worker count in `task_context.idle_worker_gpus`. During
-asynchronous planning, `standby_requested` estimates how many additional workers
-may become available. Standby is capped at twice the GPU worker count. With
-standby, both roles also see `capacity_until_next_decision`. It gives the
-expected seconds until the next decision (the median of the last ten intervals
-between planning-decision starts, null before three intervals), the worker GPU
-count, the idle worker GPUs, and the GPU-minutes that running and queued work
-covers until then (`covered_gpu_min`, from remaining leases and attempt caps) or
-leaves free (`free_gpu_min`). The values come from the controller's own records
-and are null when unknown. The archive retains builder-passed proposals. The structural
-campaign keeps runnable proposals across decisions, using each candidate's own
-budget and lease. When a worker frees up, the controller first dispatches admitted
-evaluations and queued launches. It then takes an explicit `continue` ahead of a
-ranked proposal with a startup grant. Within each group it uses the latest
-decision first and then the Supervisor's global rank. A candidate awaiting a rank
-or grant remains in the archive. A temporary evaluation barrier preserves the
-waiting offers. When it clears, the controller rechecks admission before launch.
+## Dispatch order
 
-When that queue is exhausted, the controller may repeat the generating setup
-behind the most recent confirmed new SU once. It uses the same method, settings
-and execution parent, a fresh candidate ID, and a fresh reservation at the
-original generation cap plus the first canonical AF2 evaluation (the original initial
-round quota with Supervisor-directed tails). Existing retry,
-allocation and stop rules apply. No copy is made when less allocation time
-remains than the source launch's charged generation GPU-hours plus one canonical
-AF2 evaluation cap. The ledger identifies the source result and the
-controller's reason for the new job. The next decision sees the running batch
-and can leave it running, extend its lease or stop it.
-
-While a decision is being made or a failed decision waits to retry, if nothing is queued and no standby offer can start,
-each remaining free worker can take one idle fill per pass. An idle fill copies a generation setup (method,
-settings and execution parent) behind a confirmed new SU published in the last two
-hours. Setups with the fewest controller copies go first. Among them, the highest
-SU per generation GPU-hour goes first: the SU founders of the setup and its copies
-divided by their charged generation GPU-hours. A tie goes to the newest founder.
-A setup gets four controller copies, the SU repeat included, plus four more for
-every confirmed new SU founder that one of its copies found, and none after a stop
-request on the setup. The funding, the blocks and the next
-decision's controls are those of the SU repeat.
-The ledger records `idle_fill` with the origin result ID, the reason and the
-setup's founders and GPU-hours. If there is no eligible setup or the budget cannot
-cover the new reservation, the controller can run available evaluation backfill or
-wait for the next decision.
-
-**Family comparison.** Both roles see `evidence.family_comparison`: for every enabled
-family the recorded GPU-hours, evaluated designs, strict rows, owned SU, SU per GPU-hour
-with a two-sided 90% Poisson interval, and a label. The best family is the one with at
-least one SU and 0.1 recorded GPU-hours whose interval has the highest lower bound. A family
-is `below_best` when its interval's upper bound is under that lower bound, `measured` when it
-has an SU, and otherwise `not_ruled_out`. For example, 0 SU from 16 evaluated designs over
-0.11 GPU-hours (0 to 27 SU per GPU-hour) is `not_ruled_out` next to a best family with 25 SU
-over 9.29 GPU-hours (lower bound 1.87); 0 SU over 40 GPU-hours (at most 0.075) is
-`below_best`. A running launch under review also shows its strict successes so far and its
-family's row.
-See [worker idle accounting](outputs-and-analysis.md#worker-idle-accounting).
+Free workers take queued AF2 evaluations first, then approved jobs, then controller copies
+of setups that recently produced a new SU. The LLMs see the expected free capacity until the
+next decision. See [worker idle accounting](outputs-and-analysis.md#worker-idle-accounting).
 
 ## Operator commands
 

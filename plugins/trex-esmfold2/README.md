@@ -15,9 +15,7 @@ uv pip install --python "$(command -v python)" -e plugins/trex-esmfold2
 ```
 
 All native scores are diagnostic; SU comes only from canonical AF2. To use a family, list it in
-`run.enabled_families` and give it an execution contract (see [Runtime](#runtime)). Campaigns
-reject `execution.require_esmfold2: true`: they use sequence evaluation batches, which do not
-allow it.
+`run.enabled_families` and give it an execution contract ([plugins](../../docs/plugins.md)) and a [runtime](#runtime) entry.
 
 ## Runtime
 
@@ -97,15 +95,14 @@ fetch ESMC-6B-750000    4e6341ac7a33a6a0311cd0b2409e554b39aa85e2
 fetch ESMC-6B-1000000   7146a46ae41facf145f85bb1715904ddd16f798a
 ```
 
-Fetch only the families you use: about 52 GB for `esmfold2_full` or `esmfold2_fast` (each with
-ESMC-6B) and about 159 GB for `esmfold2_design` (critics 13.5 GB, ESMC-6B 25.4 GB, backbones
-119.8 GB). The backbones are not in the T-REX required set, but each scaling critic loads the
+Fetch only the families you use: `esmfold2_full` or `esmfold2_fast` (each with ESMC-6B), and
+for `esmfold2_design` the critics, ESMC-6B and the backbones. The backbones are not in the T-REX required set, but each scaling critic loads the
 backbone named by `esmc_id` in its `config.json` from the cache at run time; list them in
 `models` too so preflight checks their refs and hashes. The critics use the original backbone
 IDs (`biohub/ESMC-300M-250000` and so on); Hugging Face redirects these to the renamed
 repositories (`biohub/ESMC-300M-step250k` and so on), and the cache must keep the original IDs.
 
-`ccd_path` is `ccd.pkl` from `biohub/ESMFold2` (417,306,584 B, SHA256
+`ccd_path` is `ccd.pkl` from `biohub/ESMFold2` (SHA256
 `9ff44b1927c6b9198e38ffe0928706827a09a350c15530beeeabebfa88038fc5`): use
 `<hf_hub_cache>/models--biohub--ESMFold2/snapshots/69869f737beffec5294845ede23db5fc0b4f509e/ccd.pkl`,
 or, without the full ESMFold2 download:
@@ -117,18 +114,8 @@ echo "9ff44b1927c6b9198e38ffe0928706827a09a350c15530beeeabebfa88038fc5  <ccd_dir
 
 The upstream README states the MIT licence for these models; check each model card before use.
 
-For a prepared run, list this file in the runtime registry as
-`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
-([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
-run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
-`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
-`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
-
-To be selected by `trex prepare`, each family also needs an execution contract,
-`methods.<family>.execution_contract`, in the runtime registry. The contract may narrow the
-parameter ranges listed below; the LLMs can only choose values inside the contract's ranges.
-[plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json) has an
-example for `esmfold2_design`.
+Runtime file: `methods.esmfold2_design`, `methods.esmfold2_full` or `methods.esmfold2_fast`;
+see [plugins](../../docs/plugins.md).
 
 ## esmfold2_design
 
@@ -137,10 +124,7 @@ example for `esmfold2_design`.
   hotspots of the first copy that carries any are used; dropped hotspots are recorded.
   `execution.sequence_only_hotspots` in the campaign YAML names this anchor explicitly:
   `esmfold2_design` then receives exactly those hotspots, each of which must be a target hotspot.
-- Binder: one exact length (25–250 residues) per launch. A proposal may give an integer, an
-  inclusive range or no length; the candidate builder resolves a range or omission to one
-  integer (deterministic from the campaign seed and proposal identity) before the Supervisor
-  sees the candidate, and the adapter receives it as `(L, L)`.
+- Binder: one exact length (25–250 residues) per launch (see [plugins](../../docs/plugins.md)).
 - Parameters: `num_designs` 1–4 (default 1); `optimization_steps` 75, 150 or 225 (default 150).
 - Outputs per design: the critic complexes (`<i>_<critic>.cif`), `critics_<i>.json`,
   `trajectory_<i>.json`; the `ESMFold2-Experimental` complex is the pose sent to canonical AF2.
@@ -160,8 +144,7 @@ example for `esmfold2_design`.
   with `ipsae_script`, `ipsae_pae10_dist10`.
 
 Every completed output also has `complex_<i>.pdb`, `assessment_<i>.json` and
-`completed_<iiii>.json`; only the completion marker is zero-padded to four digits (for example
-`complex_0.pdb` and `completed_0000.json`).
+`completed_<iiii>.json`.
 
 ## Licence
 

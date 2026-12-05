@@ -64,7 +64,7 @@ your copy of `target.context.json`.
 variant:
   selected: target_goals            # or su_only
   target_goals:
-    secondary_goals: goals.json     # a goal-list file next to the YAML, or an inline list
+    secondary_goals: goals.json     # a goal-list file relative to the YAML, or an inline list
     # optimizers: [arcrefine, proton_pottsmpnn_redesign]
     # diagnostics: {enabled_groups: [ph_geometry]}
 ```
@@ -102,8 +102,9 @@ an ortholog AF2 observation.
 
 ArcRefine (`arcrefine`) and Proton-PottsMPNN (`proton_pottsmpnn_redesign`) are built-in
 method families that redesign an existing parent design. Their native scores earn no
-strict or SU credit. Selecting one through a goal's `tools` or the variant's
-`optimizers` adds it to `run.enabled_families`. `trex prepare` then needs:
+strict or SU credit. With a `variant` section, selecting one through a goal's `tools` or
+`optimizers` adds it to `run.enabled_families`; if you edit the target context directly,
+also add it to `run.enabled_families` yourself. `trex prepare` then needs:
 
 | | ArcRefine | Proton-PottsMPNN |
 |---|---|---|
@@ -116,10 +117,7 @@ ArcRefine declares three parameters, which its execution contract may narrow:
 `max_outputs` (exactly 1), `phase_effort` (`light`, `standard` or `extended`) and
 `gradient_samples` (2, 4 or 8).
 [target_goals.fields.yaml](../examples/publication_campaign/target_goals.fields.yaml)
-shows the optional campaign-YAML fields. This release does not include a complete setup
-guide for either optimizer: their native installation, example execution contracts, the
-files of the `proton` registry section and the content of `optional.proton` are not
-documented here.
+shows the optional campaign-YAML fields. Setup of these optimizers is not covered here.
 
 ## Diagnostics groups
 

@@ -25,8 +25,9 @@ resolve next to the YAML file. Fields you normally change:
 Keep the other `execution` and `policy` values of the example: they select the
 current campaign profile (`structural_campaign`), the canonical evaluation
 (`canonical_af2_structural`, `af2_refold`) and the structural-diversity profile
-(`tm_score_0_6`), which fixes the SU and collapse Foldseek thresholds
-(`policy.foldseek_su_tm_score`, `policy.foldseek_collapse_tm_score`) at TM-score 0.6. After a run is prepared, its inputs are frozen; to change
+(`tm_score_0_6`). SU clustering uses Foldseek TM-score 0.6 by default; set
+`policy.foldseek_su_tm_score` to change it (`policy.foldseek_collapse_tm_score`
+follows unless set). After a run is prepared, its inputs are frozen; to change
 anything, prepare a new run.
 
 Optional secondary goals (for example affinity or pH dependence), optional

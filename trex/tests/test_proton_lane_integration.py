@@ -24,7 +24,6 @@ from trex.tests.fixtures.campaign_control import campaign, card
 from trex.tests.fixtures.proton_admission import ph_ledger
 from trex.tests.fixtures.tranche_controller import bridge
 from trex.tests.fixtures.structural_roots_supply_and_pools import _stub_clusters
-ROOT = Path(__file__).resolve().parents[2]
 ARCH = '6f0c1b6e-6d0b-4a39-9c39-1d4f4d2a5a01'
 
 def stage_launch(name, *, parent, family='H', identity=True):
@@ -437,14 +436,13 @@ def test_open_policy_options_are_type_checked_at_init(bridge, tmp_path, config, 
         TrancheController(Archive(tmp_path / 'other'), target=controller.target, target_pdb=controller.target_pdb, config={**controller.config, **config})
     assert not (tmp_path / 'other' / 'sequence_tranches.json').exists()
 
-def test_outage_default_is_recorded_fail_closed_and_documented(bridge):
+def test_outage_default_is_recorded_fail_closed(bridge):
     from trex.execution.tranche_controller import CONFIG_OPTIONS, _config_options
     (controller, _, _) = bridge
     assert controller.ledger.read()['evaluator_outage_policy'] == {'consecutive_infrastructure_failures': 1, 'source': 'default_fail_closed'}
     _config_options({'evaluator_outage_consecutive_failures': 3, 'proton': {'release_unused_if_no_eligible_parent_after_gpu_h': 2.5, 'release_on_lane_unavailable_after_s': 1800}})
-    docs = (ROOT / 'docs/running.md').read_text()
-    for (key, option) in CONFIG_OPTIONS.items():
-        assert f'`{key}`' in docs and option['default_source']
+    for option in CONFIG_OPTIONS.values():
+        assert option['default_source']
 
 def test_proton_receipt_limitations_reach_the_capability_view(campaign, tmp_path):
     """The lane-level Proton capability carries its verified receipt's

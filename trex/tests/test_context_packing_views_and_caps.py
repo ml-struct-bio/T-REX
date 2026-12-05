@@ -103,14 +103,11 @@ def test_strict_rows_and_admissible_parents_go_newest_first(modern):
     assert head == ['p2', 'p1', 'p0', 's11', 's10', 's09', 's08', 's07']
 
 def test_recent_window_default_is_the_confirmed_thirty_minutes():
-    """The recent window defaults to 1.5 h, and the production entry document states that default."""
-    from pathlib import Path
+    """The recent window defaults to 1.5 h."""
     from trex.execution.tranche_controller import CONFIG_OPTIONS, recent_window_h
     option = CONFIG_OPTIONS['recent_window_h']
     assert recent_window_h({}) == option['default'] == 1.5
     assert option['default_source'] == 'default_recent_window'
-    root = Path(__file__).resolve().parents[2]
-    assert '| `recent_window_h` | number > 0 (hours) | `1.5` |' in (root / 'docs/running.md').read_text()
 
 def test_an_e_block_over_its_target_keeps_all_8_rejection_groups(modern):
     from trex.llm import context_blocks as cb

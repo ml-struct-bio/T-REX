@@ -45,17 +45,13 @@ for name in components.cif components.cif.rdkit_mol.pkl clusters-by-entity-40.tx
 done
 ```
 
-Expected sizes: `components.cif` 490,777,362 B, `components.cif.rdkit_mol.pkl` 142,498,117 B,
-`clusters-by-entity-40.txt` 21,699,572 B, `obsolete_release_date.csv` 134,716 B. These URLs
-carry no revision and upstream publishes no checksums, so record the SHA256 of each file in
+These URLs carry no revision and upstream publishes no checksums, so record the SHA256 of each file in
 `assets`.
 
 The checkpoint `checkpoint/protenix-v2.pt` comes from
-`https://protenix.tos-cn-beijing.volces.com/checkpoint/protenix-v2.pt` in the pinned code, but
-T-REX could not verify that this URL serves the file to anonymous requests (it returned
-HTTP 403 when checked). Try it first; otherwise check the
-[Protenix repository](https://github.com/bytedance/Protenix) for the current download location.
-Place the file at `<data_root>/checkpoint/protenix-v2.pt`:
+`https://protenix.tos-cn-beijing.volces.com/checkpoint/protenix-v2.pt` in the pinned code. If
+this URL is not reachable, see the [Protenix repository](https://github.com/bytedance/Protenix)
+for the current location. Place the file at `<data_root>/checkpoint/protenix-v2.pt`:
 
 ```bash
 curl -fL -o "$D/checkpoint/protenix-v2.pt" https://protenix.tos-cn-beijing.volces.com/checkpoint/protenix-v2.pt
@@ -64,16 +60,7 @@ curl -fL -o "$D/checkpoint/protenix-v2.pt" https://protenix.tos-cn-beijing.volce
 Protenix states Apache 2.0 for its code and model parameters; check the upstream licence before
 use.
 
-For a prepared run, list this file in the runtime registry as
-`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
-([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
-run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
-`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
-`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
-
-To be selected by `trex prepare`, the family also needs an execution contract,
-`methods.protenix_v2.execution_contract`, in the runtime registry. The contract may narrow the
-parameters listed below; the LLMs can only choose values inside the contract's ranges.
+Runtime file: `methods.protenix_v2`; see [plugins](../../docs/plugins.md).
 
 ## Inputs and protocol
 

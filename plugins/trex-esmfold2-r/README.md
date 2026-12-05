@@ -30,14 +30,10 @@ checkpoint, `biohub/ESMFold2-Fast` must also be pinned.
 T-REX does not redistribute weights. Download `biohub/ESMC-6B`, `biohub/ESMFold2` and, if
 needed, `biohub/ESMFold2-Fast` from Hugging Face at the commits and with the commands in
 [trex-esmfold2 Weights](../trex-esmfold2/README.md#weights) (the `fetch` helper and its first
-three lines, about 52 GB, or 78 GB with Fast); `ccd_path` is the `ccd.pkl` described there.
+two `fetch` lines, plus the third for ESMFold2-Fast); `ccd_path` is the `ccd.pkl`
+described there.
 
-For a prepared run, list this file in the runtime registry as
-`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
-([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
-run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
-`TREX_METHODS_RUNTIME`. For standalone checks, export `TREX_METHODS_RUNTIME` with the file's
-path in the shell.
+Runtime file: `methods.esmfold2_r_multichain`; see [plugins](../../docs/plugins.md).
 
 ## Inputs and protocol
 
@@ -55,8 +51,7 @@ path in the shell.
 
 Per sample `i`: `sample_<i>.cif`, `confidence_<i>.npz` (`pae`, `plddt_fraction` and, when the
 model returns it, `pair_chains_iptm`), `complex_<i>.pdb`, `assessment_<i>.json` and
-`completed_<iiii>.json` (only the completion marker is zero-padded to four digits, for example
-`completed_0000.json`). Metrics:
+`completed_<iiii>.json`. Metrics:
 `esmfold2_r_multichain_iptm`, `esmfold2_r_multichain_ptm` and
 `esmfold2_r_multichain_binder_plddt_fraction`.
 

@@ -1,8 +1,7 @@
 # trex-bindcraft2
 
 T-REX generator plugin for [BindCraft2](https://github.com/PacesaLab/BindCraft2),
-registered as the opt-in family `bindcraft2`. It is T-REX's supported BindCraft
-integration; the original BindCraft (v1) is not built in and can be added as a
+registered as the opt-in family `bindcraft2`. BindCraft v1 is not included; add it as a
 plugin ([adding methods](../../docs/adding_methods.md)).
 BindCraft2 runs in its own environment. Its native scores are diagnostic only:
 designs earn strict/SU credit only through the canonical `structure_refilter` AF2
@@ -51,8 +50,8 @@ T-REX does not redistribute weights; download them from upstream.
 
 - ProteinMPNN: BindCraft2 ships its ProteinMPNN checkpoints in the repository, so the pinned
   checkout already contains the file preflight checks,
-  `bindcraft/weights/proteinmpnn/weights_neutral/v_48_020.npz` (6,681,030 B).
-- AlphaFold2: the DeepMind release `alphafold_params_2022-12-06.tar` (5,587,968,000 B), the
+  `bindcraft/weights/proteinmpnn/weights_neutral/v_48_020.npz`.
+- AlphaFold2: the DeepMind release `alphafold_params_2022-12-06.tar`, the
   archive BindCraft2 itself downloads (`ALPHAFOLD_PARAMETER_URL` in upstream
   `bindcraft/model_weights.py`). Unpack it outside the checkout: preflight rejects a checkout
   with untracked files, so do not put the parameters in `bindcraft/weights/alphafold/`.
@@ -83,14 +82,9 @@ The AlphaFold2 parameters are CC BY 4.0 (DeepMind). The shipped ProteinMPNN weig
 ## Enable in a campaign
 
 Add `bindcraft2` (and `structure_refilter`, which scores its designs) to
-`run.enabled_families`. To be selected by `trex prepare`, the family also needs an
-execution contract, `methods.bindcraft2.execution_contract`, in the runtime registry
-([runtime registry](../../docs/running.md#runtime-registry));
-[plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json) has an
-example. The contract may narrow the [action parameters](#action-parameters); the LLMs can
-only choose values inside the contract's ranges. The registry must also name a
-`methods_runtime` file, as for every plugin method, although BindCraft2 reads nothing from it;
-`{"methods": {}}` is enough when no other plugin is selected.
+`run.enabled_families` and give it an execution contract ([plugins](../../docs/plugins.md)).
+BindCraft2 reads nothing from the `methods_runtime` file; `{"methods": {}}` is enough when no
+other plugin is selected.
 
 `execution.bindcraft2_settings_mode` (exported to the
 controller as `TREX_BINDCRAFT2_SETTINGS_MODE`) controls which BindCraft2 settings the
@@ -184,58 +178,6 @@ identifiers and `Timing`):
 
 None of these are canonical `pLDDT`/`iPAE`/`binder_scRMSD` metrics, binding
 affinities or SU.
-
-## Optional two-target profile
-
-Set `TREX_BINDCRAFT2_TARGET_PROFILE` to an absolute JSON file to design one shared
-binder sequence against two structured targets (for example, two species
-orthologues). A prepared run cannot use a two-target profile: `trex prepare` rejects an
-installation profile that sets this variable, and `launch.sbatch` clears `TREX_*` variables
-exported in the submitting shell.
-
-```json
-{
-  "schema": "trex.bindcraft2.targets.v1",
-  "primary": "human",
-  "targets": [
-    {"name": "human", "target_id": "YOUR_TARGET_ID", "pdb": "/abs/path/human.pdb",
-     "chain": "A", "hotspots": [], "taxon_id": 9606, "weight": 1},
-    {"name": "mouse", "target_id": "YOUR_SECOND_TARGET_ID", "pdb": "/abs/path/mouse.pdb",
-     "chain": "A", "hotspots": [], "taxon_id": 10090, "weight": 1}
-  ],
-  "evaluation_conditions": [
-    {"id": "human_binding", "target": "human", "pH": null,
-     "quantity": "binding", "desired": "detected"}
-  ]
-}
-```
-
-- Top-level keys: `schema` (exactly the value above), `primary`, `targets` (exactly
-  two) and optional `evaluation_conditions`. No other keys are accepted.
-- Each target requires `name` (unique, `[a-z][a-z0-9_]{0,31}`), `target_id` (unique,
-  nonempty), `pdb` (absolute PDB/mmCIF path), `chain` (one author chain, different
-  from the binder chain), `hotspots` (list, may be empty) and `taxon_id` (positive
-  NCBI taxon ID, an operator declaration). Optional: `coldspots` (list), `weight`
-  (finite, > 0, default 1) and `pdb_sha256` (pins the file). Sites are validated
-  per target; residue numbers are never copied between targets.
-- The primary target must match the campaign input exactly: target ID, file
-  checksum, chain, hotspots and forbidden surfaces. The campaign target must
-  therefore be a single chain.
-- Each evaluation condition has exactly `id` (unique identifier), `target` (a target
-  name), `pH` (`null` or 0–14) and `quantity`/`desired`, which must be
-  `binding`/`detected`, `binding`/`not_detected` or `affinity`/`measure`.
-  BindCraft2 has no pH input: conditions are recorded as `unmeasured` assay requests
-  and never passed to the model.
-
-With a profile, each design is one result whose primary-target complex goes to the
-canonical route; only the primary target is canonically evaluated. Both complexes
-are kept (`trex_candidates/<result_id>_<name>.pdb` and chain maps), plus
-`<result_id>_<stage>.conditions.json`. Metrics become
-`bindcraft2_native_<name>_<metric>` per target, `bindcraft2_native_shared_<metric>`
-for single-valued columns, and `bindcraft2_native_joint_interface_confidence` (the
-worse of the two targets' i_pAE-derived confidences; absent if either is missing). A
-design missing either target structure is not emitted. Native scores do not
-establish cross-species binding, pH selectivity or affinity.
 
 ## Tests
 

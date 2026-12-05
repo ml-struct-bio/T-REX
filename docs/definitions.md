@@ -13,19 +13,15 @@ cutoffs ([`structural_baseline.yaml`](../trex/data/config/evaluation/structural_
 | `iPAE` | ≤ 7/31 (≈ 0.226) | Mean of the target→binder and binder→target PAE blocks, divided by 31 Å |
 | `binder_scRMSD` | < 1.5 Å | Cα RMSD between the predicted and the designed binder after superposing the binder onto itself |
 
-Both structural profiles, the default `canonical_af2_structural` and
-`canonical_af2_binder_aligned`, measure `binder_scRMSD` after superposing the binder
-onto itself, as the Proteina-Complexa benchmark does; the RMSD after superposing the
-target is recorded as a diagnostic. Under the default profile a Complexa design's value
-comes from the prediction of Complexa's own AF2 check (its runtime overlay records the
-predicted binder Cα coordinates).
+`binder_scRMSD` is measured after superposing the binder onto itself, as in the
+Proteina-Complexa benchmark.
 
 A missing or out-of-range metric never passes. Near misses are reported to the
-LLMs as evidence but earn no credit. Under the default profile, a near miss is a
-complete result that is not strict and has at most one metric beyond its near-pass
-margin (5 pLDDT, 0.05 iPAE or 0.3 Å), by at most ten margins; every other metric
-passes or misses by at most its margin. Under `canonical_af2_binder_aligned`, every
-metric passes or misses by at most its margin. A
+LLMs as evidence but earn no credit. Under the default profile, a near miss is a complete result that is not
+strict, where at most one metric misses its cutoff by more than its margin (5 pLDDT,
+0.05 iPAE or 0.3 Å), and by at most ten margins; every other metric passes or misses
+by at most its margin. For example, pLDDT 88 (within 5 of 90), iPAE 0.40 (0.17 above
+7/31, about 3.5 margins) and scRMSD 1.2 Å (passes) is a near miss. A
 campaign may set other cutoffs in `execution.strict_thresholds`; the run records
 them and results are comparable only under the same thresholds. Native scores of
 the design methods never count.
@@ -43,18 +39,9 @@ Complexa's own AF2 check, which Complexa runs on each design with one AlphaFold-
 v3 model, 3 recycles and the designed complex as the initial guess (settings pinned at
 launch), on the same three metrics and cutoffs. Such a launch reserves no separate
 canonical evaluation.
-Under the default profile, each canonical evaluation uses an AF2 seed and one of the five
-AlphaFold-Multimer models (`model_1_multimer_v3` to `model_5_multimer_v3`), both derived
-from its evaluation ID and the campaign seed ([`trex/backends/af2.py`](../trex/backends/af2.py),
-[`trex/af2_models.py`](../trex/af2_models.py)); a retry keeps both. A Complexa launch uses the
-model derived from its candidate ID and the campaign seed. The canonical evaluation of a Proton
-paired arm, and its evaluator-seed calibration repeats, use the model of the parent's canonical
-evaluation, so a paired comparison holds the model fixed. The model is drawn uniformly, is
-not a launch setting and is not shown to the LLMs. Each result records its model (`af2_model_name`), and `final_su.json`
-counts strict results per model. A Complexa result whose AF2 receipt names another model
-than the launch requested keeps the model that ran and is flagged (`af2_model_mismatch`,
-also counted in `final_su.json`). Other profiles and optional observations use
-`model_1_multimer_v3`; optional observations use seed 0. The methods' other
+Under the default profile, each canonical evaluation uses one of the five AlphaFold-Multimer v3 models, drawn from
+its evaluation ID and the campaign seed; the model is recorded in `af2_model_name`
+([reproducibility](reproducibility.md#af2-model-choice)). The methods' other
 scores are kept only as diagnostics. Only completed canonical evaluations and, for
 Complexa designs, Complexa's own AF2 check can earn strict-success credit.
 Each evaluation attempt is limited by
@@ -68,7 +55,7 @@ SU is the number of clusters when all strict successes of a run are clustered wi
 Foldseek `easy-cluster` on the binder chain alone, with `--alignment-type 1`
 (TM-align), `--tmscore-threshold <TM>`, `--min-seq-id 0.0`, `--cov-mode 0` and one
 thread ([`foldseek_clusterer.py`](../trex/foldseek_clusterer.py), [`final_su.py`](../trex/final_su.py)).
-The TM threshold is `policy.foldseek_su_tm_score` (0.6). If clustering does not
+The TM threshold is `policy.foldseek_su_tm_score` (default 0.6). If clustering does not
 cover every strict success, no SU is reported (not a lower number).
 
 ## GPU-hour denominator

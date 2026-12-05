@@ -34,12 +34,12 @@ T-REX does not redistribute weights; download them from upstream.
   `https://files.ipd.uw.edu/pub/rfd3/rfd3_foundry_2025_12_01_remapped.ckpt`, saved as
   `rfd3_latest.ckpt` (`src/foundry/inference_engines/checkpoint_registry.py`); upstream's
   `foundry install rfd3 --checkpoint-dir <dir>` downloads the same file. The URL carries no
-  revision and the registry records no checksum (2,690,316,669 B), so record its SHA256 in
+  revision and the registry records no checksum, so record its SHA256 in
   `assets`.
 - ProteinMPNN: `git clone` the official repository. Its weights are in the repository; commit
-  `8907e6671bfbfc92303b5f79c4b5e6ce47cdef57` (the latest commit, also used for T-REX's own
-  ProteinMPNN asset) has `vanilla_model_weights/v_48_020.pt` with SHA256
-  `c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd` (6,681,301 B).
+  `8907e6671bfbfc92303b5f79c4b5e6ce47cdef57` (the commit T-REX's ProteinMPNN asset uses) has
+  `vanilla_model_weights/v_48_020.pt` with SHA256
+  `c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd`.
 
 ```bash
 mkdir -p <checkpoint_dir>
@@ -55,16 +55,7 @@ checkout and `mpnn_revision=8907e6671bfbfc92303b5f79c4b5e6ce47cdef57`.
 Foundry is BSD 3-Clause and ProteinMPNN is MIT; check the upstream terms for the RFdiffusion3
 weights before use.
 
-For a prepared run, list this file in the runtime registry as
-`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
-([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
-run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
-`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
-`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
-
-To be selected by `trex prepare`, the family also needs an execution contract,
-`methods.rfdiffusion3.execution_contract`, in the runtime registry. The contract may narrow the
-parameters listed below; the LLMs can only choose values inside the contract's ranges.
+Runtime file: `methods.rfdiffusion3`; see [plugins](../../docs/plugins.md).
 
 ## Inputs and parameters
 
@@ -82,8 +73,7 @@ parameters listed below; the LLMs can only choose values inside the contract's r
 
 `rfd3_input.json`, the native outputs under `native/`, and per design `native_<i>.cif`,
 `backbone_<i>.pdb`, `mpnn_<i>/`, `redesigned_<i>.pdb` (binder backbone only after sequence
-design), `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<iiii>.json` (only the
-completion marker is zero-padded to four digits, for example `completed_0000.json`). The launch fails if the output count differs from `num_samples` or if a design's
+design), `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<iiii>.json`. The launch fails if the output count differs from `num_samples` or if a design's
 fixed target moved by more than 0.25 Å CA RMSD (or 0.5 Å for any CA) after rigid alignment.
 Metrics: `rfdiffusion3_n_chainbreaks`,
 `rfdiffusion3_max_ca_deviation`, `rfdiffusion3_fixed_target_ca_rmsd_angstrom` and

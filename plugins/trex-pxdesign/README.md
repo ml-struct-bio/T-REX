@@ -27,17 +27,13 @@ that sets it.
   map. Forbidden surfaces are not supported.
 - `num_samples` is the number of raw diffusion samples: 1–500, default 500 (the official
   extended default). `return_topk` (1, 2, 3, 4, 5, 8, 10 or 16; default 5) is the number of
-  ranked outputs sent to canonical AF2, capped at the raw sample count. The full upstream
-  ranking stays in the hashed native summary.
+  ranked outputs sent to canonical AF2, capped at the raw sample count; both bound the
+  launch's evaluation reservation. The full upstream ranking stays in the hashed native summary.
 - Diffusion `nsteps` is 200/400/600 (default 400); 200 and 600 are exploratory choices, not
   proven improvements. BF16, fast layer normalization, DeepSpeed Evo attention, AF2-IG and
   Protenix extended evaluation remain unchanged.
-- Each launch designs one exact binder length (native range 10–250). The Planner may propose
-  an exact integer, an inclusive `binder_length: [min, max]`, or omit the length. For a range
-  or omission the candidate builder samples one integer uniformly within the campaign
-  sampling domain and any proposed range, using the campaign seed and proposal identity. The
-  Supervisor sees the resolved integer. The adapter takes that exact length and records it in
-  `pxdesign_input_metadata.json`.
+- One exact length per launch (native range 10–250; see [plugins](../../docs/plugins.md)),
+  recorded in `pxdesign_input_metadata.json`.
 - Ranked output chain IDs are decoded by full target sequence, never by assuming A or B. An
   invalid or partial target, binder length or metric is rejected with a reason in
   `rejected_outputs.json`.
@@ -95,18 +91,7 @@ downloads before use ([Weights](#weights) lists them). Runtime preflight checks 
 checkout, assets and the exact MSA queries. With `trex prepare --certify` it also requires a
 GPU receipt bound to this plugin and host revision.
 
-For a prepared run, list this file in the runtime registry as
-`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
-([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
-run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
-`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
-`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
-
-To be selected by `trex prepare`, the family also needs an execution contract,
-`methods.pxdesign.execution_contract`, in the runtime registry. The contract may narrow the
-parameter ranges above; the LLMs can only choose values inside the contract's ranges.
-[plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json) has an
-example.
+Runtime file: `methods.pxdesign`; see [plugins](../../docs/plugins.md).
 
 Keep `TMPDIR` at most 73 characters: PXDesign imports Protenix, which makes a longer `TMPDIR`
 hang the worker, so `trex prepare` refuses longer values
@@ -156,11 +141,7 @@ Then set `tool_weights_root=<W>`, `af2_params_dir=<W>/af2`, `mpnn_weights_dir=<W
 Use one checkpoint directory: upstream startup looks for the three Protenix checkpoints next to
 `pxdesign_v0.1.0.pt` (in `--load_checkpoint_dir`) and downloads any that are missing. It
 likewise downloads the three CCD files into `ccd_dir` (`PROTENIX_DATA_ROOT_DIR`) when they are
-absent. Expected sizes: `pxdesign_v0.1.0.pt` 556,554,618 B, `protenix_base_default_v0.5.0.pt`
-1,474,265,486 B, `protenix_mini_default_v0.5.0.pt` 537,049,294 B,
-`protenix_mini_tmpl_v0.5.0.pt` 537,487,513 B, `components.v20240608.cif` 427,767,290 B,
-`components.v20240608.cif.rdkit_mol.pkl` 125,903,802 B, `clusters-by-entity-40.txt`
-21,699,572 B, the AF2 archive 5,587,968,000 B. The AF2 files can be checked against the SHA256
+absent. The AF2 files can be checked against the SHA256
 values T-REX records (from the T-REX checkout):
 
 ```bash
@@ -169,7 +150,7 @@ jq -r '.files[] | "\(.sha256)  \(.path)"' config/reproducibility/af2_parameters_
 ```
 
 `vanilla_model_weights/v_48_020.pt` at that ProteinMPNN commit has SHA256
-`c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd` (6,681,301 B).
+`c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd`.
 
 Licences: AlphaFold2 parameters CC BY 4.0 (DeepMind); ProteinMPNN MIT; PXDesign is Apache 2.0
 and Protenix states Apache 2.0 for its code and model parameters. Check the upstream licences
@@ -180,8 +161,7 @@ before use.
 Each launch writes `pxdesign_input.yaml`, `pxdesign_input_metadata.json`,
 `native_pipeline.log` and the native tree under `native/` (ranked table
 `native/design_outputs/trex_design/summary.csv`). Each ranked output within `return_topk`
-yields `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<iiii>.json` (only the
-completion marker is zero-padded to four digits, for example `completed_0000.json`).
+yields `complex_<i>.pdb`, `assessment_<i>.json` and `completed_<iiii>.json`.
 
 Native metrics are prefixed `pxdesign_`: `af2_iptm`, `af2_ipAE`, `af2_plddt`,
 `af2_complex_pred_design_rmsd`, `ptx_iptm`, `ptx_iptm_binder`, `ptx_plddt`, `ptx_ptm_binder`,

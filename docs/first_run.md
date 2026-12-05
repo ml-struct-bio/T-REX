@@ -71,24 +71,10 @@ trex prepare --config "$STUDY_DIR/campaign.yaml" \
   --account YOUR_SLURM_ACCOUNT --partition YOUR_GPU_PARTITION --gpu-type h100
 ```
 
-`trex campaign profile` prints the target identity (target ID, structure and
-context hashes). It writes nothing for a YAML without a `variant` section. With
-one that derives a definition (`target_goals`, or `su_only` while the YAML enables
-a goal optimizer), it writes the derived definition files next to the YAML, as
-`trex prepare` does (see [goals](goals.md)). `trex prepare` copies the checkout into
-`$RUN_DIR/source`, checks the target files and method contracts, records the
-executables it will use, writes the run directory and verifies it with the copied
-code. It prints `"status": "prepared"` and exits 0 when the run directory is
-complete. If a check fails before the run directory exists (for example a missing
-file, uncommitted changes in the checkout, or `--runs-root` different from
-`run.archive_root`), prepare prints the reason and creates nothing; a later failure
-writes the reasons to `$RUN_DIR/prepare_report.json`. Prepare never reuses a run
-directory: after a failure, fix the cause and prepare again with a new `RUN_ID`, or
-delete the failed run directory first. Backend and model availability are checked
-when the job starts. Prepare records the exact Claude Code executable; if it changes
-or is removed before the job starts, the job stops at launch and you prepare a new
-run. `launch.sbatch` always requests `--gres=gpu:<type>:<count>`; set `--gpu-type` to
-your cluster's GPU type name. `--provider-max-attempts` caps the number of LLM calls.
+`trex campaign profile` prints the target identity. `trex prepare` writes and checks the
+run directory and prints `"status": "prepared"`; if it fails, fix the cause and use a new
+`RUN_ID` ([details](running.md#trex-prepare)). `launch.sbatch` always requests
+`--gres=gpu:<type>:<count>`; set `--gpu-type` to your cluster's GPU type name. `--provider-max-attempts` caps the number of LLM calls.
 
 **4. Launch.**
 

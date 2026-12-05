@@ -32,27 +32,19 @@ demo-output/
 ```
 
 [Expected checks](expected_outputs/checks.json): two result records, one fixture
-meeting qualification cutoffs, one decision-trace entry and one exported PDB.
-The unqualified fixture is excluded from the export. The CSV contains result IDs,
+meeting the strict-success cutoffs, one decision-trace entry and one exported PDB.
+The other fixture is excluded from the export. The CSV contains result IDs,
 measurements, ranking and source/destination paths. Absolute artifact paths are
 created for your chosen output directory.
 
 Validation succeeds with warnings about unperformed clustering and absent
 production provenance. They remain visible in `analysis/validate.json`.
-No provenance is fabricated for an experiment that did not occur.
 
 Foldseek status is `not_run`; throughput is null. The raw archive's integer
 `run_su_count=0` is an uncomputed fixture placeholder, **not a measured SU count**.
-The export uses `--no-dedup` to demonstrate qualification/ranking/file copying
-without clustering binaries. Its bin annotations do not establish structural
+The export uses `--no-dedup` to demonstrate the strict-success check, ranking and file
+copying without clustering binaries. Its bin annotations do not establish structural
 uniqueness. For real data, follow the [analysis guide](../../docs/outputs-and-analysis.md).
-
-The archive records its observation profile, `native_af2`, as `observation_profile`
-in `archive/tranche_controller_config.json`, where a campaign records its own. The
-export reads the profile from the archive, never from the shell
-`TREX_CANONICAL_OBSERVATION_PROFILE`, and filters the synthetic measurement records
-as native AF2 scores. A campaign records one of its canonical profiles together with
-its evaluation policy; this file holds only the profile.
 
 For a separate export of the same fixture:
 

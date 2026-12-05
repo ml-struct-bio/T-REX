@@ -42,26 +42,17 @@ default strict-success cutoffs. The main changes:
   BindCraft2, RFD4-Proteina, PXDesign and ESMFold2-design as generators, plus ProteinMPNN
   redesign and canonical AF2 evaluation. RFdiffusion3, GuideFlip and Protenix are optional
   plugins outside the default pool: install the plugin and add its family to
-  `run.enabled_families` ([plugins](docs/plugins.md)). BindCraft (v1) and BoltzGen are removed.
-- **The LLMs control the jobs.** Design jobs start only on the Supervisor's approval,
-  under a GPU-hour lease it can extend or stop; a failed decision starts no new work.
-  Decisions run in the background, so results keep arriving and approved jobs keep
-  running while the LLMs think.
-- **New setups come from the Planner's hypotheses.** No fixed warm-start jobs or
-  rule-based fallback. The Supervisor labels each start as rescue, explore or exploit
-  (R/E/X) and ranks all candidates in one list, with no per-mode quotas.
+  `run.enabled_families` ([plugins](docs/plugins.md)). BindCraft (v1) and BoltzGen are not
+  included.
+- **The LLMs control the jobs.** New design setups start only on the Supervisor's approval,
+  under a GPU-hour lease it can extend or stop; the controller may also re-run a setup
+  that just produced a new SU. A failed decision approves nothing new.
 - **Idle GPUs stay busy.** While the LLMs think, a free GPU runs queued evaluations and
   approved jobs; if nothing is queued, it runs a copy of a setup that just produced a new SU.
-- **Evaluation.** Strict success comes from one AF2 evaluation per design: canonical AF2,
-  or, by default, Complexa's own AF2 check for Complexa designs.
 - **Prepared runs and a final readout.** `trex prepare` freezes the inputs and a copy of
-  the source into a run directory; `trex readout` writes the final SU to `final_su.json`;
-  the exact LLM inputs are saved in the archive.
-- **LLM choice.** Claude Opus 5 or Sonnet 5.5 through Claude Code (no LLM GPU), or a local
-  Qwen3.6-27B-FP8.
+  the source into a run directory; `trex readout` writes the final SU to `final_su.json`.
 
-v1.0.0 campaign files and commands do not run unchanged. All changes and how to upgrade:
-[what's new in 1.1.0](docs/whats_new_1.1.0.md).
+All changes: [what's new in 1.1.0](docs/whats_new_1.1.0.md).
 
 ## Installation
 
@@ -93,14 +84,10 @@ uv run --locked --python 3.12.13 trex setup \
   --asset-root "$(cd .. && pwd)/T-REX-assets"
 ```
 
-It checks out the pinned backend sources, downloads the Complexa, AF2 and ProteinMPNN
-weights and the seven benchmark target structures from their pinned
-upstream sources and verifies every file's SHA256, links the weights, creates the
-controller environment `.venv-serving` and the Complexa/AF2/ProteinMPNN environment,
-builds Foldseek and MMseqs2, writes `installation.env` (the backend paths) and, last,
-applies the reviewed Complexa runtime overlay. `--with-qwen` adds the Qwen3.6-27B-FP8
-snapshot. An interrupted setup can be rerun. Details, cache locations
-and a manual installation: [installation](docs/installation.md), [assets](docs/assets.md).
+It downloads and verifies the pinned backends, weights and benchmark targets, builds the
+environments and Foldseek/MMseqs2, and writes `installation.env`. `--with-qwen` adds the
+Qwen model. An interrupted setup can be rerun; details:
+[installation](docs/installation.md), [assets](docs/assets.md).
 
 **3. Activate the controller environment and check the installation** (no GPU, no
 LLM call; it ends with `Preflight passed.`):
@@ -126,21 +113,9 @@ packages under `plugins/`; install the ones you use into the controller environm
 | `qwen_32k` | Local Qwen3.6-27B-FP8, thinking on | vLLM serving environment, weights, one GPU |
 | `qwen_32k_nothink` | Local Qwen3.6-27B-FP8, thinking off (Planner temperature 0.2, Supervisor 0.0); the recommended Qwen profile | as above |
 
-**Claude Code.** Install Claude Code 2.1.284 or later
-([official instructions](https://code.claude.com/docs/en/setup)), run
-`claude auth login` with your Claude subscription and check `claude auth status`.
-The login must be usable on the compute nodes. Set `run.llm_gpu: null`: every
-allocated GPU is then a worker. Details, proxies and the token file:
-[Claude Code CLI](docs/claude-cli.md).
-
-**Local Qwen.** The run starts a vLLM server on one GPU of the same allocation that is
-not a worker. Merge [qwen.fields.yaml](examples/publication_campaign/qwen.fields.yaml)
-into your campaign and point it at the serving GPU, the `.venv-serving` interpreter,
-the Qwen snapshot and a free local port. The serving GPU is not counted in the SU per
-GPU-hour denominator. Details: [LLM access](docs/llm_access.md).
-
-API-key routing (Anthropic API, Bedrock, Vertex, OpenAI or Gemini keys) is not
-supported.
+For Claude, run `claude auth login` and set `run.llm_gpu: null`; for Qwen, merge
+[qwen.fields.yaml](examples/publication_campaign/qwen.fields.yaml) into your campaign.
+Details: [LLM access](docs/llm_access.md).
 
 ## Configuration
 
@@ -267,38 +242,17 @@ What the messages mean and how to stop a run: [monitor and stop](docs/running.md
 
 ### Final SU: `final_su.json`
 
-After the job ends, `trex readout --run "$RUN_DIR"` reclusters every strict success
-of the archive on CPU with the Foldseek binary bound at preparation and writes
-`$RUN_DIR/final_su.json`. It exits 0 only for status `final_at_cutoff`.
-
-| Field | Meaning |
-|---|---|
-| `status` | `final_at_cutoff`, `provisional_cutoff`, `clustering_incomplete` or `unknown` (below) |
-| `su` | **Headline SU**: number of Foldseek clusters of strict successes at `objective_tm` |
-| `objective_tm` | The run's SU TM-score threshold (`policy.foldseek_su_tm_score`) |
-| `run_su_per_allocated_worker_gpu_h_total` | **Headline rate**: `su` / `allocated_worker_gpu_h_total` |
-| `allocated_worker_gpu_h_total` | Denominator in worker GPU-hours ([definition](docs/definitions.md#gpu-hour-denominator)) |
-| `by_tm` | SU at TM 0.5, 0.6 and 0.8 (sensitivity sweep), with clustering status and coverage |
-| `strict_canonical_L_rows` | Number of strict successes clustered |
-| `denominator` | Elapsed wall hours, worker GPU count and their source |
-| `last_live_tick` | Last SU count the controller saw during the run |
-
-| `status` | Meaning |
-|---|---|
-| `final_at_cutoff` | The allocation closed with no evaluation or decision still running, and the archive is unchanged since. Admitted evaluations that never started are left out as unmeasured, not as failures |
-| `provisional_cutoff` | The cutoff record is missing (for example after `scancel`), not closed, or the archive changed after it; the count may change |
-| `clustering_incomplete` | No count: the Foldseek pass at `objective_tm` failed or did not cover every strict success (see `by_tm`) |
-| `unknown` | No count (see `unknown_reasons`) |
-
+After the job ends, `trex readout --run "$RUN_DIR"` writes `$RUN_DIR/final_su.json`.
 Use `su` and `run_su_per_allocated_worker_gpu_h_total` from a `final_at_cutoff`
-readout as the result of a run. `trex status` and `trex-analyze summary` show the
-live value during the run.
+readout as the result of a run.
 
-A design is a **strict success** when its AF2 evaluation passes `pLDDT` ≥ 90,
-`iPAE` ≤ 7/31 and `binder_scRMSD` < 1.5 Å. **SU** is the number of
-Foldseek clusters of a run's strict successes (binder chain, TM-score 0.6), and the
-denominator is the allocated worker GPU-hours. Full definitions:
-[definitions](docs/definitions.md).
+- `final_at_cutoff`: the allocation closed with no evaluation or decision still running; the count is final.
+- `provisional_cutoff`: the cutoff record is missing, not closed, or the archive changed after it; the count may change.
+- `clustering_incomplete`: no count; the Foldseek pass failed or did not cover every strict success.
+- `unknown`: no count (see `unknown_reasons`).
+
+All fields: [final SU readout](docs/outputs-and-analysis.md#final-su-readout). Strict
+success and SU: [definitions](docs/definitions.md).
 
 **Structures.** `trex export "$RUN_DIR" --n 100 --foldseek-binary /path/to/foldseek
 --mmseqs-binary /path/to/mmseqs` writes the top-ranked strict successes with a
@@ -347,7 +301,7 @@ Every command, including certification, campaign inspection and target tools:
 | [Reproducibility](docs/reproducibility.md) | Run identity, software pins and validation scope |
 | [Citations](docs/citations.md) | Official sources and research references of the tools |
 | [Third-party tools and licences](docs/third_party.md) | Licences and modified upstream files |
-| [What's new in 1.1.0](docs/whats_new_1.1.0.md) | Full change list and upgrading from v1.0.0 |
+| [What's new in 1.1.0](docs/whats_new_1.1.0.md) | Full change list |
 | [CD45 campaign example](examples/publication_campaign/README.md) | Example files, Qwen fields, full method pool, optional observations |
 | [Analysis demo](examples/analysis_demo/README.md) | Synthetic CPU-only archive |
 

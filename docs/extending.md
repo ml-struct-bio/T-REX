@@ -14,8 +14,9 @@ trex-backend init --package --family my_method \
 # fill in method.json and adapter.py, commit, then:
 uv pip install --python "$(command -v python)" -e plugins/trex-my-method
 trex-backend list | grep my_method
-# add my_method to run.enabled_families, and its execution contract and native
-# runtime entry (methods_runtime) to the runtime registry
+# add my_method to run.enabled_families and its execution contract to the runtime
+# registry; the registry must also reference a methods_runtime file
+# ({"methods": {}} if your plugin reads none)
 ```
 
 **Secondary goals.** The objective stays SU per worker GPU-hour; goals such as

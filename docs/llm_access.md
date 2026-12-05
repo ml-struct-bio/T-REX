@@ -35,5 +35,4 @@ is not counted in the SU per GPU-hour denominator; report it separately.
 `qwen.fields.yaml` also sets three workers, one serving GPU and 12 hours. For a
 smaller run keep the GPU indices consecutive, for example `run.worker_gpus: ['0']`,
 `run.llm_gpu: '1'`, `llm.server.gpu: '1'` and `run.charged_worker_gpus: 1`. The first
-server start builds GPU kernels with `nvcc`: if `nvcc` is not on the compute nodes'
-default `PATH`, add `CUDA_HOME=<CUDA toolkit directory>` to your installation profile.
+server start needs `nvcc` ([installation](installation.md#controller-and-serving-environment)).

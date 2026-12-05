@@ -15,13 +15,8 @@ memory:
   target_context_path: target.context.json
 ```
 
-Relative paths resolve next to the YAML file. Keep the `execution` profile values
-of the example (`campaign_goal_profile: structural_campaign`,
-`information_profile: structural_task_aware`,
-`canonical_observation_profile: canonical_af2_structural`,
-`planner_card_profile: hypothesis_cards`, `controller_policy: llm_adaptive`,
-`evaluation_policy: sequence_evaluation_batches`,
-`structural_diversity_profile: tm_score_0_6`, `context_preset: goals`). Choose
+Relative paths resolve next to the YAML file. Keep the `execution` and `policy` values of
+the example ([configuration](configuration.md)). Choose
 the chains, domain, conformation and hotspots before preparing a run; T-REX does not
 decide whether a construct is a suitable design target.
 
@@ -48,10 +43,10 @@ and no insertion codes. A different crop of the same protein is a different inpu
 ```
 
 `target_id` names the target in all records. `chain_ids` lists the target chains in
-the PDB. Each hotspot is a chain ID followed by a residue number (and optional
-insertion code) that exists in the structure; prepare rejects hotspots that do not
-map. Methods that cannot honour a constraint (for example forbidden surfaces) are
-reported unavailable for the target instead of ignoring it.
+the PDB. Each hotspot is a chain ID followed by a residue number that exists in the
+structure; prepare rejects hotspots that do not map. Methods that cannot honour a
+constraint (for example forbidden surfaces) are reported unavailable for the target
+instead of ignoring it. Leave the other fields as in the example.
 
 ## Residue map (`target_residue_map.tsv`)
 
@@ -106,15 +101,9 @@ reference positions that disagree with the target context.
   in `chain_ids` order; `sequence` is then the reference chain). Heterogeneous
   chains also require `canonical_positions_by_chain`.
 - `objectives.secondary_goals` must be present: `[]` for an SU-only campaign, or a
-  list of goals ([optional goals](../examples/publication_campaign/README.md#optional-goals-and-tools)).
-- `claims` (at most 12) are short background statements shown to both LLMs. Each
-  has a unique `id`, a `scope` (`reference`, `hypothesis`, `specification`,
-  `published_reference`, `official_specification`, `model_scope` or
-  `campaign_configuration`) and `text` (at most 1000 characters). Optional
-  `source_ids` (one ID or a list) refer to entries of `sources` (at most 12, each
-  with an `https://` URL). Optional `goal_ids` show a claim only while one of those
-  goals is active. Measured binder results belong in the archive, not in claims.
-- The file may be at most 24 KiB, and the view rendered for the LLMs at most 8 KiB.
+  list of goals ([secondary goals](goals.md#secondary-goals)).
+- `claims` are short background statements for both LLMs; see
+  [goals](goals.md#target-context-claims-and-goal_ids).
 
 ## Target MSAs (PXDesign and optional predictors)
 

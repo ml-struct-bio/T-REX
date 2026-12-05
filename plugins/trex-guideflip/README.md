@@ -28,15 +28,14 @@ The native runtime is an operator-owned JSON file with a `methods.guideflip` ent
   files must be in `assets`).
 - Optional `jax_memory_fraction` (0.1–0.95, default 0.9), passed as `XLA_CLIENT_MEM_FRACTION`.
 - With `trex prepare --certify`: `gpu_qualification`, plus `guideflip_profile_qualifications` with
-  a passed receipt for every objective profile. Certified runs cannot use `af2_esmfold2_v1`: it
-  then requires `execution.require_esmfold2: true`, which campaigns reject.
+  a passed receipt for every objective profile. `af2_esmfold2_v1` cannot be used with `--certify`.
 
 ### Weights
 
 T-REX does not redistribute weights; download them from upstream
 ([ykiiiiii/GuideFlip](https://github.com/ykiiiiii/GuideFlip)).
 
-- ADFlip prior: shipped in the repository as `adflip/adflip_inference.pt` (15,983,280 B), so
+- ADFlip prior: shipped in the repository as `adflip/adflip_inference.pt`, so
   the pinned checkout already contains it.
 - AF2 parameters: the upstream installer downloads the DeepMind release
   `alphafold_params_2022-12-06.tar` and extracts its ten `params_model_{1..5}_multimer_v3.npz`
@@ -69,16 +68,7 @@ values for the `af3` entry.
 
 GuideFlip and ADFlip are MIT; the AlphaFold2 parameters are CC BY 4.0 (DeepMind).
 
-For a prepared run, list this file in the runtime registry as
-`"methods_runtime": {"path": "<absolute path>", "sha256": "<SHA256>"}`
-([runtime registry](../../docs/running.md#runtime-registry)). `trex prepare` copies it into the
-run and sets `TREX_METHODS_RUNTIME` to the copy; it rejects an installation profile that sets
-`TREX_METHODS_RUNTIME`. For standalone checks such as `trex-backend validate` or
-`trex-methods check`, export `TREX_METHODS_RUNTIME` with the file's path in the shell.
-
-To be selected by `trex prepare`, the family also needs an execution contract,
-`methods.guideflip.execution_contract`, in the runtime registry. The contract may narrow the
-parameter ranges listed below; the LLMs can only choose values inside the contract's ranges.
+Runtime file: `methods.guideflip`; see [plugins](../../docs/plugins.md).
 
 ## Inputs and parameters
 
@@ -96,8 +86,7 @@ parameter ranges listed below; the LLMs can only choose values inside the contra
 A design is published only after every validator of the selected protocol completed. The native
 tree is kept under `native/` (`design/`, `filter/<validator>/`). Per design: the first model of the
 five-model native AF2 ensemble as `guideflip_af2_first_<i>.pdb`, `complex_<i>.pdb`,
-`assessment_<i>.json` and `completed_<iiii>.json` (only the completion marker is zero-padded
-to four digits, for example `completed_0000.json`). Metrics are
+`assessment_<i>.json` and `completed_<iiii>.json`. Metrics are
 five-model means from the native AF2 validation: `guideflip_interface_ptm`,
 `guideflip_binder_plddt`, `guideflip_ipae_min` and `guideflip_irmsd`.
 

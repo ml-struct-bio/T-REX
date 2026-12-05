@@ -10,8 +10,8 @@ TREX_RUN_ARCHIVE="$RUN_DIR/archive"
 The archive contains the JSONL records; the run directory also contains the frozen
 source, inputs and controller logs ([run directory](running.md#run-directory)).
 Most JSON documents name their format in `schema`. `trex-analyze schema --json`
-describes the archive streams; [file formats](file_formats.md) explains selected
-record fields.
+describes every archive stream and its fields; [file formats](file_formats.md) explains
+selected record fields.
 
 ## Files to inspect
 
@@ -22,7 +22,7 @@ record fields.
 | `hypothesis_cards.jsonl` | `HypothesisCard` proposals (one record per card) |
 | `action_candidates.jsonl` | Concrete candidates, parent links, configuration deltas and build checks |
 | `supervisor_decisions.jsonl` | Ranked candidate IDs, typed actions and selection context |
-| `llm_call_records.jsonl` | Prompt hashes, model IDs, token use, latency and validation/fallback status; not complete prompt text |
+| `llm_call_records.jsonl` | Prompt hashes, model IDs, token use, latency and validation/fallback status (not complete prompt text); `provider_usage` holds the CLI version, resolved model, session IDs, retries, cache tokens and API-equivalent cost estimates |
 | `launch_decisions.jsonl` | Queue-admission intent and rejection reasons |
 | `dispatch_records.jsonl` | Actual starts, temporary deferrals and failures, linked to candidate and launch IDs |
 | `panel_selections.jsonl` | Nominated designs and panel checks, when emitted |
@@ -31,16 +31,14 @@ record fields.
 | `controller_checkpoint.json` | State used for resume |
 | `worker_outputs/` | Per-execution logs, progress, receipts and backend outputs; new Complexa native structures and score tables live in each worker's `inference/` directory |
 | `complexa_artifacts/` | Checksummed preserved Complexa structures; result records retain native-source paths |
-| `llm_call_records.jsonl` → `provider_usage` | CLI version, resolved model, session IDs, retries, cache tokens and API-equivalent cost estimates |
 | `llm_inputs/` | Exact saved role messages referenced by hash from call records, including supplied context and dependency re-decision rounds |
-| `sequence_tranches.json` | Latest canonical evaluation obligations and `advisory_observations` (queued/running/complete/incomplete), attempts and receipt paths |
+| `sequence_tranches.json` | Latest canonical evaluation obligations and `advisory_observations` (queued/running/held/pending_cpu_receipt/complete/incomplete), attempts and receipt paths |
 | `provider_budget.json` | Reported provider costs, spending allowance and reserved/unresolved attempts; local serving has a separate GPU cost |
 
 JSONL streams append records without overwriting earlier lines. Checkpoints and
 cache files instead describe the latest state and can be replaced. A stream is
 created on its first append; its absence is not by itself a failed run. Use the analysis
-commands for joined views; `trex-analyze schema --json` describes every stream
-and its fields without requiring a separate schema document.
+commands for joined views.
 
 ## CD45 record examples and joins
 
@@ -87,7 +85,7 @@ several `ResultRecord` objects, and a failed job can retain cost with no metrics
 In this canonical AF2 example, `iPAE: 0.20` is normalized by 31 and corresponds
 to 6.2 Å. `binder_scRMSD` is already in Å.
 
-Here `strict_count` counts qualified designs and `run_su_count` counts qualified
+Here `strict_count` counts strict successes and `run_su_count` counts their
 structural clusters. The latter requires actual successful clustering; passing
 the three metric cutoffs alone does not establish novelty. Missing measurements
 remain missing. `recorded_gpu_h_total` aggregates recorded job costs, while
@@ -159,47 +157,12 @@ another name uses sibling `<archive-name>-reports/`. An explicit destination mus
 be fresh and outside the archive. Use `--tick` for a recorded decision. This needs
 no model call, GPU inference or archive changes.
 
-The execution file table links recorded dispatches to outputs, logs, progress,
-receipts, retained checkpoints and result artifacts. Results join through exact
-worker keys; repeated executions of the same candidate are not interchangeable.
-A missing selection reference is distinct from independently recorded worker
-results. Unassigned results remain visible. File references distinguish absent
-files, unrecorded paths and unresolved identities. File presence proves no success.
-Recorded hashes are displayed without rehashing every native artifact. Links are
-relative to the report and require filesystem access to the referenced files.
-Reports are captured views, not continuously updated transactional dashboards.
+The report links each dispatch to its logs and outputs; links need access to the original files.
 
 ### Inspect optional observations
 
-Fast/Full/Boltz-2/Protenix observations are separate from canonical AF2 obligations.
-Inspect the existing ledger from any controller/reader Python environment:
-
-```bash
-python - "$TREX_RUN_ARCHIVE/sequence_tranches.json" <<'PY'
-import json, sys
-from pathlib import Path
-state = json.loads(Path(sys.argv[1]).read_text())
-for oid, obs in state.get('advisory_observations', {}).items():
-    print(oid, obs['protocol_id'], obs['frozen_input'].get('sample_models'),
-          obs['status'], 'failure:', obs.get('failure_reason'),
-          'receipt:', obs.get('receipt'))
-PY
-```
-
-`queued` and `running` have no completed result yet. `complete` supplies a
-receipt path/hash; inspect that JSON for the native confidence and pose/contact
-diagnostics. `incomplete` retains the attempt/failure reason rather than a fabricated
-score. Campaigns run no automatic observations by default; configured Fast, Full,
-Mini, Protenix and Boltz-2 samples are optional requests of the LLM. A campaign that
-opts in to `execution.automatic_observation` (for example Fast seed 0 plus
-Protenix-v2 seed 101 for a representative of each new SU cluster) is bounded by its
-numeric cap, the whole campaign budget and deadline, and exact-work reuse.
-
-Protenix retains all five native poses for one model/seed ensemble; this is one
-molecule observation, not five canonical successes. Scores retain the predictor's
-native definitions and scopes; AF2 cutoffs do not apply to them. Preserve the
-ledger-linked receipt files and their referenced structures when archiving or
-sharing results.
+ESMFold2, Protenix and Boltz-2 predictions are optional advisory measurements; they never
+count toward strict success or SU.
 
 ## Export ranked structures and measurements
 
@@ -211,20 +174,13 @@ trex export "$RUN_DIR" --n 100 \
 ```
 
 The export is written beside the archive (default `<archive>_best100_export/`)
-and contains `manifest.csv`, `manifest.json` and copied structures in `pdbs/`.
-It ranks every strict success by a strict-margin score (`production_quality`)
-and keeps the top N, so near-duplicate structures can appear. The manifest
-columns are listed below;
-`iptm` is the canonical AF2 ipTM, while `ipTM` comes from the older AF2 refold
-scoring path. The export contains up to 100 designs that pass the campaign's
-canonical SU rule with accessible structures; it may contain structural
-duplicates, and its distinct structure count is reported only from a successful
-Foldseek pass (at the run's recorded SU TM). It does not produce a FASTA file. Use
-a new output directory for another export, or `--overwrite`. The AF2 input SHA-256
-and seed columns come from the verified report linked by the result; unavailable
-or unverifiable values are recorded as unknown. The standalone `trex-export`
-command (`--archive-root`, `--target-id`) accepts the same settings plus
-`--su-tm-score`, `--sequence-identity` and `--sequence-coverage`.
+and contains `manifest.csv`, `manifest.json` and copied structures in `pdbs/`. It ranks
+every strict success by a strict-margin score (`production_quality`) and keeps up to N
+strict successes (`--n`, default 100) with accessible structures, so near-duplicate
+structures can appear; its distinct structure count is reported only from a successful
+Foldseek pass (at the run's recorded SU TM). It does not produce a FASTA file. The
+standalone `trex-export` command (`--archive-root`, `--target-id`) accepts the same
+settings plus `--su-tm-score`, `--sequence-identity` and `--sequence-coverage`.
 
 Manifest columns:
 
@@ -239,10 +195,11 @@ Manifest columns:
 | `ipTM`, `min_ipae`, `avg_ipsae`, `interface_contact_loss` | Additional values when recorded; `ipTM` comes from the older AF2 refold scoring path, not from the canonical evaluation |
 | `structure_bin`, `strict_sequence_cluster_id` | Foldseek structure cluster and MMseqs2 sequence cluster (only from a successful clustering pass) |
 | `binder_chain`, `target_chains`, `output_chain_identity` | Chain roles in the exported structure |
-| `campaign_scoring_protocol`, `scoring_protocol_id`, `scoring_protocol_status`, `scoring_protocol_sha256`, `scoring_input_sha256`, `scoring_seed` | Evaluation provenance |
+| `campaign_scoring_protocol`, `scoring_protocol_id`, `scoring_protocol_status`, `scoring_protocol_sha256`, `scoring_input_sha256`, `scoring_seed` | Evaluation provenance; the input SHA-256 and seed come from the verified report linked by the result, and unavailable or unverifiable values are recorded as unknown |
 | `src_pdb`, `dst_pdb` | Source structure and exported copy |
 
-`--no-dedup` skips clustering; `--out-dir` and `--overwrite` control the destination.
+`--no-dedup` skips clustering; `--out-dir` and `--overwrite` control the destination (use a
+new output directory for another export, or `--overwrite`).
 
 Structure lookup uses the exact file recorded by the result. A missing file is unavailable for structure-dependent work. Directory contents do not supply a replacement for it.
 
@@ -270,16 +227,44 @@ It recomputes clustering and returns panel-selection JSON; it does not copy
 structures. Its 0.80 whole-archive collapse setting is separate from the 0.60 SU
 threshold. Neither a limited panel nor a best-N export is the campaign SU count.
 
+## Final SU readout
+
+After the job ends, `trex readout --run "$RUN_DIR"` reclusters every strict success
+of the archive on CPU with the Foldseek binary bound at preparation and writes
+`$RUN_DIR/final_su.json`. It exits 0 only for status `final_at_cutoff`.
+
+| Field | Meaning |
+|---|---|
+| `status` | `final_at_cutoff`, `provisional_cutoff`, `clustering_incomplete` or `unknown` (below) |
+| `su` | **Headline SU**: number of Foldseek clusters of strict successes at `objective_tm` |
+| `objective_tm` | The run's SU TM-score threshold (`policy.foldseek_su_tm_score`) |
+| `run_su_per_allocated_worker_gpu_h_total` | **Headline rate**: `su` / `allocated_worker_gpu_h_total` |
+| `allocated_worker_gpu_h_total` | Denominator in worker GPU-hours ([definition](definitions.md#gpu-hour-denominator)) |
+| `by_tm` | SU at TM 0.5, 0.6 and 0.8 (sensitivity sweep), with clustering status and coverage |
+| `strict_canonical_L_rows` | Number of strict successes clustered |
+| `denominator` | Elapsed wall hours, worker GPU count and their source |
+| `last_live_tick` | Last SU count the controller saw during the run |
+
+| `status` | Meaning |
+|---|---|
+| `final_at_cutoff` | The allocation closed with no evaluation or decision still running, and the archive is unchanged since. Admitted evaluations that never started are left out as unmeasured, not as failures |
+| `provisional_cutoff` | The cutoff record is missing (for example after `scancel`), not closed, or the archive changed after it; the count may change |
+| `clustering_incomplete` | No count: the Foldseek pass at `objective_tm` failed or did not cover every strict success (see `by_tm`) |
+| `unknown` | No count (see `unknown_reasons`) |
+
+Use `su` and `run_su_per_allocated_worker_gpu_h_total` from a `final_at_cutoff`
+readout as the result of a run. `trex status` and `trex-analyze summary` show the
+live value during the run.
+
 ## Interpret the results
 
-A qualified design passes all three required measurements; an SU is a
-structurally distinct qualified design under binder-chain Foldseek clustering.
+A strict success passes all three required measurements; an SU is a
+structurally distinct strict success under binder-chain Foldseek clustering.
 Missing measurements are not measured failures or zeros.
 `trex-analyze summary` reads the latest recorded evidence; it does not rerun
-qualification or clustering over every archived result. Its throughput uses
-measured worker-wall GPU-hours. The reported campaign SU is `$RUN_DIR/final_su.json`,
-written by `trex readout --run "$RUN_DIR"` ([fields](../README.md#final-su-final_sujson)).
-Check for `final_at_cutoff` before using the count as final.
+the strict-success check or clustering over every archived result. Its throughput uses
+measured worker-wall GPU-hours. The reported campaign SU is `$RUN_DIR/final_su.json`
+([final SU readout](#final-su-readout)).
 
 In summary JSON, `llm_usage.calls` counts parsed archive records, which can
 include skipped decisions and deterministic guard records. It is not an API

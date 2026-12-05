@@ -1,19 +1,13 @@
 # Claude Code CLI operation
 
-Planner and Supervisor run through noninteractive Claude Code (`claude --print`).
-The deterministic controller owns evidence, validation, tool execution, worker
-admission, feedback and archive state. A bounded repair or re-invocation may
-correct malformed role output; it does not invent scientific choices.
+The Planner and Supervisor are text-only calls to `claude --print`; T-REX runs no model tools.
 
 ## Installation and authentication
 
 1. Install Claude Code 2.1.284 or later using the official instructions:
    https://code.claude.com/docs/en/setup
 2. Run `claude auth login`, choose your Claude subscription, and check it with
-   `claude auth status`. T-REX calls the CLI with subscription credentials only:
-   API-key, Bedrock, Vertex and Foundry routing are not accepted, and the runner
-   removes `ANTHROPIC_*` and other provider override variables from the CLI
-   environment.
+   `claude auth status`.
 3. In the campaign YAML select `llm.profile: opus5_32k_medium` or
    `sonnet55_32k_medium` and `run.llm_gpu: null`. Set `TREX_CLAUDE_BINARY` in the
    installation profile to the output of `command -v claude`. `trex prepare` resolves
@@ -54,16 +48,8 @@ Claude service.
   (default `~/.config/trex/claude-oauth-token`, mode 600); then set
   `TREX_CLAUDE_TOKEN_FILE` to that file's path in the installation profile. The
   token value itself is never exported to workers.
-- **Which process sees credentials.** Slurm forwards the submitting shell's
-  environment to the job by default (`--export=ALL`), so a credential variable set
-  there (for example `CLAUDE_CODE_OAUTH_TOKEN` or an `ANTHROPIC_*` key) reaches the
-  controller. The controller passes none on: every worker and third-party process
-  (native backends, plugins, observations, the local vLLM server) runs with the
-  controller's environment minus every `CLAUDE_*`, `ANTHROPIC_*`, `*_TOKEN` and
-  `*_KEY` variable (`trex/backends/process_management.py`). The Claude CLI call keeps
-  `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CONFIG_DIR`, drops every other `ANTHROPIC_*`
-  and `CLAUDE_*` variable, and re-reads the token file at every call. Prefer the token
-  file to an exported token, and keep unrelated secrets out of the submitting shell.
+- **Which process sees credentials.** Workers never receive `CLAUDE_*`, `ANTHROPIC_*`,
+  `*_TOKEN` or `*_KEY` variables. Prefer the token file to an exported token.
 - **Network.** If compute nodes reach the internet only through an environment
   module, set `TREX_CLAUDE_PROXY_MODULE=<module>` in the installation profile;
   `launch.sbatch` loads it before the controller starts. Do not load it on a login
@@ -104,23 +90,7 @@ with `--min-ok 1`, every call to parse; skipped and reused decisions are not cal
 
 ## Isolation and records
 
-Every call uses a temporary working directory, a system-prompt file and stdin for
-the user prompt. Safe mode, empty tool and MCP lists, disabled skills and hooks,
-noninteractive permissions and disabled session persistence prevent the model from
-executing tools. A reported tool use, internal multi-turn continuation or model
-substitution is recorded as a rejected response. Timeouts kill the whole
-subprocess group. After a permanent failure the decision starts no new work;
-approved work keeps running and planning is retried. There is no fallback to another
-model or to rule-based allocation.
-
-With thinking capture, `provider_usage.thinking_summaries` keeps the summaries the
-CLI exposes; redacted blocks are counted without storing their contents. These are
-model outputs, not a complete record of the model's computation.
-
-`provider_usage` in `llm_call_records.jsonl` includes the CLI version, binary
-path, model IDs, session IDs, attempts, cache tokens and token limits; input-token
-totals include uncached, cache-read and cache-creation input. The CLI's USD value
-is an API-equivalent estimate. Remote model weights have no local hash, so
-provenance records the provider, CLI version and model ID instead. Subscription
-identifiers and credentials are not archived. Run provenance uses schema
-`trex.run-provenance`.
+Calls run isolated (no tools, MCP, skills or session persistence); usage and CLI version
+are recorded in `llm_call_records.jsonl`. After a permanent failure the decision starts no
+new work; approved work keeps running and planning is retried. There is no fallback to
+another model or to rule-based allocation.

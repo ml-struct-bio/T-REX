@@ -22,7 +22,7 @@ A citation does not replace a license.
 | Qwen3.6-27B-FP8 | [QwenLM official GitHub organization](https://github.com/QwenLM); [exact model snapshot](https://huggingface.co/Qwen/Qwen3.6-27B-FP8/tree/ec4160bf26124fa57e6451d070ee0c459a36d5b7) | Qwen Team, *Qwen3.6-27B: Flagship-Level Coding in a 27B Dense Model* (2026). [Model release](https://qwen.ai/blog?id=qwen3.6-27b) |
 | vLLM | [vllm-project/vllm](https://github.com/vllm-project/vllm) | Kwon et al., *Efficient Memory Management for Large Language Model Serving with PagedAttention*, SOSP (2023). [Paper](https://arxiv.org/abs/2309.06180) |
 
-The processed target structures are redistributed from the pinned public
+The processed target structures are downloaded from the pinned public
 Complexa data tree; individual source URLs and hashes are in the asset manifest,
 and attribution is retained in `targets/ATTRIBUTION.txt`. Cite original structure
 depositions where applicable. Checkpoint license notices remain beside each model.

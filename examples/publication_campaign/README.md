@@ -50,7 +50,8 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 In the copied study, merge the two settings from [simple_controller.fields.yaml](simple_controller.fields.yaml)
 into `campaign.yaml`: replace `run.enabled_families` and set `execution.bindcraft2_settings_mode`.
 Install the four plugin adapters in the controller environment and configure their native runtimes.
-Supply the three `TREX_BINDCRAFT2_*` paths in the installation profile and set `METHODS_RUNTIME`
+Supply the three `TREX_BINDCRAFT2_*` paths in the installation profile
+([BindCraft2](../../plugins/trex-bindcraft2/README.md)) and set `METHODS_RUNTIME`
 to the absolute path of the operator's native runtime JSON for RFD4-Proteina, PXDesign and ESMFold2-design.
 PXDesign needs an MSA for every distinct target sequence. See [target MSAs](../../docs/new_target.md#target-msas-pxdesign-and-optional-predictors)
 and the [runtime registry format](../../docs/running.md#runtime-registry). This RFD4 contract exposes vanilla sampling.
@@ -80,47 +81,8 @@ ProteinMPNN becomes actionable when a suitable parent is available.
 
 ## Optional goals and tools
 
-The full guide is [goals and objectives](../../docs/goals.md).
-
-The example is SU-only: `objectives.secondary_goals` in `target.context.json` is `[]`.
-Secondary goals describe an additional endpoint in words. They guide the Planner and
-Supervisor but never change strict success, SU or the GPU-hour objective, and a goal
-stays unassessed until a measurement exists. A goal has `id` and `description`, and
-optionally `criteria` (declared assay requirements) and `tools` (optional methods or
-observations offered for it). List order sets priority:
-
-```json
-[
-  {
-    "id": "human_affinity",
-    "description": "Improve binding affinity against the specified human target construct"
-  }
-]
-```
-
-Either edit `objectives.secondary_goals` in your copied `target.context.json`, or keep
-the SU-only context and add a `variant` section to `campaign.yaml`; `trex prepare`
-then writes the selected definition next to the YAML (which must be outside the
-checkout):
-
-```yaml
-variant:
-  selected: target_goals            # or su_only
-  target_goals:
-    secondary_goals: goals.json     # a goal-list file relative to the YAML, or an inline list
-    # optimizers: [arcrefine, proton_pottsmpnn_redesign]
-    # diagnostics: {enabled_groups: [ph_geometry, mouse_conservation]}
-```
-
-Optimizers (ArcRefine, Proton-PottsMPNN) and target diagnostics are never enabled by
-a goal's wording; select them explicitly and give them their execution contracts and
-target inputs ([optional optimizers](../../docs/goals.md#optional-optimizers)).
-[target_goals.fields.yaml](target_goals.fields.yaml) shows the fields
-for a pH-dependence goal with Proton-PottsMPNN and an ortholog-binding goal with an
-ortholog AF2 observation; its values are illustrations, not recommendations.
-
-Background `claims` in the context are shown to both LLMs. A claim with `goal_ids`
-is shown only while one of those goals is active.
+The example is SU-only. To add secondary goals, see [goals and objectives](../../docs/goals.md);
+[target_goals.fields.yaml](target_goals.fields.yaml) shows example fields.
 
 ## Optional cross-model observations
 

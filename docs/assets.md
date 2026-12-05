@@ -102,7 +102,7 @@ python scripts/manage_assets.py build-zip --root /path/to/T-REX-assets --out T-R
 python scripts/manage_assets.py import-zip --archive T-REX-assets.zip --root ../my-assets $CORE
 ```
 
-Both commands act on all components unless `--component` selects some; add
+Each command acts on all components unless `--component` selects some; add
 `--component qwen` to include the Qwen snapshot.
 
 `import-zip` installs only manifest-declared files and rejects path traversal,

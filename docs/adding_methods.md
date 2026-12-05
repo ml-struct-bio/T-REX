@@ -329,11 +329,7 @@ def test_build_run_and_parse(tmp_path):
     assert all(set(r.metrics) == {"example_generator_fake_score"} for r in records)
 ```
 
-The controller environment that `trex setup` creates (`.venv-serving`) has no pytest
-and no pip. Add pytest with uv 0.11.1 on `PATH`,
-`uv pip install --python "$(command -v python)" 'pytest>=8.0'`, while no campaign uses
-that environment, or run this step in a separate development environment as in
-[CONTRIBUTING](../CONTRIBUTING.md#run-the-checks). Then run the test:
+Run this step in a development environment ([Tests](#tests)), not in `.venv-serving`:
 
 ```bash
 export PYTHONPATH="$PWD:$PWD/plugins/trex-example-generator/src"
@@ -505,8 +501,6 @@ in `advisory_scores`, next to the canonical AF2 results of the same designs.
 | `requires_exact_binder_length`, `length_range` | For a generator that takes one binder length per launch: `true` and the inclusive native range. The candidate builder then picks one length deterministically from the campaign seed and proposal, inside the campaign search range and this range, and the adapter receives it as `length_range == (L, L)` |
 | `qualification` | v2 only: `{"receipt_env": "TREX_<FAMILY>_QUALIFICATION"}` |
 
-The exact length is enforced at dispatch (`trex/length_policy.py`): a launch of such a method without one integer `binder_length` inside the qualified, native and campaign length domains is refused, never clipped. `trex prepare` checks only the receipt's qualified length domain; a receipt without a `binder_length` rule takes that rule from this domain.
-
 ### What the host checks
 
 `adapter_from_manifest` wraps the hooks. On each launch it records the requested and
@@ -534,10 +528,7 @@ the `runtime_identity` hook.
 
 ### Other skeletons and `NativeMethod`
 
-- `trex-backend init` without options writes one adapter module that builds a
-  `BackendAdapter` directly; `--declarative` writes `method.json` plus a hooks
-  module. Both are single directories for `TREX_BACKEND_PLUGINS` experiments;
-  `trex prepare` only loads packages under `plugins/`.
+- `--package` is the only skeleton `trex prepare` accepts.
 - `NativeMethod` (`trex.native-method.v1`; used by the ESMFold2, ESMFold2-R,
   GuideFlip, PXDesign, Protenix, RFD4-Proteina and RFdiffusion3 plugins) is a
   ready-made adapter for tools
@@ -547,15 +538,6 @@ the `runtime_identity` hook.
   `trex-methods check FAMILY` runs the preflight and
   `trex-methods prepare ...` writes an inspectable worker command without
   launching it.
-
-### Re-adding a removed built-in method
-
-A method that is no longer built in, such as BindCraft v1, can be added back the
-same way: a package under `plugins/` whose adapter wraps the upstream command line,
-an entry in `run.enabled_families` and an execution contract. The family name must
-not collide with a family that is still built in. The
-[BindCraft2 plugin](../plugins/trex-bindcraft2/README.md) is a complete adapter for
-the closest related tool.
 
 ### Tests
 

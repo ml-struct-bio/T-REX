@@ -13,7 +13,7 @@ existing installation or for troubleshooting. Software versions are recorded in
 - For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`
   and `uv` 0.11.1.
 - On the GPU nodes: an NVIDIA driver compatible with CUDA 12.8. Serving a local Qwen
-  model also needs a CUDA toolkit (`nvcc`); see [LLM access](llm_access.md).
+  model also needs a CUDA toolkit (`nvcc`; [below](#controller-and-serving-environment)).
 - Run the installer on a host with outbound network access for Git checkouts,
   package downloads and weights. A network-enabled login node can prepare the
   shared installation for the compute nodes.
@@ -61,9 +61,8 @@ can be rerun after an interruption:
 1. Checks out the pinned [Proteina-Complexa](https://github.com/NVIDIA-BioNeMo/Proteina-Complexa),
    [BindCraft](https://github.com/martinpacesa/BindCraft), [Foldseek](https://github.com/steineggerlab/foldseek)
    and [MMseqs2](https://github.com/soedinglab/MMseqs2) revisions under `external/`
-   and applies `external/patches/bindcraft-production.patch` to BindCraft. The
-   BindCraft checkout only supplies the DSSP and DAlphaBall executables that
-   Complexa uses; no BindCraft environment is installed.
+   and applies `external/patches/bindcraft-production.patch` to BindCraft
+   ([backend sources](#backend-sources)).
 2. Downloads the core assets from their pinned upstream sources: the
    Complexa, AF2 and ProteinMPNN weights and the seven benchmark target structures
    such as CD45. It verifies every file's SHA256 and links the weights into the
@@ -78,9 +77,7 @@ can be rerun after an interruption:
 6. Writes Complexa's runtime configuration (including the DSSP and DAlphaBall paths
    in the BindCraft checkout) and `installation.env` in the checkout:
    the [installation profile](#installation-profile) for
-   `trex prepare` with the installed backend paths (`TREX_COMPLEXA_REPO`,
-   `TREX_COMPLEXA_PYTHON`, `TREX_LEGACY_COMPLEXA_REPO`, `TREX_FOLDSEEK_BIN`,
-   `TREX_MMSEQS_BIN`). A rerun regenerates it; setup never overwrites an
+   `trex prepare` with the installed backend paths. A rerun regenerates it; setup never overwrites an
    `installation.env` it did not write.
 7. Applies the reviewed Complexa [runtime overlay](#runtime-overlays) as its last step.
 
@@ -103,8 +100,7 @@ nodes. Any environment with `python -m pip install -e .` from this checkout work
 for Claude campaigns and for reading results; Python 3.10–3.12 is supported.
 
 Optional extras: `.[qwen]` (pinned OpenAI-compatible client for local Qwen),
-`.[diagnostics]` (PROPKA for optional pH diagnostics), `.[dev]` (pytest and build). The `providers` extra installs
-API SDKs that campaigns do not use. Method plugins are installed separately
+`.[diagnostics]` (PROPKA for optional pH diagnostics), `.[dev]` (pytest and build). Method plugins are installed separately
 ([plugins](plugins.md)).
 
 The sections below install the same components one at a time.
@@ -114,7 +110,8 @@ The sections below install the same components one at a time.
 On Linux x86_64, use an NVIDIA driver compatible with PyTorch 2.10.0's CUDA 12.8
 build and a C++ compiler. To serve a local Qwen model, the serving GPU node also
 needs a CUDA toolkit (`nvcc`): FlashInfer builds kernels on its first run. Load your
-site's CUDA module or set `CUDA_HOME`. Claude campaigns and the other steps on this
+site's CUDA module or add `CUDA_HOME=<CUDA toolkit directory>` to your installation
+profile. Claude campaigns and the other steps on this
 page do not need `nvcc`.
 
 From the T-REX checkout:
@@ -128,13 +125,10 @@ uv pip install --python .venv-serving/bin/python --no-deps -e .
 uv pip check --python .venv-serving/bin/python
 ```
 
-This environment pins 179 dependencies, including vLLM 0.19.0, PyTorch 2.10.0,
-Transformers 4.57.6 and NumPy 2.2.6, and contains T-REX itself. Use it as the
-controller environment and as `llm.server.python` for local Qwen. The
+This environment pins vLLM 0.19.0 and PyTorch 2.10.0 and contains T-REX itself. Use
+it as the controller environment and as `llm.server.python` for local Qwen. The
 [profile manifest](../config/reproducibility/serving_environment.json) records the
-Python version, lock hash and validation scope. For Claude-only campaigns any
-Python 3.10–3.12 environment with `python -m pip install -e .` also works as the
-controller.
+Python version, lock hash and validation scope.
 
 ## Backend sources
 
@@ -155,10 +149,7 @@ The checkpoints come from the asset bundle, so these commands skip the Git LFS
 downloads. The BindCraft checkout is only the source of its bundled DSSP and
 DAlphaBall binaries: the patch sets their executable permissions, and `trex setup`
 points Complexa's `UV_DSSP_EXEC` and `UV_SC_EXEC` (and `DSSP_EXEC`, `SC_EXEC`) at them.
-No BindCraft environment is installed. BindCraft2, T-REX's supported BindCraft
-integration, is a plugin with its own checkout and environment
-([BindCraft2](../plugins/trex-bindcraft2/README.md)); the original BindCraft (v1)
-can be added as a plugin like any other method ([adding methods](adding_methods.md)).
+No BindCraft environment is installed.
 
 The same Complexa checkout supplies the AF2 (ColabDesign) and ProteinMPNN source
 used for canonical evaluation and redesign. Revision preflight checks its
@@ -230,16 +221,11 @@ root with the controller environment:
 python -m trex.runtime_overlays proteina_complexa external/Proteina-Complexa
 ```
 
-Each command checks that the checkout is at the overlay's base commit and that every
-file the overlay touches is still in its recorded original state (files it adds are
-absent), applies the packaged patch after checking its hash, and then compares every
-resulting file with
-[runtime_overlays.json](../config/reproducibility/runtime_overlays.json). It prints
-`applied`, or `already_applied` when the checkout already matches. A checkout with
-other changes to those files is refused; start again from a fresh checkout at the
-base commit. The Complexa overlay records AF2 evaluation events, checkpoints and, in each AF2
-receipt, the predicted binder Cα coordinates in `src/proteinfoundation/` (see the
-[patch table](third_party.md#modified-upstream-files)); Complexa's reward and search are unchanged.
+The Complexa overlay changes files in `src/proteinfoundation/` to record AF2 evaluation
+events, checkpoints and, in each AF2 receipt, the predicted binder Cα coordinates (see the
+[patch table](third_party.md#modified-upstream-files)); Complexa's reward and search are
+unchanged. The command refuses a checkout with other changes to those files and prints
+`applied` or `already_applied`.
 
 Revision preflight compares these files with the
 reviewed hashes in [campaign_stack.json](../config/reproducibility/campaign_stack.json),
@@ -247,7 +233,7 @@ so it fails until the overlay is applied. `trex prepare`, `trex campaign preflig
 `trex design` (except `--dry-run`) always run it; `trex-validate` runs it with
 `--verify-backend-revisions`. In a manual installation, apply the overlay after
 `scripts/setup_complexa_env.py`, which refuses a Complexa checkout with tracked
-changes other than the dependency patch. The PXDesign plugin's PXDesignBench overlay
+changes other than the dependency patch and a fully applied runtime overlay. The PXDesign plugin's PXDesignBench overlay
 is described in its [README](../plugins/trex-pxdesign/README.md).
 
 ## Checkpoints and targets
@@ -276,8 +262,7 @@ File names, sizes and SHA256 hashes are recorded in
 and [proteinmpnn_weights_manifest.json](../config/reproducibility/proteinmpnn_weights_manifest.json).
 
 The CD45 structure used by the [example](../examples/publication_campaign/README.md)
-is `T-REX-assets/targets/bindcraft_targets/CD45.pdb` (115,829 bytes, SHA256
-`ea9e068e7f44d29d51e05e639bb361015350e26b4efdf45a67f8fc62c624efaa`). The target
+is `T-REX-assets/targets/bindcraft_targets/CD45.pdb`. The target
 registry and hashes are in [registry.json](../config/targets/registry.json) and
 [assets.sha256.json](../config/targets/assets.sha256.json).
 
@@ -288,9 +273,7 @@ Install [Foldseek](https://github.com/steineggerlab/foldseek) and
 `8dc75c74ad0eddab73cfd905963d13bf74dc012b` and
 `76da68ad7577378410c075049e18666fcc94f8d1` (`trex setup` builds them into
 `external/Proteina-Complexa/.venv/bin/`). Foldseek is required for SU; MMseqs2
-provides sequence clustering for export and panels. `trex setup` builds both for
-x86-64 CPUs with AVX2 (`-DNATIVE_ARCH=0 -DHAVE_AVX2=1`, upstream's release flags),
-not for the CPU of the node that runs setup, so they run on any AVX2 compute node.
+provides sequence clustering for export and panels. Foldseek and MMseqs2 need an AVX2 CPU.
 
 For local Qwen, `trex setup --with-qwen` downloads the
 [Qwen3.6-27B-FP8 snapshot](https://huggingface.co/Qwen/Qwen3.6-27B-FP8/tree/ec4160bf26124fa57e6451d070ee0c459a36d5b7).
@@ -307,9 +290,7 @@ The run starts vLLM on the serving GPU with the campaign's `llm.server` settings
 start compiles GPU kernels and can take several minutes; the server log is saved in
 the run archive. The local Qwen example enables multi-token prediction with
 `llm.server.mtp: true` for the pinned Qwen3.6-27B-FP8 checkpoint and vLLM 0.19.0.
-The server drafts up to three tokens per step and verifies them with Qwen.
-Set `mtp: false` or omit the key for standard decoding. This setting applies
-only to the server T-REX starts and does not set either role's thinking effort.
+Set `mtp: false` or omit the key for standard decoding.
 
 ## Installation profile
 
