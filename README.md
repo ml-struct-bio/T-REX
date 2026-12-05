@@ -38,19 +38,22 @@ v1.0.0 is the version described in the paper
 the objective (structurally unique strict successes, SU, per worker GPU-hour) and the
 default strict-success cutoffs. The main changes:
 
-- **The LLMs decide in the background and control the jobs.** One Planner and Supervisor
-  decision runs at a time while results are collected and approved work runs. Design jobs
-  start only on the Supervisor's approval, under a GPU-hour lease it can extend or stop;
-  a failed decision starts no new work.
+- **Method pool.** The default pool has the four Proteina-Complexa search modes,
+  BindCraft2, RFD4-Proteina, PXDesign and ESMFold2-design as generators, plus ProteinMPNN
+  redesign and canonical AF2 evaluation. RFdiffusion3, GuideFlip and Protenix are optional
+  plugins outside the default pool: install the plugin and add its family to
+  `run.enabled_families` ([plugins](docs/plugins.md)). BindCraft (v1) and BoltzGen are removed.
+- **The LLMs control the jobs.** Design jobs start only on the Supervisor's approval,
+  under a GPU-hour lease it can extend or stop; a failed decision starts no new work.
+  Decisions run in the background, so results keep arriving and approved jobs keep
+  running while the LLMs think.
 - **New setups come from the Planner's hypotheses.** No fixed warm-start jobs or
-  rule-based fallback allocation. Every start is still a rescue, explore or exploit
-  (R/E/X) decision, now chosen by the Supervisor for each candidate within one ranking
-  instead of through per-mode R/E/X quotas.
+  rule-based fallback. The Supervisor labels each start as rescue, explore or exploit
+  (R/E/X) and ranks all candidates in one list, with no per-mode quotas.
+- **Idle GPUs stay busy.** While the LLMs think, a free GPU runs queued evaluations and
+  approved jobs; if nothing is queued, it runs a copy of a setup that just produced a new SU.
 - **Evaluation.** Strict success comes from one AF2 evaluation per design: canonical AF2,
   or, by default, Complexa's own AF2 check for Complexa designs.
-- **Method plugins.** Built in: four Complexa search modes, ProteinMPNN and canonical AF2.
-  BindCraft2, RFD4-Proteina, PXDesign, ESMFold2, RFdiffusion3, GuideFlip and Protenix are
-  optional plugins; BindCraft (v1) and BoltzGen are removed.
 - **Prepared runs and a final readout.** `trex prepare` freezes the inputs and a copy of
   the source into a run directory; `trex readout` writes the final SU to `final_su.json`;
   the exact LLM inputs are saved in the archive.
