@@ -76,7 +76,7 @@ CONFIG_OPTIONS = {
         "decision": "operational parameter (bounded cost, health only from verified evidence); "
                     "the production value may be set in the campaign configuration"},
     "zero_approval_replan_after_s": {
-        "type": "finite number > 0", "default": 600, "default_source": "default_bounded",
+        "type": "finite number > 0", "default": 60, "default_source": "default_bounded",
         "meaning": ("After a planning tick that approved nothing, the next Planner/Supervisor tick waits "
                     "for a state change (worker completion, new result, barrier/health/budget change) or this "
                     "many seconds; workers keep being reaped and approved work dispatched meanwhile"),
@@ -197,7 +197,7 @@ def canary_policy(config) -> dict:
 
 
 def replan_after_s(config) -> float:
-    return float(config.get("zero_approval_replan_after_s", 600.))
+    return float(config.get("zero_approval_replan_after_s", 60.))
 
 
 OBSERVATION_PREFIX = "tranche_obs_"

@@ -188,7 +188,7 @@ keep their defaults.
 |---|---|---|---|
 | `evaluator_outage_consecutive_failures` | integer 1..1024 | `1` | Consecutive evaluator-wide failures of canonical AF2 after which new generation stops until an evaluation succeeds again |
 | `evaluator_canary` | `{min_interval_s ≥ 60, max_per_outage}` | `min_interval_s = max(600, attempt cap)` | While the evaluator is marked unhealthy, one accounting-only evaluation of the registry's canary input runs at a time; a verified result restores health |
-| `zero_approval_replan_after_s` | number > 0 | `600` | After a planning round that approved nothing, the next round waits for a relevant state change or this many seconds |
+| `zero_approval_replan_after_s` | number > 0 | `60` | After a planning round that approved nothing, the next round waits for a relevant state change or this many seconds |
 | `planning_mode` | `async` or `sync` | `async` | `async`: LLM calls run in the background while workers keep being collected and dispatched; at most one decision is in flight |
 | `evaluation_reservation` | `cap` or `measured` | `cap` | Reserve the per-attempt cap for canonical evaluation. The experimental measured policy prices core evaluations from this run’s observed costs. See [File formats](file_formats.md). |
 | `recent_window_h` | number > 0 (hours) | `1.5` | Wall-time window for "recent" evidence (new SU, recent rates, near misses) shown to the LLMs |

@@ -384,7 +384,7 @@ def test_backoff_option_is_typed():
         _config_options({'zero_approval_replan_after_s': 0})
     with pytest.raises(ValueError, match='evaluator_canary'):
         _config_options({'evaluator_canary': {'min_interval_s': 1}})
-    assert replan_after_s({}) == 600.0 and replan_after_s({'zero_approval_replan_after_s': 120}) == 120.0
+    assert replan_after_s({}) == 60.0 and replan_after_s({'zero_approval_replan_after_s': 120}) == 120.0
 
 def test_evidence_probe_skips_campaign_projection(campaign, monkeypatch):
     from trex import live_tick
