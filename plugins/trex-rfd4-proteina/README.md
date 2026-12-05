@@ -6,44 +6,169 @@ registered as family `rfd4_proteina` (`trex.backends` entry point
 binder sequence and structure; native outputs carry geometry diagnostics only, and
 every design goes to canonical AF2 (`structure_refilter`) for SU.
 
+## Install
+
+Five steps. Steps 2 and 3 download packages and weights, so run them on a machine with
+internet access (on a cluster, the login node, as for `trex setup`). They need Linux
+x86_64, `git`, `curl`, `jq` and [uv](https://docs.astral.sh/uv/), and about 10 GB of disk
+(environment 7.5 GB, weights 1.7 GB; the uv download cache adds about 8 GB until cleaned).
+
+Pick one folder for the RFD4-Proteina files; the commands below use it:
+
+```bash
+export RFD4_HOME=/path/to/rfd4-proteina      # any persistent folder
+mkdir -p "$RFD4_HOME"
+```
+
+### 1. Adapter
+
+In the T-REX checkout, with the controller environment active
+(`source .venv-serving/bin/activate`):
+
 ```bash
 uv pip install --python "$(command -v python)" -e plugins/trex-rfd4-proteina
 ```
 
-Installing registers the family; running it needs the native runtime below. GPU
-qualification receipts are required only with `trex prepare --certify`.
+This registers the family `rfd4_proteina`; running it needs steps 2 to 4.
+
+### 2. Native environment
+
+Upstream source at tag `v0.0.3` and its own setup script (CUDA 13 route; it creates
+`.venv` inside the checkout):
+
+```bash
+cd "$RFD4_HOME"
+git clone https://github.com/RosettaCommons/RFD4-Proteina RFD4-Proteina-bc004fe6
+git -C RFD4-Proteina-bc004fe6 checkout bc004fe61811225b83ef5a815963dfed47dd3639
+(cd RFD4-Proteina-bc004fe6 && bash setup.sh --skip-weights --skip-search-envs)
+```
+
+For a CUDA 12 driver, follow the manual install in upstream `docs/installation.rst`
+with `uv pip install --no-sources --torch-backend cu126 -e '.[all-cuda12]'`.
+
+Do not edit tracked files in the checkout: T-REX refuses a checkout whose `HEAD` is
+not `bc004fe6…` or whose tracked files are modified. The interpreter
+`RFD4-Proteina-bc004fe6/.venv/bin/python` must import `rfproteina` from the checkout's
+`src/` together with `torch`, `cuequivariance_torch`, `atomworks` and `Bio`, and have the
+`rfd4-generate` script next to it; `setup.sh` provides all of this.
+
+### 3. Weights
+
+The model bundle (`config.json` + `model.safetensors`) at the Hugging Face revision that
+upstream pins (`configs/inference.yaml`, `hf_ckpt_revision`); T-REX runs it offline:
+
+```bash
+REV=a06e2509c7033b010fc43614e9fd840303588502
+mkdir -p "$RFD4_HOME/weights-a06e2509"
+for f in config.json model.safetensors; do
+  curl -fL -o "$RFD4_HOME/weights-a06e2509/$f" \
+    "https://huggingface.co/nvidia/RFD4-Proteina/resolve/$REV/$f"
+done
+```
+
+### 4. Runtime entry
+
+T-REX finds the native install through a JSON file of runtime entries, one per plugin
+(`{"methods": {"<family>": {...}}}`). The RFD4-Proteina entry:
+
+```json
+{
+  "methods": {
+    "rfd4_proteina": {
+      "repo": "<RFD4_HOME>/RFD4-Proteina-bc004fe6",
+      "python": "<RFD4_HOME>/RFD4-Proteina-bc004fe6/.venv/bin/python",
+      "model_bundle": "<RFD4_HOME>/weights-a06e2509",
+      "hf_revision": "a06e2509c7033b010fc43614e9fd840303588502",
+      "compile_cache_blob": "<RFD4_HOME>/compile-cache/rfd4",
+      "assets": {
+        "<RFD4_HOME>/weights-a06e2509/config.json": "<sha256>",
+        "<RFD4_HOME>/weights-a06e2509/model.safetensors": "<sha256>"
+      }
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `repo` | The checkout from step 2 |
+| `python` | Its `.venv/bin/python` (not a resolved symlink: `rfd4-generate` is looked up next to it) |
+| `model_bundle` | The folder from step 3 |
+| `hf_revision` | The 40-character weight revision of the bundle |
+| `compile_cache_blob` | Base path of upstream's persistent `torch.compile` cache. Nothing to create beforehand: upstream writes `<dir>/<user>/<name>.inference.<torch version>` after the first launch and reuses it later, which saves the compile time of shapes already seen. Use a persistent, writable folder |
+| `assets` | Absolute path → SHA256 of both bundle files; T-REX verifies them before each launch |
+
+All paths are absolute and must be visible from the GPU nodes.
+
+Write it with the paths and hashes filled in:
+
+```bash
+cd "$RFD4_HOME"
+mkdir -p compile-cache
+jq -n --arg home "$RFD4_HOME" \
+  --argjson assets "$(sha256sum "$RFD4_HOME"/weights-a06e2509/{config.json,model.safetensors} \
+                      | jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add')" \
+  '{methods: {rfd4_proteina: {
+      repo: "\($home)/RFD4-Proteina-bc004fe6",
+      python: "\($home)/RFD4-Proteina-bc004fe6/.venv/bin/python",
+      model_bundle: "\($home)/weights-a06e2509",
+      hf_revision: "a06e2509c7033b010fc43614e9fd840303588502",
+      compile_cache_blob: "\($home)/compile-cache/rfd4",
+      assets: $assets}}}' > methods_runtime.rfd4_proteina.json
+```
+
+To combine it with the entries of other plugins into one file:
+`jq -s '{methods: (map(.methods) | add)}' methods_runtime.*.json > methods_runtime.json`.
+
+A campaign reads this file through its runtime registry, which also needs the
+`rfd4_proteina` execution contract from
+[plugin_contracts.json](../../examples/publication_campaign/plugin_contracts.json)
+([runtime registry](../../docs/running.md#runtime-registry), [plugins](../../docs/plugins.md)).
+For example, in a study copied from `examples/publication_campaign`:
+
+```bash
+runtime="$RFD4_HOME/methods_runtime.rfd4_proteina.json"   # or the combined file
+jq -s --arg path "$runtime" --arg sha "$(sha256sum "$runtime" | cut -d' ' -f1)" \
+  '(.[0] | del(.notes)) * {methods: {rfd4_proteina: .[1].methods.rfd4_proteina},
+                           methods_runtime: {path: $path, sha256: $sha}}' \
+  runtime_registry.json plugin_contracts.json > runtime_registry.rfd4.json
+```
+
+Pass it to `trex prepare --runtime-registry` and add `rfd4_proteina` to
+`run.enabled_families`; `trex prepare` copies the runtime file into the run. For the
+standalone check below, export the file's path as `TREX_METHODS_RUNTIME` instead. Add
+`gpu_qualification` to the entry only for `trex prepare --certify`.
+
+### 5. Check
+
+With the controller environment active, in the T-REX checkout:
+
+```bash
+trex-backend list | grep rfd4_proteina
+export TREX_METHODS_RUNTIME="$RFD4_HOME/methods_runtime.rfd4_proteina.json"
+TREX_DISABLE_ENTRYPOINT_BACKENDS=1 \
+TREX_BACKEND_PLUGINS=trex_rfd4_proteina.adapter:create_adapter trex-backend validate
+```
+
+Expected output (`validate` checks the checkout commit, re-hashes the weights and imports
+the native environment; no GPU needed):
+
+```text
+rfd4_proteina	extension	generator	available	7 parameters
+OK	rfd4_proteina	Pinned source and checkpoint hashes verified; certification not requested
+Validated 1 backend extension(s).
+```
+
+The two variables limit the check to this plugin; plain `trex-backend validate` checks every
+installed plugin and stops at the first failure.
 
 ## Pins
 
 | Item | Value |
 |---|---|
 | Source | tag `v0.0.3`, commit `bc004fe61811225b83ef5a815963dfed47dd3639` (tracked files must be unmodified) |
-| Weights | Hugging Face `nvidia/RFD4-Proteina` at revision `a06e2509c7033b010fc43614e9fd840303588502` (upstream `configs/inference.yaml:29-30`); local bundle `config.json` + `model.safetensors` |
+| Weights | Hugging Face `nvidia/RFD4-Proteina` at revision `a06e2509c7033b010fc43614e9fd840303588502` (upstream `configs/inference.yaml`); local bundle `config.json` + `model.safetensors` |
 | Python / torch | CPython 3.12.10, torch 2.14.1+cu132 (upstream `setup.sh`, CUDA 13 route); Biopython comes with AtomWorks |
-
-## Native install
-
-```bash
-git clone https://github.com/RosettaCommons/RFD4-Proteina RFD4-Proteina-bc004fe6
-git -C RFD4-Proteina-bc004fe6 checkout bc004fe61811225b83ef5a815963dfed47dd3639
-cd RFD4-Proteina-bc004fe6 && bash setup.sh --skip-weights --skip-search-envs --skip-benchmarks   # CUDA 13
-# CUDA 12 instead: uv venv --seed --python '>=3.12,<=3.12.10' .venv && source .venv/bin/activate &&
-#   python -m pip install "uv>=0.13.4" && uv pip install --no-sources --torch-backend cu126 -e '.[all-cuda12]'
-curl -L -o <bundle>/config.json      https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/config.json
-curl -L -o <bundle>/model.safetensors https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/model.safetensors
-```
-
-The runtime interpreter must import `rfproteina` from the checkout's `src/` (editable
-install) together with `torch`, `cuequivariance_torch`, `atomworks` and `Bio`, and
-provide the `rfd4-generate` console script next to it.
-
-The native runtime is an operator-owned JSON file with this entry:
-`{"methods": {"rfd4_proteina": {"repo", "python", "model_bundle", "hf_revision",
-"compile_cache_blob", "assets": {<path>: <sha256>}}}}`. `hf_revision` is the 40-character
-weight revision; `assets` must include both bundle files; `compile_cache_blob` is the
-persistent `torch.compile` cache file. Add `gpu_qualification` when certifying.
-
-Runtime file: `methods.rfd4_proteina`; see [plugins](../../docs/plugins.md).
 
 ## Recipe
 

@@ -13,78 +13,198 @@ modified or untracked files, are rejected.
 
 ## Install
 
-1. Install the adapter into the controller environment. The controller does not
-   need JAX or BindCraft2.
+Five steps: adapter, native environment, weights, configuration, check. The commands
+start in the directory that holds the `T-REX` checkout and the `T-REX-assets` folder
+from the [T-REX installation](../../README.md#installation). Run steps 1–3 on a host
+with network access; none of them needs a GPU. Every path below must stay visible from
+the compute nodes.
 
-   ```bash
-   uv pip install --python "$(command -v python)" -e plugins/trex-bindcraft2
-   ```
+### 1. Adapter
 
-   This registers the `trex.backends` entry point
-   `bindcraft2 = trex_bindcraft2.adapter:create_adapter`. For checks in a shell, such as
-   `trex-backend list`, you can instead register it explicitly with
-   `TREX_BACKEND_PLUGINS=trex_bindcraft2.adapter:create_adapter`; use
-   one route only, because a family registered twice is an error
-   (`TREX_DISABLE_ENTRYPOINT_BACKENDS=1` turns off entry-point discovery). Do not set
-   either variable in an installation profile: `trex prepare` sets both for the run and
-   rejects a profile that sets them.
-2. Install BindCraft2 at the pinned commit into its own Python 3.12+ environment
-   with CUDA JAX, following the upstream instructions.
-3. Set the native runtime paths in the installation profile; `launch.sbatch` clears
-   `TREX_*` variables exported in the submitting shell. For `trex-backend validate`,
-   export them in the shell as well. All must be absolute:
+Install the adapter into the controller environment, with uv 0.11.1 on `PATH` as for
+`trex setup`. The controller does not need JAX or BindCraft2.
 
-   | Variable | Value |
-   |---|---|
-   | `TREX_BINDCRAFT2_REPO` | Clean BindCraft2 checkout at the pinned commit. It must contain BindCraft2's ProteinMPNN weights under `bindcraft/weights/proteinmpnn/`. |
-   | `TREX_BINDCRAFT2_PYTHON` | Interpreter of the BindCraft2 environment; `import bindcraft` must resolve to the checkout. |
-   | `TREX_BINDCRAFT2_AF2_PARAMS` | AF2 parameter directory with `params_model_{1..5}_multimer_v3.npz` and `params_model_{1,2}_ptm.npz` (directly or under `params/`). |
+```bash
+cd T-REX
+source .venv-serving/bin/activate
+uv pip install --python "$(command -v python)" -e plugins/trex-bindcraft2
+deactivate
+cd ..
+```
 
-4. Check registration and preflight with `trex-backend list` and
-   `trex-backend validate`. Preflight checks the revision, clean checkout,
-   interpreter and checkpoints; it does not run GPU inference.
+This registers the `trex.backends` entry point
+`bindcraft2 = trex_bindcraft2.adapter:create_adapter`. For a check in a shell you can
+instead register it explicitly with
+`TREX_BACKEND_PLUGINS=trex_bindcraft2.adapter:create_adapter` and
+`TREX_DISABLE_ENTRYPOINT_BACKENDS=1` (step 5); a family registered twice is an error.
+Do not set either variable in an installation profile: `trex prepare` sets both for the
+run and rejects a profile that sets them.
 
-## Weights
+### 2. Native environment
 
-T-REX does not redistribute weights; download them from upstream.
+BindCraft2 needs Linux, Python 3.12 or newer and a GPU; there is no CPU installation.
+Upstream's `install.sh` installs BindCraft2 editable into `.venv` inside the checkout,
+adds the CUDA JAX wheels and then checks every module and checkpoint. Conda is not
+needed. The clone is the installation: keep it where it can stay.
 
-- ProteinMPNN: BindCraft2 ships its ProteinMPNN checkpoints in the repository, so the pinned
-  checkout already contains the file preflight checks,
+Start in a shell with no Python or Conda environment active (run `deactivate` or
+`conda deactivate` first), because `install.sh` installs into an active environment
+instead of `.venv`. uv 0.11.1 from the T-REX installation must be on `PATH`.
+
+```bash
+git clone https://github.com/PacesaLab/BindCraft2.git BindCraft2-d502f19a
+cd BindCraft2-d502f19a
+git checkout d502f19a187a1bc8c05e833ca9cbab7bc1934fe7
+uv venv --seed --python 3.12 .venv
+BINDCRAFT_AF2_PARAMS="$(cd .. && pwd)/T-REX-assets/checkpoints/af2" bash install.sh --no-weights
+cd ..
+```
+
+- **Python version.** `install.sh` reuses an existing `.venv`. Without the `uv venv`
+  line it builds one itself from the newest Python 3.12+ it finds; on a host whose
+  system Python 3.14 has no development headers, building a dependency (`biotraj`)
+  then fails with `Python.h: No such file or directory`. The `uv venv` line is the
+  command `install.sh` runs, with the version fixed to 3.12.
+- **Weights.** `--no-weights` skips upstream's 5.3 GB AlphaFold2 download, and
+  `BINDCRAFT_AF2_PARAMS` lets the installer's final check use the parameters
+  `trex setup` already installed (step 3). Without T-REX assets, leave both out; then
+  `install.sh` downloads the parameters to `~/.cache/bindcraft/alphafold`.
+- **Accelerator.** `install.sh` picks the JAX wheels from the CUDA version that
+  `nvidia-smi` reports, and assumes CUDA 13 on a host without an NVIDIA driver. Match
+  the compute nodes, not the install host: if they differ, name it, for example
+  `bash install.sh cuda12 --no-weights` for V100 or older cards or a driver that serves
+  only CUDA 12.
+- **Success.** The installer ends with `bindcraft: installed, designing on cuda13.`
+  (or `cuda12`). `.venv` and `bindcraft.egg-info` are in upstream's `.gitignore`, so
+  the checkout stays clean (`git status --porcelain` prints nothing).
+
+### 3. Weights
+
+T-REX does not redistribute weights.
+
+- **ProteinMPNN**: shipped inside the BindCraft2 repository, so the pinned checkout
+  already contains the file preflight checks,
   `bindcraft/weights/proteinmpnn/weights_neutral/v_48_020.npz`.
-- AlphaFold2: the DeepMind release `alphafold_params_2022-12-06.tar`, the
-  archive BindCraft2 itself downloads (`ALPHAFOLD_PARAMETER_URL` in upstream
-  `bindcraft/model_weights.py`). Unpack it outside the checkout: preflight rejects a checkout
-  with untracked files, so do not put the parameters in `bindcraft/weights/alphafold/`.
+- **AlphaFold2**: use the `af2` component that `trex setup` installed,
+  `T-REX-assets/checkpoints/af2` ([assets](../../docs/assets.md)). It holds the 15
+  `params_model_*.npz` files of the DeepMind release `alphafold_params_2022-12-06.tar`,
+  the archive BindCraft2 itself downloads (`ALPHAFOLD_PARAMETER_URL` in upstream
+  `bindcraft/model_weights.py`). Preflight needs `params_model_{1..5}_multimer_v3.npz`
+  and `params_model_{1,2}_ptm.npz`, directly in the directory or under `params/`.
+  Upstream's own cache (`~/.cache/bindcraft/alphafold` after `bash install.sh`) works
+  too. To download the archive yourself, unpack it outside the BindCraft2 checkout,
+  because preflight rejects untracked files there:
+
+  ```bash
+  mkdir -p <af2_dir>
+  curl -L -o alphafold_params_2022-12-06.tar https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
+  tar -xf alphafold_params_2022-12-06.tar -C <af2_dir> && rm alphafold_params_2022-12-06.tar
+  ```
+
+  To check the files against the SHA256 values T-REX records:
+
+  ```bash
+  jq -r '.files[] | "\(.sha256)  \(.path)"' T-REX/config/reproducibility/af2_parameters_manifest.json \
+    | (cd T-REX-assets/checkpoints/af2 && sha256sum -c -)
+  ```
+
+The AlphaFold2 parameters are CC BY 4.0 (DeepMind). The shipped ProteinMPNN weights are
+MIT (upstream `bindcraft/weights/README.md`).
+
+### 4. Configuration
+
+Add three absolute paths to the installation profile you pass to `trex prepare` (for
+the [first run](../../docs/first_run.md), `$STUDY_DIR/installation.env`).
+`launch.sbatch` clears `TREX_*` variables exported in the submitting shell, so they
+must be in the profile.
+
+| Variable | Value |
+|---|---|
+| `TREX_BINDCRAFT2_REPO` | The clean BindCraft2 checkout at the pinned commit |
+| `TREX_BINDCRAFT2_PYTHON` | `.venv/bin/python` in that checkout; `import bindcraft` must resolve to the checkout |
+| `TREX_BINDCRAFT2_AF2_PARAMS` | The AlphaFold2 parameter directory from step 3 |
+
+From the directory that holds `T-REX`, `T-REX-assets` and `BindCraft2-d502f19a`:
 
 ```bash
-git clone https://github.com/PacesaLab/BindCraft2 BindCraft2-d502f19a
-git -C BindCraft2-d502f19a checkout d502f19a187a1bc8c05e833ca9cbab7bc1934fe7
-mkdir -p <af2_dir>
-curl -L -o alphafold_params_2022-12-06.tar https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
-tar -xf alphafold_params_2022-12-06.tar -C <af2_dir> && rm alphafold_params_2022-12-06.tar
+cat >> "$STUDY_DIR/installation.env" <<EOF
+TREX_BINDCRAFT2_REPO=$PWD/BindCraft2-d502f19a
+TREX_BINDCRAFT2_PYTHON=$PWD/BindCraft2-d502f19a/.venv/bin/python
+TREX_BINDCRAFT2_AF2_PARAMS=$PWD/T-REX-assets/checkpoints/af2
+EOF
 ```
 
-Set `TREX_BINDCRAFT2_AF2_PARAMS=<af2_dir>`; the archive unpacks its 15 `params_model_*.npz`
-files and `LICENSE` directly into it. Upstream `bindcraft fetch-weights` (run by its
-`install.sh`) downloads the same archive to `~/.cache/bindcraft/alphafold`
-(`$BINDCRAFT_WEIGHTS/alphafold` when that variable is set); that directory works too, as does
-the `af2` component that `trex setup` installs ([assets](../../docs/assets.md)). To check the
-files against the SHA256 values T-REX records, run from the T-REX checkout:
+BindCraft2 reads nothing from the `methods_runtime` file, so `{"methods": {}}` is
+enough when no other plugin is selected ([enable in a campaign](#enable-in-a-campaign)).
+
+### 5. Check
+
+Run from the T-REX checkout with the controller environment active and the profile
+loaded. `trex-backend validate` runs the preflight of every loaded plugin and stops at
+the first failure, so it registers only this plugin here:
 
 ```bash
-jq -r '.files[] | "\(.sha256)  \(.path)"' config/reproducibility/af2_parameters_manifest.json \
-  | (cd <af2_dir> && sha256sum -c -)
+cd T-REX
+source .venv-serving/bin/activate
+set -a; source "$STUDY_DIR/installation.env"; set +a
+trex-backend list | grep bindcraft2
+TREX_DISABLE_ENTRYPOINT_BACKENDS=1 \
+TREX_BACKEND_PLUGINS=trex_bindcraft2.adapter:create_adapter trex-backend validate
 ```
 
-The AlphaFold2 parameters are CC BY 4.0 (DeepMind). The shipped ProteinMPNN weights are MIT
-(upstream `bindcraft/weights/README.md`).
+Expected output:
+
+```text
+bindcraft2	extension	generator	available	15 parameters
+OK	bindcraft2	Pinned backend, interpreter and checkpoints found; GPU validation is separate
+Validated 1 backend extension(s).
+```
+
+Preflight checks the revision, the clean checkout, the interpreter (`import bindcraft`
+must come from the checkout) and the checkpoints; it does not run GPU inference. To
+confirm that JAX sees the GPU, run inside a GPU allocation, from the directory that
+holds `BindCraft2-d502f19a`:
+
+```bash
+BindCraft2-d502f19a/.venv/bin/python -c "import jax; print(jax.devices())"
+```
+
+One `CudaDevice` per GPU is the expected answer; `[CpuDevice(id=0)]` means the
+accelerator wheels do not match the node (step 2). A campaign worker refuses to run on
+the CPU.
 
 ## Enable in a campaign
 
-Add `bindcraft2` (and `structure_refilter`, which scores its designs) to
-`run.enabled_families` and give it an execution contract ([plugins](../../docs/plugins.md)).
-BindCraft2 reads nothing from the `methods_runtime` file; `{"methods": {}}` is enough when no
-other plugin is selected.
+In `campaign.yaml`:
+
+- add `bindcraft2` to `run.enabled_families`, next to `structure_refilter`, which
+  scores its designs;
+- set `execution.bindcraft2_settings_mode` (table below). The example contract in
+  `plugin_contracts.json` lists all 15 parameters, so with
+  `execution.official_binder_defaults: true`, as in the example campaign, it needs
+  `adaptive`; otherwise prepare stops with
+  `qualified parameter ... is not a declared native API parameter`.
+
+The runtime registry needs the BindCraft2 execution contract
+([plugins](../../docs/plugins.md)) and a `methods_runtime` file. BindCraft2 reads
+nothing from that file, so `{"methods": {}}` is enough when no other plugin is
+selected. In the study directory copied from
+[examples/publication_campaign](../../examples/publication_campaign/README.md):
+
+```bash
+cd "$STUDY_DIR"
+echo '{"methods": {}}' > methods_runtime.json
+jq --slurpfile plugins plugin_contracts.json \
+   --arg path "$PWD/methods_runtime.json" \
+   --arg sha "$(sha256sum methods_runtime.json | cut -d' ' -f1)" \
+   '.methods.bindcraft2 = $plugins[0].methods.bindcraft2
+    | .methods_runtime = {path: $path, sha256: $sha}' \
+   runtime_registry.json > runtime_registry.bindcraft2.json
+```
+
+Then run the [prepare command](../../docs/first_run.md) with
+`--runtime-registry "$STUDY_DIR/runtime_registry.bindcraft2.json"` and
+`--require-method bindcraft2`; prepare fails if BindCraft2 is not selected.
 
 `execution.bindcraft2_settings_mode` (exported to the
 controller as `TREX_BINDCRAFT2_SETTINGS_MODE`) controls which BindCraft2 settings the
