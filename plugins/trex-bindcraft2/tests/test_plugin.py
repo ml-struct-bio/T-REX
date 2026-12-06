@@ -353,6 +353,21 @@ def test_insertion_code_and_missing_backbone_rejected(case):
     with pytest.raises(ValueError, match='Incomplete backbone'):
         adapter.validate_target(launch)
 
+def test_atom_altlocs_accepted_residue_altlocs_rejected(tmp_path):
+    lines = pdb().splitlines(True)
+    alt = lambda line, loc, name=None: line[:16] + loc + (name or line[17:20]) + line[20:]
+    atom_alt = [new for line in lines for new in ((alt(line, 'A'), alt(line, 'B'))
+                if line[12:16].strip() == 'CA' and line[22:26] == '  20' else (line,))]
+    (tmp_path / 'atom.pdb').write_text(''.join(atom_alt))
+    assert input_identity(tmp_path / 'atom.pdb', 'C')['sequence'] == 'AGS'
+    res20 = [line for line in lines if line[22:26] == '  20']  # all A atoms, then all B atoms
+    first = lines.index(res20[0])
+    residue_alt = (lines[:first] + [alt(line, 'A') for line in res20] + [alt(line, 'B', 'SER') for line in res20]
+                   + lines[first + len(res20):])
+    (tmp_path / 'residue.pdb').write_text(''.join(residue_alt))
+    with pytest.raises(ValueError, match='Residue-level alternate locations'):
+        input_identity(tmp_path / 'residue.pdb', 'C')
+
 def test_timeout_salvage_can_keep_finished_candidates(case):
     (launch, context) = case
     out = adapter.build_command(launch).output_dir

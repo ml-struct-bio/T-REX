@@ -92,9 +92,12 @@ def chain_sequence(chain) -> tuple[str, list]:
             raise ValueError(f"Noncanonical residue: {residue.resname}")
         if not all(name in residue for name in ("N", "CA", "C")):
             raise ValueError(f"Incomplete backbone: {chain.id}{residue.id[1]}")
+        if residue.is_disordered() == 2:  # different residues at one position
+            raise ValueError("Residue-level alternate locations are not supported")
         for atom in residue:
-            if atom.is_disordered() or not all(math.isfinite(float(x)) for x in atom.coord):
-                raise ValueError("Disordered or nonfinite coordinates are not supported")
+            confs = atom.disordered_get_list() if atom.is_disordered() else [atom]
+            if not all(math.isfinite(float(x)) for a in confs for x in a.coord):
+                raise ValueError("Nonfinite coordinates are not supported")
         sequence.append(letter)
     if len(residues) > 1 and len({tuple(r["CA"].coord) for r in residues}) < 2:
         raise ValueError("Collapsed/placeholder coordinates")
