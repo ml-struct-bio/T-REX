@@ -15,20 +15,13 @@ Upstream references are to RosettaCommons/RFD4-Proteina at `bc004fe6` (v0.0.3).
 | `skip_existing` | false (default true) | `configs/inference.yaml:68` |
 | `compile_lengths` | upstream default (128...1024) | `configs/inference.yaml:51` |
 
-## Hotspot atoms (T-REX choice, not an upstream default)
+## Hotspots
 
-Upstream marks hotspots per atom. Training samples hotspot atoms uniformly from target atoms within
-4.5 A of the binder, count geometric(p=0.2), capped at 10 % of them
-(`src/rfproteina/transforms/utils/ppi_utils.py:24-140`, `configs/design_tasks/presets/all_off.yaml:73-84`);
-the upstream PD-L1 example marks two hand-picked side-chain atoms per residue. T-REX hotspots are
-residues, so the plugin maps each residue to atoms present with coordinates:
-
-- `exposed_sidechain` (default): the side-chain heavy atom with the largest SASA in the
-  unbound target (Biopython Shrake-Rupley defaults; ties by atom name; CA when no side-chain atom).
-- `terminal_sidechain`: side-chain atom(s) farthest from CA by bond count along the side chain.
-- `whole_residue`: all present heavy atoms.
-
-The chosen atoms are recorded per launch in `rfd4_hotspots.json`.
+Upstream marks hotspots on atoms (`C_HOT`). For residue hotspots its docs select the whole residue
+(`docs/how-to/input_prep/yaml-json.md:59`, `docs/examples/ppi_specificity_tutorial.ipynb`), and the
+plugin does the same: every heavy atom of each author hotspot residue that has coordinates
+(training samples hotspots only from real atoms, `src/rfproteina/transforms/utils/ppi_utils.py:40-42`).
+The marked atoms are recorded per launch in `rfd4_hotspots.json`.
 
 ## Recorded deviations from the upstream run
 

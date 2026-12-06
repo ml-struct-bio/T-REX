@@ -114,9 +114,9 @@ Details: [UPSTREAM_DEFAULTS.md](UPSTREAM_DEFAULTS.md).
 - Binder length: 10–250 residues. Target plus the longest binder must fit in 1024 tokens
   (upstream's largest compiled length); `total_tokens > 384` (the training crop) is recorded
   as `beyond_training_crop`.
-- Hotspots (optional): residue-level author hotspots become atom selections chosen only among
-  atoms present with coordinates (truncated residues are recorded in
-  `hotspot_from_truncated_residue`).
+- Hotspots (optional): each author hotspot residue is marked whole, as upstream selects
+  residue hotspots: all its heavy atoms present with coordinates (truncated residues are
+  recorded in `hotspot_from_truncated_residue`).
 
 ## Run and outputs
 

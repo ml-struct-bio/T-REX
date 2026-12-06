@@ -74,7 +74,6 @@ Validated 1 backend extension(s).
 |---|---|
 | `num_samples` | 1–64 designs (8) |
 | `recycle_preset` | `medium`, `low`, `high` (`medium`; `low`/`high` are exploratory) |
-| `hotspot_atoms` | `exposed_sidechain`, `terminal_sidechain`, `whole_residue` (`exposed_sidechain`) |
 | `backbone_tsr_k` | 1, 8, 16, 32 (16) |
 | `latent_tsr_k` | 1, 2, 4, 8 (4) |
 | `nsteps` | 40, 60, 80 (60) |

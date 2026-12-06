@@ -148,37 +148,12 @@ def _bond_distance_from_ca(resname):
     return {atom: d for atom, d in distance.items() if atom not in BACKBONE}
 
 
-def _sasa(model, chains):
-    """Per-atom SASA of the unbound target: selected chains, standard residues, heavy atoms."""
-    from Bio.PDB import Structure, Model, Chain
-    from Bio.PDB.SASA import ShrakeRupley
-    structure = Structure.Structure("target")
-    copy = Model.Model(0)
-    structure.add(copy)
-    for name in chains:
-        chain = Chain.Chain(name)
-        copy.add(chain)
-        for residue, _ in residues(model[name]):
-            new = residue.copy()
-            for atom in list(new):
-                if atom.element in {"H", "D"}:
-                    new.detach_child(atom.id)
-            chain.add(new)
-    ShrakeRupley().compute(copy, level="A")
-    return {(chain.id, residue.id[1], atom.get_id()): atom.sasa
-            for chain in copy for residue in chain for atom in residue}
-
-
-def hotspot_atoms(model, target, hotspots_author, rule):
-    """Map residue-level author hotspots to RFD4 C_HOT atom selections (atoms present only).
-
-    Training samples hotspots only from target atoms with real coordinates
-    (transforms/utils/ppi_utils.py:40-42), so atoms upstream would fill in are never chosen.
+def hotspot_atoms(model, target, hotspots_author):
+    """Map residue-level author hotspots to RFD4 C_HOT selections of the whole residue, as upstream
+    selects residue hotspots (docs/how-to/input_prep/yaml-json.md:59). Only atoms present with
+    coordinates are marked: training samples hotspots from real atoms (ppi_utils.py:40-42).
     """
-    if rule not in _PARAMETERS["hotspot_atoms"]["values"]:
-        raise ValueError(f"Unreviewed RFD4-Proteina hotspot_atoms: {rule!r}")
     entries = {entry["chain"]: entry for entry in _entries(target)}
-    sasa = _sasa(model, list(entries)) if rule == "exposed_sidechain" and hotspots_author else {}
     chosen, truncated = [], []
     for token in hotspots_author:
         match = re.fullmatch(r"([A-Za-z0-9])([1-9][0-9]*)", token)
@@ -191,21 +166,9 @@ def hotspot_atoms(model, target, hotspots_author, rule):
         residue = model[chain][(" ", number, " ")]
         resname = residue.get_resname()
         present = {atom.get_id() for atom in _heavy(residue)}
-        expected = set(_bond_distance_from_ca(resname))
-        side = sorted(present & expected)
-        if expected - present:
+        if set(_bond_distance_from_ca(resname)) - present:
             truncated.append(token)
-        if rule == "whole_residue":
-            names = sorted(present - {"OXT"})
-        elif not side:
-            names = ["CA"]  # Gly, or a residue truncated to its backbone
-        elif rule == "exposed_sidechain":
-            best = max(sasa[(chain, number, name)] for name in side)
-            names = [min(name for name in side if sasa[(chain, number, name)] == best)]
-        else:
-            distance = _bond_distance_from_ca(resname)
-            far = max(distance[name] for name in side)
-            names = sorted(name for name in side if distance[name] == far)
+        names = sorted(present - {"OXT"})
         label = entry["residue_numbers"].index(number) + 1
         chosen.append({"author": token, "chain": chain, "label_seq_id": label, "res_name": resname,
                        "atoms": names})
@@ -291,11 +254,10 @@ def prepare(root, launch):
     if tokens > MAX_TOKENS:
         raise ValueError(f"Target plus longest binder is {tokens} tokens; RFD4-Proteina's largest "
                          f"compiled length is {MAX_TOKENS}")
-    rule = search_value(launch, "hotspot_atoms")
     sampling_settings(launch)
     target = launch["target"]
     entries = _entries(target)
-    chosen, truncated = hotspot_atoms(model, target, launch["hotspots_author"], rule)
+    chosen, truncated = hotspot_atoms(model, target, launch["hotspots_author"])
     cif = root / "rfd4_target.cif"
     _write_target_cif(root, launch, entries, cif)
     segments = [f"{e['chain']}1-{len(e['sequence'])}" for e in entries]
@@ -315,7 +277,7 @@ def prepare(root, launch):
     path = root / "rfd4_input.json"
     write_json(path, spec)
     hotspots = root / "rfd4_hotspots.json"
-    write_json(hotspots, {"rule": rule, "selections": chosen,
+    write_json(hotspots, {"rule": "whole_residue", "selections": chosen,
                           "hotspot_from_truncated_residue": truncated,
                           "target_incomplete_residues": _incomplete_residues(model, target),
                           "total_tokens": tokens,

@@ -4,7 +4,7 @@
   "role": "generator",
   "runtime_bucket_id": "rb_rfd4_proteina_v1",
   "cost_class": "extended",
-  "notes": "RFD4-Proteina v0.0.3 all-atom sequence-structure co-design with the official protein-binder recipe: target backbone internal geometry (C_CRDGRP) and target sequence (C_SEQ) conditioned, target pose free, author hotspots marked as C_HOT atoms, binder length sampled per design inside the requested range. The binder sequence is the model's own; no ProteinMPNN. Native outputs carry no confidence or affinity score (refolding oracle off); canonical AF2 follow-up is required for SU. num_samples is the number of designs (upstream binder recipe: 8). recycle_preset medium is the upstream default; low/high change trunk recycling only and are exploratory. hotspot_atoms selects which atoms of each hotspot residue are marked (default exposed_sidechain, chosen by calibration). backbone_tsr_k and latent_tsr_k control TSR sharpening independently: larger k sharpens more, k=1 removes that modality's sharpening but not stochastic sampling. nsteps controls integration work; recycle_shape distributes the same preset mean trunk passes over steps. Nondefault choices are exploratory. The unchanged 20 refined tail intervals occupy different fractions of the trajectory at different step counts. Native reward-guided beam search is not enabled by these sampling parameters.",
+  "notes": "RFD4-Proteina v0.0.3 all-atom sequence-structure co-design with the official protein-binder recipe: target backbone internal geometry (C_CRDGRP) and target sequence (C_SEQ) conditioned, target pose free, author hotspot residues marked whole as C_HOT (all present heavy atoms, as upstream selects residue hotspots), binder length sampled per design inside the requested range. The binder sequence is the model's own; no ProteinMPNN. Native outputs carry no confidence or affinity score (refolding oracle off); canonical AF2 follow-up is required for SU. num_samples is the number of designs (upstream binder recipe: 8). recycle_preset medium is the upstream default; low/high change trunk recycling only and are exploratory. backbone_tsr_k and latent_tsr_k control TSR sharpening independently: larger k sharpens more, k=1 removes that modality's sharpening but not stochastic sampling. nsteps controls integration work; recycle_shape distributes the same preset mean trunk passes over steps. Nondefault choices are exploratory. The unchanged 20 refined tail intervals occupy different fractions of the trajectory at different step counts. Native reward-guided beam search is not enabled by these sampling parameters.",
   "setup": {},
   "parameters": {
     "num_samples": {
@@ -21,15 +21,6 @@
         "high"
       ],
       "default": "medium"
-    },
-    "hotspot_atoms": {
-      "type": "enum",
-      "values": [
-        "exposed_sidechain",
-        "terminal_sidechain",
-        "whole_residue"
-      ],
-      "default": "exposed_sidechain"
     },
     "backbone_tsr_k": {
       "type": "enum",

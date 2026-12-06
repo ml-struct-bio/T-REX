@@ -11,7 +11,7 @@ from trex_rfd4_proteina.adapter import create_adapter, definition
 from trex.methods.contracts import digest, read_protein, sha256, target_identity, write_json
 
 # Ideal-geometry side chains are not needed: names and approximate positions suffice for the
-# atom-selection rules (SASA uses the coordinates only to rank atoms within one residue).
+# hotspot atom selection.
 SIDECHAINS = {
     "ALA": ["CB"], "GLY": [], "SER": ["CB", "OG"], "LEU": ["CB", "CG", "CD1", "CD2"],
     "TYR": ["CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ", "OH"], "MET": ["CB", "CG", "SD", "CE"],
@@ -49,7 +49,7 @@ def pdb(path, chains=(("A", "AGSYLMKP", 25),), binder=None, binder_chain="Y", of
     return path
 
 
-def launch(tmp_path, hotspots=("A28",), chains="A", rule=None, count=8):
+def launch(tmp_path, hotspots=("A28",), chains="A", count=8):
     import yaml
     baselines = {"low": [[10,4],[10,3],[10,2],[30,1]],
                  "medium": [[5,6],[10,5],[5,4],[10,3],[20,2],[10,1]],
@@ -73,8 +73,6 @@ def launch(tmp_path, hotspots=("A28",), chains="A", rule=None, count=8):
                 runtime={"python": "/pinned/rfd4/.venv/bin/python", "repo": str(tmp_path),
                          "model_bundle": "/pinned/bundle", "hf_revision": "a" * 40,
                          "compile_cache_blob": "/pinned/cache/rfd4"})
-    if rule:
-        task["search_parameters"] = {"hotspot_atoms": rule}
     return task
 
 
@@ -106,7 +104,6 @@ def test_registration_is_closed_without_runtime(monkeypatch):
     assert spec["length_range"] == [10, 250]
     assert spec["parameters"]["num_samples"]["default"] == 8
     assert spec["parameters"]["recycle_preset"]["default"] == "medium"
-    assert spec["parameters"]["hotspot_atoms"]["default"] == "exposed_sidechain"
     assert spec["execution"]["hard_ceiling_seconds"] == 86400
 
 
@@ -122,9 +119,9 @@ def test_spec_follows_upstream_binder_recipe(tmp_path, no_convert):
     assert spec["contig"] == "50-120, /0, A1-8"
     assert spec["conditions"]["C_CRDGRP"] == {"1": [{"select": "sel('A/*/*/[N,CA,C,O]')"}]}
     assert spec["conditions"]["C_SEQ"] == {"true": [{"select": "sel('A')"}]}
-    # A28 is the 4th residue (TYR): label 4; most exposed side-chain atom of the fixture.
+    # A28 is the 4th residue (TYR): label 4; the whole residue is marked.
     (hot,) = spec["conditions"]["C_HOT"]["true"]
-    assert hot["select"].startswith("sel('A/*/4/[") and hot["select"].count(",") == 0
+    assert hot["select"] == "sel('A/*/4/[C,CA,CB,CD1,CD2,CE1,CE2,CG,CZ,N,O,OH]')"
     argv = no_convert[0]
     assert argv[:2] == ["/pinned/rfd4/.venv/bin/python", "-I"] and argv[2].endswith("write_target_cif.py")
     assert argv[5] == "A"
@@ -170,47 +167,21 @@ def test_no_hotspots_means_no_c_hot(tmp_path, no_convert):
     assert "C_HOT" not in json.loads((tmp_path / "rfd4_input.json").read_text())["binder"]["conditions"]
 
 
-@pytest.mark.parametrize("resname,rule,expected", [
-    ("TYR", "terminal_sidechain", ["OH"]), ("MET", "terminal_sidechain", ["CE"]),
-    ("LYS", "terminal_sidechain", ["NZ"]), ("LEU", "terminal_sidechain", ["CD1", "CD2"]),
-    ("PRO", "terminal_sidechain", ["CD"]), ("ALA", "terminal_sidechain", ["CB"]),
-    ("GLY", "terminal_sidechain", ["CA"]), ("GLY", "exposed_sidechain", ["CA"]),
-    ("SER", "whole_residue", ["C", "CA", "CB", "N", "O", "OG"]),
-])
-def test_hotspot_atom_rules(tmp_path, resname, rule, expected):
-    letter = {v: k for k, v in ONE.items()}[resname]
-    pdb(tmp_path / "target.pdb", chains=(("A", "AA" + letter + "AA", 1),))
+def test_hotspot_marks_the_whole_residue(tmp_path):
+    pdb(tmp_path / "target.pdb", chains=(("A", "AASAA", 1),))
     model = read_protein(tmp_path / "target.pdb")
     target = target_identity(tmp_path / "target.pdb", "A")
-    (chosen,), truncated = native.hotspot_atoms(model, target, ["A3"], rule)
-    assert chosen["atoms"] == expected and chosen["label_seq_id"] == 3 and truncated == []
-
-
-def test_exposed_rule_picks_the_most_exposed_present_sidechain_atom(tmp_path):
-    pdb(tmp_path / "target.pdb", chains=(("A", "AAYAA", 1),))
-    model = read_protein(tmp_path / "target.pdb")
-    target = target_identity(tmp_path / "target.pdb", "A")
-    (chosen,), _ = native.hotspot_atoms(model, target, ["A3"], "exposed_sidechain")
-    sasa = native._sasa(read_protein(tmp_path / "target.pdb"), ["A"])
-    side = {name: sasa[("A", 3, name)] for name in SIDECHAINS["TYR"]}
-    best = max(side.values())
-    assert len(set(side.values())) > 1  # the fixture really distinguishes atoms
-    assert chosen["atoms"] == [min(n for n, v in side.items() if v == best)]
+    (chosen,), truncated = native.hotspot_atoms(model, target, ["A3"])
+    assert chosen["atoms"] == ["C", "CA", "CB", "N", "O", "OG"] and chosen["label_seq_id"] == 3 and truncated == []
 
 
 def test_truncated_hotspot_uses_present_atoms_and_is_recorded(tmp_path, no_convert):
     pdb(tmp_path / "target.pdb", chains=(("A", "AGSYLMKP", 25),), truncate={("A", 31)})  # LYS -> CB only
-    for rule, expected in (("terminal_sidechain", ["CB"]), ("exposed_sidechain", ["CB"]),
-                           ("whole_residue", ["C", "CA", "CB", "N", "O"])):
-        sub = tmp_path / rule
-        sub.mkdir()
-        (sub / "target.pdb").write_bytes((tmp_path / "target.pdb").read_bytes())
-        task = launch(sub, hotspots=("A31",), rule=rule)
-        native.prepare(sub, task)
-        info = json.loads((sub / "rfd4_hotspots.json").read_text())
-        assert info["hotspot_from_truncated_residue"] == ["A31"]
-        assert info["selections"][0]["atoms"] == expected
-        assert info["target_incomplete_residues"] == ["A31"]
+    native.prepare(tmp_path, launch(tmp_path, hotspots=("A31",)))
+    info = json.loads((tmp_path / "rfd4_hotspots.json").read_text())
+    assert info["hotspot_from_truncated_residue"] == ["A31"]
+    assert info["selections"][0]["atoms"] == ["C", "CA", "CB", "N", "O"]
+    assert info["target_incomplete_residues"] == ["A31"]
 
 
 def test_tokens_and_training_crop_flag(tmp_path, no_convert):
@@ -225,7 +196,7 @@ def test_tokens_and_training_crop_flag(tmp_path, no_convert):
     ("gap_numbering", "complete contiguous map"), ("mapping", "hotspot mapping"),
     ("extra_chain", "unselected or reordered"), ("chain_break", "Chain break"),
     ("nonstandard", "Non-standard target residue|Unknown residue"), ("too_many_tokens", "tokens"),
-    ("rule", "hotspot_atoms"), ("preset", "recycle_preset")])
+    ("preset", "recycle_preset")])
 def test_invalid_inputs_fail_closed(tmp_path, no_convert, change, message):
     task = launch(tmp_path)
     if change == "gap_numbering":
@@ -246,8 +217,6 @@ def test_invalid_inputs_fail_closed(tmp_path, no_convert, change, message):
         task["target"]["sequence"] = "A" * 1000
         task["target"]["residue_numbers"] = list(range(1, 1001))
         task["hotspots_author"], task["hotspots_sequence"] = [], []
-    if change == "rule":
-        task["search_parameters"] = {"hotspot_atoms": "custom"}
     if change == "preset":
         task["search_parameters"] = {"recycle_preset": "extreme"}
     with pytest.raises(ValueError, match=message):
@@ -364,7 +333,7 @@ def test_fixture_pipeline_publishes_and_rejects_per_design(tmp_path, no_convert,
     report = json.loads((tmp_path / marker["assessment"]).read_text())
     assert report["sequence_source"] == "rfd4_proteina_codesign"
     assert report["downstream_assessments_pending"] == ["canonical_AF2"]
-    assert report["hotspot_atoms"]["rule"] == "exposed_sidechain"
+    assert report["hotspot_atoms"]["rule"] == "whole_residue"
     assert report["native_seed"] == 7 and report["native_binder_chain"] == "B"
     rejected = {r["index"]: r["reason"] for r in json.loads((tmp_path / "rejected_outputs.json").read_text())}
     assert set(rejected) == {2, 3} and "outside [50, 120]" in rejected[2] and rejected[3] == "no generated structure"

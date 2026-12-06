@@ -112,13 +112,6 @@
               "high"
             ]
           },
-          "hotspot_atoms": {
-            "enum": [
-              "exposed_sidechain",
-              "terminal_sidechain",
-              "whole_residue"
-            ]
-          },
           "backbone_tsr_k": {
             "enum": [
               1,
