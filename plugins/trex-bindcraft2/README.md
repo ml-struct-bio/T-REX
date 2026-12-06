@@ -1,7 +1,7 @@
 # trex-bindcraft2
 
 T-REX generator plugin for [BindCraft2](https://github.com/PacesaLab/BindCraft2),
-registered as the opt-in family `bindcraft2`. BindCraft v1 is not included; add it as a
+registered as the family `bindcraft2`, part of the default method pool. BindCraft v1 is not included; add it as a
 plugin ([adding methods](../../docs/adding_methods.md)).
 BindCraft2 runs in its own environment. Its native scores are diagnostic only:
 designs earn strict/SU credit only through the canonical `structure_refilter` AF2

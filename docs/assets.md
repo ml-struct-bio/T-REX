@@ -23,8 +23,8 @@ redistributed from a T-REX server.
 seven primary benchmark targets; the `her2aav` target label refers to the human HER2
 structure.
 
-Weights of the optional method plugins (BindCraft2, RFD4-Proteina, PXDesign,
-ESMFold2 and others) are not part of this collection; each plugin README gives its
+Weights of the method plugins (the default-pool BindCraft2, RFD4-Proteina and PXDesign,
+and optional ones such as ESMFold2) are not part of this collection; each plugin README gives its
 own download. Complexa ligand/AME checkpoints are not included.
 
 ## Download by hand

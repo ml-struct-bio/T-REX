@@ -60,13 +60,15 @@ All changes: [what's new in 1.1.0](docs/whats_new_1.1.0.md).
 ## Installation
 
 **Requirements.** Linux x86_64 with NVIDIA GPUs (validated on H100 80 GB), Slurm, an
-NVIDIA driver for CUDA 12.8, `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc` and
-[uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`). Run the
+NVIDIA driver for CUDA 12.8 (CUDA 13 for the default RFD4-Proteina install; its guide
+has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq` and
+[uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`). For the LLM:
+the Claude Code CLI (`claude` on `PATH`) or one extra GPU for a local Qwen model. Run the
 installation on a host with internet access, on storage that compute nodes also see.
 Full list: [requirements](docs/installation.md#requirements).
 
 **1. Clone and set up.** `trex setup` installs what every campaign needs (it can be
-rerun after an interruption):
+rerun after an interruption); the default-pool generators are plugins (step 3):
 
 - one design environment with the canonical AF2 evaluation, ProteinMPNN and
   Proteina-Complexa (its four search modes are optional built-in methods)
@@ -75,9 +77,6 @@ rerun after an interruption):
 - Foldseek and MMseqs2
 - the controller environment `.venv-serving` and `installation.env` (backend paths)
 - with `--with-qwen`: the local Qwen model
-
-The generators of the default pool (BindCraft2, RFD4-Proteina, PXDesign) are plugins
-with their own install guides ([plugins](docs/plugins.md)).
 
 ```bash
 git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
@@ -96,23 +95,23 @@ trex-validate --target cd45 --asset-root "$ASSETS/targets" \
   --require-backends --verify-backend-revisions
 ```
 
-**3. Install the default-pool plugins.** Follow the Install section (steps 1–5) of
-[BindCraft2](plugins/trex-bindcraft2/README.md),
-[RFD4-Proteina](plugins/trex-rfd4-proteina/README.md) and
-[PXDesign](plugins/trex-pxdesign/README.md); PXDesign's step 4 also builds the CD45
-alignment. BindCraft2's three paths go into the campaign in Quick Start step 2. Then
-combine the RFD4-Proteina and PXDesign runtime entries into one file:
+**3. Install the default-pool plugins** with the Install steps of
+[BindCraft2](plugins/trex-bindcraft2/README.md) (1–3; its paths are set in Quick Start
+step 2), [RFD4-Proteina](plugins/trex-rfd4-proteina/README.md) (1–5) and
+[PXDesign](plugins/trex-pxdesign/README.md) (1–5; step 4 also builds the CD45
+alignment). Then combine the RFD4-Proteina and PXDesign runtime entries into one file:
 
 ```bash
 RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # used again in the Quick Start
+# RFD4_HOME and PX: the folders you chose in the RFD4-Proteina and PXDesign guides
 jq -s '{methods: (map(.methods) | add)}' \
-  /absolute/path/to/methods_runtime.rfd4_proteina.json \
-  /absolute/path/to/pxdesign/methods_runtime.json > "$RUNTIME"
+  "$RFD4_HOME/methods_runtime.rfd4_proteina.json" \
+  "$PX/methods_runtime.json" > "$RUNTIME"
 ```
 
-**LLM.** Claude through Claude Code (`claude auth login`; no LLM GPU) or a local Qwen
-model (`trex setup --with-qwen`; one extra GPU). You choose it with `llm.profile`
-([LLM access](docs/llm_access.md)).
+**4. LLM access.** Claude through Claude Code (`claude auth login`; no LLM GPU) or a
+local Qwen model (`trex setup --with-qwen`; one extra GPU). You choose it with
+`llm.profile` ([LLM access](docs/llm_access.md)).
 
 ## Quick Start
 
@@ -142,7 +141,7 @@ BindCraft2 paths:
 
 ```bash
 sed -i "s|/REPLACE/absolute/path/to/trex-runs|$RUNS_ROOT|" "$STUDY_DIR/campaign.yaml"
-BC2=/absolute/path/to/BindCraft2-d502f19a      # the BindCraft2 checkout
+BC2="$(cd .. && pwd)/BindCraft2-d502f19a"     # next to T-REX and T-REX-assets
 cat >> "$STUDY_DIR/installation.env" <<EOF
 TREX_CLAUDE_BINARY=$(command -v claude)
 TMPDIR=/tmp
@@ -157,7 +156,7 @@ EOF
 **3. Prepare the run.** The runtime registry combines the built-in contracts, the
 plugin contracts and your runtime file. `trex campaign profile` checks the target
 inputs; `trex prepare` freezes the code and inputs into a new run directory and writes
-its Slurm script. Replace the Slurm account and partition with yours:
+its Slurm script. Replace the Slurm account, partition and GPU type with yours:
 
 ```bash
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
@@ -217,7 +216,7 @@ options.
 | [Assets](docs/assets.md) | Weights and target structures, their upstream sources, site mirrors, verification |
 | [LLM access](docs/llm_access.md) | Claude Code and local Qwen profiles |
 | [Claude Code CLI](docs/claude-cli.md) | Login on compute nodes, proxies, token file |
-| [First run (CD45)](docs/first_run.md) | Step-by-step minimal run and scaling up |
+| [First run (CD45)](docs/first_run.md) | Step-by-step first run with the default pool, and scaling up |
 | [Customize a campaign](docs/customize.md) | What to edit to change run length, GPUs, LLM, methods, target or cutoffs |
 | [Configuration](docs/configuration.md) | `campaign.yaml` fields |
 | [Preparing and running](docs/running.md) | `trex prepare`, runtime registry, run directory, controller settings, monitor and stop, operator commands, all commands |
