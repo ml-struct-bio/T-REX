@@ -59,11 +59,16 @@ and context in the example match exactly this file.
 Nothing else needs to change for this run.
 
 **3. Check the inputs and prepare the run.** Run from the checkout with the
-controller environment active. `--runs-root` must equal `run.archive_root`.
+controller environment active. `--runs-root` must equal `run.archive_root`. Set the first
+three lines to your Slurm account (see `sacctmgr show assoc user=$USER format=account`), GPU
+partition and GPU type.
 
 ```bash
+ACCOUNT=YOUR_SLURM_ACCOUNT
+PARTITION=YOUR_GPU_PARTITION
+GPU_TYPE=h100
 RUNS_ROOT=/absolute/path/to/trex-runs   # the value of run.archive_root
-RUN_ID=cd45-first-run
+RUN_ID=cd45-first-run-$(date +%Y%m%d-%H%M%S)   # a new folder on every attempt
 RUN_DIR="$RUNS_ROOT/$RUN_ID"
 # Runtime registry: built-in and plugin contracts plus the runtime file $RUNTIME
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
@@ -77,14 +82,14 @@ trex prepare --config "$STUDY_DIR/campaign.yaml" \
   --runs-root "$RUNS_ROOT" --run-id "$RUN_ID" \
   --require-method bindcraft2 --require-method rfd4_proteina --require-method pxdesign \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
-  --account YOUR_SLURM_ACCOUNT --partition YOUR_GPU_PARTITION --gpu-type h100
+  --account "$ACCOUNT" --partition "$PARTITION" --gpu-type "$GPU_TYPE"
 ```
 
 `trex campaign profile` prints the target identity. `trex prepare` writes and checks the
 run directory and prints `"status": "prepared"`; if it fails, fix the cause and use a new
 `RUN_ID` ([details](running.md#trex-prepare)). Each `--require-method` makes prepare fail
 unless that plugin method is selected. `launch.sbatch` always requests
-`--gres=gpu:<type>:<count>`; set `--gpu-type` to your cluster's GPU type name. `--provider-max-attempts` caps the number of LLM calls.
+`--gres=gpu:<type>:<count>`; set `GPU_TYPE` to your cluster's GPU type name. `--provider-max-attempts` caps the number of LLM calls.
 
 **4. Launch.**
 

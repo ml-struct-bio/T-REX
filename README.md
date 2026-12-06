@@ -138,22 +138,26 @@ EOF
 **3. Prepare the run.** The runtime registry combines the built-in contracts, the
 plugin contracts and your runtime file. `trex campaign profile` checks the target
 inputs; `trex prepare` freezes the code and inputs into a new run directory and writes
-its Slurm script. Replace the Slurm account, partition and GPU type with yours:
+its Slurm script. Set the first three lines to your Slurm account (see `sacctmgr show assoc user=$USER format=account`), GPU partition and GPU type:
 
 ```bash
+ACCOUNT=YOUR_SLURM_ACCOUNT
+PARTITION=YOUR_GPU_PARTITION
+GPU_TYPE=h100
+RUN_ID=cd45-first-run-$(date +%Y%m%d-%H%M%S)   # a new folder on every attempt
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
   '.[0] * .[1] | del(.notes) | .methods_runtime = {path: $path, sha256: $sha}' \
   "$STUDY_DIR/runtime_registry.json" "$STUDY_DIR/plugin_contracts.json" \
   > "$STUDY_DIR/runtime_registry.full.json"
-RUN_DIR=$RUNS_ROOT/cd45-first-run
+RUN_DIR=$RUNS_ROOT/$RUN_ID
 trex campaign profile --config "$STUDY_DIR/campaign.yaml"
 trex prepare --config "$STUDY_DIR/campaign.yaml" \
   --runtime-registry "$STUDY_DIR/runtime_registry.full.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
-  --runs-root "$RUNS_ROOT" --run-id cd45-first-run \
+  --runs-root "$RUNS_ROOT" --run-id "$RUN_ID" \
   --require-method bindcraft2 --require-method rfd4_proteina --require-method pxdesign \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
-  --account YOUR_SLURM_ACCOUNT --partition YOUR_GPU_PARTITION --gpu-type h100
+  --account "$ACCOUNT" --partition "$PARTITION" --gpu-type "$GPU_TYPE"
 ```
 
 It prints `"status": "prepared"` when the run directory is complete. Prepare never
