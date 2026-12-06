@@ -217,6 +217,25 @@ def test_status_uses_current_evidence_schema_names(tmp_path: Path) -> None:
     assert 'n_strict_success' not in evidence
     assert 'worker_wall_gpu_h' not in evidence
 
+def test_status_method_table_puts_redesigns_under_their_root_generator(tmp_path: Path) -> None:
+    from dataclasses import replace
+    from trex.campaign.presentation import render_status
+    from trex.evidence.route_ledger import COLUMNS
+    def route(family, root, launches, gpu_h, strict, su):
+        values = dict.fromkeys(COLUMNS) | {'family': family, 'root_family': root, 'launches': {'closed': launches, 'closed_without_finals': 1},
+                                           'route_gpu_h': gpu_h, 'strict_rows': strict, 'owned_su': su}
+        return [values[c] for c in COLUMNS]
+    ledger = {'columns': list(COLUMNS), 'routes': {'r1': route('rfd4_proteina', 'rfd4_proteina', 10, 2.0, 7, 5),
+                                                   'r2': route('proteinmpnn_redesign', 'rfd4_proteina', 3, 0.5, 4, 1)}}
+    archive = Archive(tmp_path / 'archive')
+    archive.append(replace(_evidence_summary_for_status(), route_ledger=ledger))
+    status = collect_campaign_status(archive.root)
+    rfd4 = status.methods['rfd4_proteina']
+    assert (rfd4['own']['launches'], rfd4['own']['su']) == (10, 5)
+    assert (rfd4['proteinmpnn_redesign']['launches'], rfd4['proteinmpnn_redesign']['su']) == (3, 1)
+    assert (rfd4['total']['su'], rfd4['total']['gpu_h']) == (6, 2.5) and list(status.methods) == ['rfd4_proteina']
+    assert 'rfd4_proteina' in render_status(status)
+
 def test_campaign_provenance_links_input_model_target_and_prompts(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr('trex.llm.claude_cli_client.cli_metadata', lambda : {'provider': 'claude_cli'})
     source = _campaign_file(tmp_path)

@@ -234,7 +234,7 @@ The report command also writes an HTML and JSON snapshot.
 
 ```bash
 squeue -u "$USER"                                  # is the job running?
-trex status "$RUN_DIR"                             # progress and archive integrity
+trex status "$RUN_DIR"                             # time, GPU-h, SU and per-method counts (--json: full detail)
 trex report "$RUN_DIR"                             # HTML + JSON report in $RUN_DIR/reports/<capture>/
 trex-analyze summary --archive-root "$RUN_DIR/archive" --json
 trex-analyze trace --archive-root "$RUN_DIR/archive" --limit 10

@@ -35,6 +35,9 @@ class CampaignStatus:
     warnings: tuple[str, ...]
     runtime_checkpoint: dict[str, Any] | None = None
     operational_health: dict[str, Any] | None = None
+    methods: dict[str, Any] | None = None
+    llm_calls: dict[str, Any] | None = None
+    target: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -52,6 +55,9 @@ class CampaignStatus:
             "latest_evidence": self.latest_evidence,
             "runtime_checkpoint": self.runtime_checkpoint,
             "operational_health": self.operational_health,
+            "methods": self.methods,
+            "llm_calls": self.llm_calls,
+            "target": self.target,
             "provenance": {
                 "present": bool(self.provenance_files),
                 "files": list(self.provenance_files),
@@ -146,6 +152,54 @@ def _compact_evidence(evidence: EvidenceSummary | None) -> dict[str, Any] | None
         for name in names
         if hasattr(evidence, name) and getattr(evidence, name) is not None
     }
+
+
+def _method_table(evidence: EvidenceSummary | None) -> dict[str, Any]:
+    """Route-ledger totals per root generator: its own launches, ProteinMPNN redesigns of its
+    backbones, and everything descended from its backbones (total). Owned SU sums to run SU."""
+    from ..evidence.route_ledger import ledger_row
+    ledger = getattr(evidence, "route_ledger", None)
+    if not isinstance(ledger, dict) or not isinstance(ledger.get("routes"), dict):
+        return {}
+    table: dict[str, Any] = {}
+    for rid in ledger["routes"]:
+        row = ledger_row(ledger, rid) or {}
+        family, root = row.get("family"), row.get("root_family")
+        root = family if root is None else root if isinstance(root, str) else "mixed"
+        parts = table.setdefault(root, {part: {"launches": 0, "gpu_h": 0.0, "strict": 0, "su": 0}
+                                        for part in ("own", "proteinmpnn_redesign", "total")})
+        for part in {"total", "own" if family == root else family} & set(parts):
+            cell = parts[part]
+            cell["launches"] += sum(n for state, n in (row.get("launches") or {}).items()
+                                    if state != "closed_without_finals")
+            cell["gpu_h"] += float(row.get("route_gpu_h") or 0.0)
+            cell["strict"] += int(row.get("strict_rows") or 0)
+            cell["su"] += int(row.get("owned_su") or 0)
+    return dict(sorted(table.items()))
+
+
+def _llm_calls(archive: Archive) -> dict[str, Any]:
+    from ..schemas import LLMCallRecord
+    calls = list(archive.iter_records(LLMCallRecord))
+    failed = [call for call in calls if call.fail_reason]
+    last = None
+    if failed:
+        attempts = (failed[-1].provider_usage or {}).get("attempt_failures") or [{}]
+        last = attempts[-1].get("rejected_public_text") or failed[-1].fail_reason
+    # Failing since the last call that returned output (abstentions without a model call do not count).
+    answered = [i for i, call in enumerate(calls) if not call.fail_reason and (call.tokens_out or 0) > 0]
+    failing = [i for i, call in enumerate(calls) if call.fail_reason]
+    return {"total": len(calls), "failed": len(failed), "last_failure": last,
+            "latest_failed": bool(failing) and failing[-1] > max(answered, default=-1)}
+
+
+def _target_detail(root: Path) -> dict[str, Any] | None:
+    path = root.parent / "target_constraint.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return {"chains": data.get("chain_ids"), "hotspots": data.get("hotspots")} if isinstance(data, dict) else None
 
 
 def _provenance_input_summary(root: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -264,4 +318,7 @@ def collect_campaign_status(archive_root: Path | str) -> CampaignStatus:
         warnings=tuple(warnings),
         runtime_checkpoint=checkpoint,
         operational_health=read_operational_health(root),
+        methods=_method_table(evidence),
+        llm_calls=_llm_calls(archive),
+        target=_target_detail(root),
     )
