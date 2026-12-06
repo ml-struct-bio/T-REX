@@ -95,11 +95,11 @@ trex-validate --target cd45 --asset-root "$ASSETS/targets" \
   --require-backends --verify-backend-revisions
 ```
 
-**3. Install the default-pool plugins** with the Install steps of
-[BindCraft2](plugins/trex-bindcraft2/README.md) (1–3; its paths are set in Quick Start
-step 2), [RFD4-Proteina](plugins/trex-rfd4-proteina/README.md) (1–5) and
-[PXDesign](plugins/trex-pxdesign/README.md) (1–5; step 4 also builds the CD45
-alignment). Then combine the RFD4-Proteina and PXDesign runtime entries into one file:
+**3. Install the default-pool plugins** with the Setup and Check of
+[BindCraft2](plugins/trex-bindcraft2/README.md),
+[RFD4-Proteina](plugins/trex-rfd4-proteina/README.md) and
+[PXDesign](plugins/trex-pxdesign/README.md) (its setup also builds the CD45 alignment).
+Then combine the RFD4-Proteina and PXDesign runtime entries into one file:
 
 ```bash
 RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # used again in the Quick Start

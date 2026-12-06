@@ -29,7 +29,7 @@ checkpoint, `biohub/ESMFold2-Fast` must also be pinned.
 
 T-REX does not redistribute weights. Download `biohub/ESMC-6B`, `biohub/ESMFold2` and, if
 needed, `biohub/ESMFold2-Fast` from Hugging Face at the commits and with the commands in
-[trex-esmfold2 Weights](../trex-esmfold2/README.md#weights) (the `fetch` helper and its first
+[trex-esmfold2 setup](../trex-esmfold2/README.md#setup) (the `fetch` helper and its first
 two `fetch` lines, plus the third for ESMFold2-Fast); `ccd_path` is the `ccd.pkl`
 described there.
 

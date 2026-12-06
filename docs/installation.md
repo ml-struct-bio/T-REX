@@ -14,7 +14,7 @@ existing installation or for troubleshooting. Software versions are recorded in
   and `uv` 0.11.1.
 - `jq`, for the plugin guides and the runtime registry of a campaign.
 - On the GPU nodes: an NVIDIA driver compatible with CUDA 12.8 (CUDA 13 for the default
-  RFD4-Proteina install; [its guide](../plugins/trex-rfd4-proteina/README.md#2-native-environment)
+  RFD4-Proteina install; [its guide](../plugins/trex-rfd4-proteina/DETAILS.md#native-environment)
   has a CUDA 12 route). Serving a local Qwen model also needs a CUDA toolkit (`nvcc`;
   [below](#controller-and-serving-environment)).
 - Run the installer on a host with outbound network access for Git checkouts,

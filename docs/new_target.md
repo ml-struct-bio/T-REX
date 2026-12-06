@@ -109,7 +109,7 @@ reference positions that disagree with the target context.
 
 PXDesign (in the default method pool) and the optional Protenix or Boltz-2 observations
 need a target MSA, so a new target needs one unless you remove `pxdesign` from
-`run.enabled_families`. The [PXDesign README](../plugins/trex-pxdesign/README.md#4-runtime-entry)
+`run.enabled_families`. The [PXDesign README](../plugins/trex-pxdesign/README.md#setup)
 shows how to build it. Give one per distinct target chain in the campaign YAML; prepare checks each alignment
 query against the structure and freezes the files:
 

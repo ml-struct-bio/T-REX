@@ -54,7 +54,7 @@ and context in the example match exactly this file.
   through an environment module (for example a site HTTPS proxy module), also set
   `TREX_CLAUDE_PROXY_MODULE` to that module; `launch.sbatch` loads it before the
   controller starts ([Claude Code CLI](claude-cli.md)). Add the three
-  `TREX_BINDCRAFT2_*` paths ([BindCraft2](../plugins/trex-bindcraft2/README.md#4-configuration)).
+  `TREX_BINDCRAFT2_*` paths ([BindCraft2](../plugins/trex-bindcraft2/DETAILS.md#configuration)).
 
 Nothing else needs to change for this run.
 
