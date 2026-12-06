@@ -163,8 +163,9 @@ OK	pxdesign	Pinned source and checkpoint hashes verified; certification not requ
 Validated 1 backend extension(s).
 ```
 
-A `FAIL` line names the first failed check. On a CPU-only compute node the check can exceed
-its 60 s import limit (DeepSpeed CPU fallback); run it on the install host or a GPU node.
+A `FAIL` line names the first failed check. The first import on a compute node can take a few
+minutes while its files are read from shared storage (longer on a CPU-only node, where
+DeepSpeed falls back to CPU); the check allows up to 300 s.
 
 ## Action parameters
 

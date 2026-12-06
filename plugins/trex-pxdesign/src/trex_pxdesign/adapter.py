@@ -71,7 +71,7 @@ def validate_environment(runtime):
          "from pxdbench.tools.base import subprocess_environment; "
          "assert subprocess_environment(0, {'CUDA_VISIBLE_DEVICES': 'GPU-assigned'})['CUDA_VISIBLE_DEVICES'] == 'GPU-assigned'; "
          "print(pxdbench.__path__[0])"],
-        cwd=runtime["repo"], capture_output=True, text=True, timeout=60)
+        cwd=runtime["repo"], capture_output=True, text=True, timeout=300)
     if result.returncode:
         raise ValueError("PXDesign native imports failed: " + result.stderr[-2000:])
     native_bin = Path(runtime["python"]).parent
