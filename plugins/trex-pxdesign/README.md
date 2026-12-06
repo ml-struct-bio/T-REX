@@ -18,8 +18,8 @@ read. About 17 GB of disk, on a filesystem the GPU nodes can read.
 uv pip install --python "$(command -v python)" -e plugins/trex-pxdesign
 
 # 2. Native environment (upstream install.sh with pinned versions; about 10 minutes)
-PX=/absolute/path/to/pxdesign          # install root
-TREX=/absolute/path/to/T-REX           # T-REX checkout (controller environment in .venv-serving)
+PX="$(cd .. && pwd)/pxdesign"          # install root; any folder the compute nodes can read
+TREX="$PWD"                            # T-REX checkout (controller environment in .venv-serving)
 mkdir -p "$PX"
 
 git clone https://github.com/bytedance/PXDesign "$PX/PXDesign"
@@ -97,7 +97,7 @@ to the query-only `pairing.a3m`.
 ```bash
 MSA="$PX/msa/cd45"
 mkdir -p "$MSA" && cd "$MSA"
-cp /absolute/path/to/T-REX-assets/targets/bindcraft_targets/CD45.pdb .
+cp "$TREX/../T-REX-assets/targets/bindcraft_targets/CD45.pdb" .
 # The exact chain sequence T-REX reads from the structure
 SEQ=$(cd "$TREX" && .venv-serving/bin/python -c \
   'import sys; from trex.methods.contracts import target_identity; print(target_identity(sys.argv[1], ["A"])["sequence"])' \
@@ -114,7 +114,7 @@ rm colabfold.tar.gz uniref.a3m CD45.pdb             # keep only the two alignmen
 grep -c '^>' non_pairing.a3m                        # more than 1 (101 for CD45)
 
 # Runtime entry $PX/methods_runtime.json, with the SHA256 of every file preflight checks
-RUNTIME="$PX/methods_runtime.json"
+PX_RUNTIME="$PX/methods_runtime.json"
 CUDA_HOME=/usr/local/cuda-12.6                 # your CUDA 12 toolkit
 CUDNN="$PX/jax_cudnn/nvidia/cudnn/lib"
 jq -n --arg px "$PX" --arg w "$W" --arg d "$D" --arg cuda "$CUDA_HOME" --arg cudnn "$CUDNN" \
@@ -128,7 +128,7 @@ jq -n --arg px "$PX" --arg w "$W" --arg d "$D" --arg cuda "$CUDA_HOME" --arg cud
     nvidia_package_root: "\($px)/env/lib/python3.11/site-packages/nvidia",
     cuda_link_lib: "\($px)/cuda_link_lib", cutlass_path: "\($px)/cutlass",
     target_msas: {($key): {sequence: $seq, msa_dir: $msa, msa_mode: "searched"}},
-    assets: {}}}}' > "$RUNTIME"
+    assets: {}}}}' > "$PX_RUNTIME"
 
 BENCH="$PX/PXDesignBench/pxdbench"
 { find "$D/checkpoint" "$D/ccd" "$W/af2" "$W/mpnn" "$MSA" -type f
@@ -137,9 +137,9 @@ BENCH="$PX/PXDesignBench/pxdbench"
     tools/af2/af2_predictor.py tools/protmpnn/vanilla_mpnn_predictor.py
 } | xargs -d '\n' realpath | sort -u | xargs -d '\n' sha256sum \
   | jq -Rn '[inputs | capture("^(?<h>[0-9a-f]{64})  (?<p>.+)$") | {(.p): .h}] | add' > "$PX/assets.json"
-jq --slurpfile a "$PX/assets.json" '.methods.pxdesign.assets = $a[0]' "$RUNTIME" > "$RUNTIME.tmp" \
-  && mv "$RUNTIME.tmp" "$RUNTIME"
-jq '.methods.pxdesign.assets | length' "$RUNTIME"    # 52 with this layout
+jq --slurpfile a "$PX/assets.json" '.methods.pxdesign.assets = $a[0]' "$PX_RUNTIME" > "$PX_RUNTIME.tmp" \
+  && mv "$PX_RUNTIME.tmp" "$PX_RUNTIME"
+jq '.methods.pxdesign.assets | length' "$PX_RUNTIME"    # 52 with this layout
 cd "$TREX"
 ```
 
@@ -148,11 +148,11 @@ Do not add files to these directories afterwards: preflight rejects any file tha
 
 ## Check
 
-From the T-REX checkout with the controller environment active (no GPU needed; under a
-minute, most of it hashing the weights):
+From the T-REX checkout with the controller environment active, on a host that can read
+the entry's `cuda_home` (`bin/nvcc`; on some clusters only GPU nodes can):
 
 ```bash
-TREX_METHODS_RUNTIME="$RUNTIME" TREX_DISABLE_ENTRYPOINT_BACKENDS=1 \
+TREX_METHODS_RUNTIME="$PX_RUNTIME" TREX_DISABLE_ENTRYPOINT_BACKENDS=1 \
 TREX_BACKEND_PLUGINS=trex_pxdesign.adapter:create_adapter trex-backend validate
 ```
 

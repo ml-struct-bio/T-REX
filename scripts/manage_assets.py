@@ -273,11 +273,15 @@ def configure(
     env_out: Path,
 ) -> None:
     """Connect asset files to existing backend checkouts; no environment installs."""
-    required = ["complexa", "af2", "proteinmpnn", "targets"]
-    # The Qwen snapshot is needed only by the local Qwen profiles: connected when installed.
-    qwen = [asset_path(root, e["path"]) for e in manifest["components"]["qwen"]["files"]]
-    with_qwen = any(path.exists() or path.is_symlink() for path in qwen)
-    components = selected_components(manifest, required + ["qwen"] * with_qwen)
+    required = ["af2", "proteinmpnn", "targets"]
+    # Complexa checkpoints (Complexa search modes) and the Qwen snapshot (local Qwen
+    # profiles) are optional: each is connected when installed.
+    def installed(name):
+        return any(asset_path(root, e["path"]).exists() or asset_path(root, e["path"]).is_symlink()
+                   for e in manifest["components"][name]["files"])
+    with_qwen = installed("qwen")
+    optional = [name for name in ("complexa", "qwen") if installed(name)]
+    components = selected_components(manifest, required + optional)
     for path in (complexa, community):
         if not path.is_dir():
             raise ValueError(f"Backend checkout does not exist: {path}")

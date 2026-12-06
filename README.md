@@ -33,55 +33,32 @@ compute-efficient binder design workflows.
 
 ## What's New in 1.1.0
 
-v1.0.0 is the version described in the paper
+v1.0.0 is the version in the paper
 (`git clone --branch v1.0.0 https://github.com/ml-struct-bio/T-REX.git`). v1.1.0 keeps
-the objective (structurally unique strict successes, SU, per worker GPU-hour) and the
-default strict-success cutoffs. The main changes:
-
-- **Method pool.** The default pool has BindCraft2, RFD4-Proteina and PXDesign as
-  generators, plus ProteinMPNN redesign and canonical AF2 evaluation. The four
-  Proteina-Complexa search modes are built in but outside the default pool;
-  ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are optional plugins. Add any of
-  them to `run.enabled_families` ([plugins](docs/plugins.md)). BindCraft (v1) and BoltzGen
-  are not included.
-- **The LLMs control the jobs.** New design setups start only on the Supervisor's approval,
-  under a GPU-hour lease it can extend or stop; the controller may also re-run a setup
-  that just produced a new SU. A failed decision approves nothing new.
-- **Planning runs in the background.** While the Planner and Supervisor decide, a free GPU
-  still takes queued evaluations and approved jobs, or, if nothing is queued, a copy of a
-  setup that just produced a new SU.
-- **Evaluation.** A design is still judged by one AF2-Multimer evaluation against the same
-  cutoffs, but the model is drawn from the five AF2-Multimer v3 models (v1.0.0 used
-  model_1), scRMSD superposes the binder on itself as in Complexa's benchmark, and
-  identical sequences are evaluated and credited once ([definitions](docs/definitions.md)).
-
-All changes: [what's new in 1.1.0](docs/whats_new_1.1.0.md).
+the objective and cutoffs; it changes the default method pool, lets the LLMs control jobs
+under GPU-hour leases, and draws the AF2 evaluation model from five:
+[what's new in 1.1.0](docs/whats_new_1.1.0.md).
 
 ## Installation
 
 **Requirements.** Linux x86_64 with NVIDIA GPUs (validated on H100 80 GB), Slurm, an
 NVIDIA driver for CUDA 12.8 (CUDA 13 for the default RFD4-Proteina install; its guide
-has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq` and
-[uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`). For the LLM:
+has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`,
+[uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`), and conda and a
+CUDA 12 toolkit (`nvcc`) for PXDesign. For the LLM:
 the Claude Code CLI (`claude` on `PATH`) or one extra GPU for a local Qwen model. Run the
 installation on a host with internet access, on storage that compute nodes also see.
+About 63 GB of disk for the default pool.
 Full list: [requirements](docs/installation.md#requirements).
 
 **1. Clone and set up.** `trex setup` installs what every campaign needs (it can be
 rerun after an interruption); the default-pool generators are plugins (step 3):
 
-- one design environment with the canonical AF2 evaluation, ProteinMPNN and
-  Proteina-Complexa (its four search modes are optional built-in methods)
-- Complexa, AF2 and ProteinMPNN weights and the seven benchmark target structures, in
-  the asset folder `$ASSETS` (keep it outside the checkout)
-- Foldseek and MMseqs2
-- the controller environment `.venv-serving` and `installation.env` (backend paths)
-- with `--with-qwen`: the local Qwen model
-
 ```bash
 git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
 cd T-REX
-ASSETS="$(cd .. && pwd)/T-REX-assets"        # the asset folder; used again below
+ASSETS="$(cd .. && pwd)/T-REX-assets"        # the asset folder, outside the checkout; used again below
+export UV_CACHE_DIR="$(cd .. && pwd)/uv-cache"  # uv cache on the checkout's filesystem (hardlinks, not copies)
 uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS"
 ```
 
@@ -95,40 +72,44 @@ trex-validate --target cd45 --asset-root "$ASSETS/targets" \
   --require-backends --verify-backend-revisions
 ```
 
-**3. Install the default-pool plugins** with the Setup and Check of
-[BindCraft2](plugins/trex-bindcraft2/README.md),
-[RFD4-Proteina](plugins/trex-rfd4-proteina/README.md) and
-[PXDesign](plugins/trex-pxdesign/README.md) (its setup also builds the CD45 alignment).
-Then combine the RFD4-Proteina and PXDesign runtime entries into one file:
+**3. Install the default-pool plugins.** This downloads BindCraft2, RFD4-Proteina and
+PXDesign with their weights next to the checkout, builds the CD45 alignment and writes
+`../methods_runtime.json`. Then check them on a host that can read your CUDA 12 toolkit
+(often a GPU node); the check prints one `OK` line per plugin:
 
 ```bash
-RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # used again in the Quick Start
-# RFD4_HOME and PX: the folders you chose in the RFD4-Proteina and PXDesign guides
-jq -s '{methods: (map(.methods) | add)}' \
-  "$RFD4_HOME/methods_runtime.rfd4_proteina.json" \
-  "$PX/methods_runtime.json" > "$RUNTIME"
+bash scripts/install_default_pool.sh --cuda-home /usr/local/cuda-12.6   # your CUDA 12 toolkit
+bash scripts/install_default_pool.sh --check
 ```
+
+Each step by hand: [BindCraft2](plugins/trex-bindcraft2/README.md),
+[RFD4-Proteina](plugins/trex-rfd4-proteina/README.md),
+[PXDesign](plugins/trex-pxdesign/README.md).
 
 **4. LLM access.** Claude through Claude Code (`claude auth login`; no LLM GPU) or a
 local Qwen model (`trex setup --with-qwen`; one extra GPU). You choose it with
-`llm.profile` ([LLM access](docs/llm_access.md)).
+`llm.profile` ([LLM access](docs/llm_access.md)). Check it with `claude auth status`.
 
 ## Quick Start
 
 A first run on CD45, one of the seven benchmark targets in the asset bundle, with the
 default method pool (BindCraft2, RFD4-Proteina, PXDesign, ProteinMPNN redesign and
 canonical AF2 evaluation): one worker GPU, two hours and Claude Code. It checks the
-installation end to end; it is not a benchmark. Run every command from the T-REX
-checkout with the controller environment active (`source .venv-serving/bin/activate`)
-and `ASSETS` and `RUNTIME` set as in Installation.
+installation. Run every command in one shell from the T-REX checkout, starting with:
+
+```bash
+source .venv-serving/bin/activate                # the controller environment
+ASSETS="$(cd .. && pwd)/T-REX-assets"            # as in Installation
+RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # written in Installation step 3
+```
 
 **1. Copy the example campaign** into a new campaign folder outside the checkout
 (`trex prepare` refuses a checkout with uncommitted files) and add the CD45 structure
 and your installation profile. Both folders below are created here; choose any paths:
 
 ```bash
-STUDY_DIR=$HOME/trex-studies/cd45            # new campaign folder (your editable copy)
-RUNS_ROOT=$HOME/trex-runs                     # new folder; each run gets a directory here
+STUDY_DIR="$(cd .. && pwd)/trex-studies/cd45"   # new campaign folder (your editable copy)
+RUNS_ROOT="$(cd .. && pwd)/trex-runs"            # new folder; each run gets a directory here
 mkdir -p "$(dirname "$STUDY_DIR")" "$RUNS_ROOT"
 cp -a examples/publication_campaign "$STUDY_DIR"
 cp "$ASSETS/targets/bindcraft_targets/CD45.pdb" "$STUDY_DIR/"
@@ -148,6 +129,7 @@ TMPDIR=/tmp
 TREX_BINDCRAFT2_REPO=$BC2
 TREX_BINDCRAFT2_PYTHON=$BC2/.venv/bin/python
 TREX_BINDCRAFT2_AF2_PARAMS=$ASSETS/checkpoints/af2
+# TREX_CLAUDE_PROXY_MODULE=<module>   # only if compute nodes reach the internet through a module (docs/claude-cli.md)
 EOF
 ```
 

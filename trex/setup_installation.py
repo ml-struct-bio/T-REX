@@ -253,7 +253,7 @@ def _install_tool(
     return executable
 
 
-CORE_ASSET_COMPONENTS = ("complexa", "af2", "proteinmpnn", "targets", "documentation")
+CORE_ASSET_COMPONENTS = ("af2", "proteinmpnn", "targets", "documentation")
 
 
 def _assets_complete(root: Path, manifest: dict, names=None) -> bool:
@@ -425,6 +425,7 @@ def setup_installation(
         (root / "config/reproducibility/production_stack.json").read_text()
     )
     # Every campaign needs the core components; the Qwen snapshot only the local Qwen profiles.
+    # Complexa checkpoints only the optional Complexa search modes (docs/assets.md).
     components = list(CORE_ASSET_COMPONENTS) + ["qwen"] * with_qwen
 
     print("\n[1/7] Preparing pinned backend sources", flush=True)

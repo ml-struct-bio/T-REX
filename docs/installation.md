@@ -57,6 +57,7 @@ then hardlinks files into the environments instead of copying them):
 | `UV_PYTHON_INSTALL_DIR` | `~/.local/share/uv/python` | uv's Python 3.12.13, the base interpreter of `.venv-serving` and the Complexa environment; must stay readable from compute nodes |
 | `CARGO_HOME` | `~/.cargo` | Rust packages fetched while building Foldseek and MMseqs2 |
 | `XDG_CACHE_HOME` | `~/.cache` | Other tool caches, such as pip and Hugging Face |
+| `CONDA_PKGS_DIRS` | `~/.conda/pkgs` | conda packages for the PXDesign environment |
 
 `trex setup` performs these steps, refuses to overwrite files it did not create, and
 can be rerun after an interruption:
@@ -67,7 +68,7 @@ can be rerun after an interruption:
    and applies `external/patches/bindcraft-production.patch` to BindCraft
    ([backend sources](#backend-sources)).
 2. Downloads the core assets from their pinned upstream sources: the
-   Complexa, AF2 and ProteinMPNN weights and the seven benchmark target structures
+   AF2 and ProteinMPNN weights and the seven benchmark target structures
    such as CD45. It verifies every file's SHA256 and links the weights into the
    backend checkouts. `--with-qwen` also downloads the Qwen3.6-27B-FP8 snapshot from
    Hugging Face, which only the local Qwen profiles need. `--asset-zip`
@@ -114,7 +115,7 @@ On Linux x86_64, use an NVIDIA driver compatible with PyTorch 2.10.0's CUDA 12.8
 build and a C++ compiler. To serve a local Qwen model, the serving GPU node also
 needs a CUDA toolkit (`nvcc`): FlashInfer builds kernels on its first run. Load your
 site's CUDA module or add `CUDA_HOME=<CUDA toolkit directory>` to your installation
-profile. Claude campaigns and the other steps on this
+profile. PXDesign also needs one ([its guide](../plugins/trex-pxdesign/README.md)). The other steps on this
 page do not need `nvcc`.
 
 From the T-REX checkout:

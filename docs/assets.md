@@ -11,15 +11,22 @@ redistributed from a T-REX server.
 
 | Component | Size | Contents | Source |
 | --- | ---: | --- | --- |
-| `complexa` | 7.03 GB | Proteina-Complexa protein-target checkpoint and autoencoder | Hugging Face, fixed revision |
 | `af2` | 5.59 GB | 15 AlphaFold2 parameter files, shared by canonical AF2 evaluation and Complexa | AlphaFold parameter archive (`alphafold_params_2022-12-06.tar`) |
 | `proteinmpnn` | 0.03 GB | Four vanilla ProteinMPNN weight files | GitHub, fixed commit |
 | `targets` | 0.001 GB | Seven benchmark target structures with their registered crops, chains and residue numbering | Proteina-Complexa GitHub, fixed commit |
 | `documentation` | <0.001 GB | Guides, version records, citations, notices and the installation inputs in `setup/` | Written from the manifest |
+| `complexa` | 7.03 GB | Proteina-Complexa protein-target checkpoint and autoencoder; only for the optional Complexa search modes | Hugging Face, fixed revision |
 | `qwen` | 30.89 GB | Qwen3.6-27B-FP8 model snapshot; only for the local Qwen profiles (`trex setup --with-qwen`) | Hugging Face, fixed revision |
 
-`trex setup` installs the first five components and `qwen` only with
-`--with-qwen`. The targets are BetV1, CbAgo, CD45, HER2, SC2RBD, IL7RA and PD-L1, the
+`trex setup` installs the first four components and `qwen` only with
+`--with-qwen`. To use the Complexa search modes, download `complexa` and rerun
+`trex setup`, which then connects it:
+
+```bash
+python scripts/manage_assets.py fetch --root ../T-REX-assets --component complexa
+```
+
+The targets are BetV1, CbAgo, CD45, HER2, SC2RBD, IL7RA and PD-L1, the
 seven primary benchmark targets; the `her2aav` target label refers to the human HER2
 structure.
 
@@ -34,8 +41,8 @@ Run from the checkout with any Python 3.10–3.12 (the standard library is enoug
 ```bash
 python scripts/manage_assets.py list
 python scripts/manage_assets.py fetch --root ../T-REX-assets \
-  --component complexa --component af2 --component proteinmpnn \
-  --component targets --component documentation
+  --component af2 --component proteinmpnn --component targets --component documentation
+python scripts/manage_assets.py fetch --root ../T-REX-assets --component complexa   # Complexa modes only
 python scripts/manage_assets.py fetch --root ../T-REX-assets --component qwen   # local Qwen only
 python scripts/manage_assets.py verify --root ../T-REX-assets
 ```
@@ -97,7 +104,7 @@ python scripts/manage_assets.py fetch --root ../my-assets --source-dir /path/to/
 # download from a web mirror that preserves the manifest paths
 python scripts/manage_assets.py fetch --root ../my-assets --base-url https://mirror.example.org/T-REX-assets
 # pack a verified collection into one ZIP, then import it (trex setup --asset-zip does the same)
-CORE="--component complexa --component af2 --component proteinmpnn --component targets --component documentation"
+CORE="--component af2 --component proteinmpnn --component targets --component documentation"
 python scripts/manage_assets.py build-zip --root /path/to/T-REX-assets --out T-REX-assets.zip $CORE
 python scripts/manage_assets.py import-zip --archive T-REX-assets.zip --root ../my-assets $CORE
 ```

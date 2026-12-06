@@ -6,7 +6,7 @@ redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-
 allocation and Claude Code. It needs the [installation](../README.md#installation),
 including the three plugins and the combined runtime file `$RUNTIME`, and a working
 `claude auth status`. Two
-hours on one GPU is an end-to-end check of the installation, not a benchmark.
+hours on one GPU is a check of the installation.
 
 The example folder [examples/publication_campaign](../examples/publication_campaign/README.md)
 contains the campaign configuration and target descriptions. Step 1 adds the
@@ -27,7 +27,7 @@ CD45 structure from the asset bundle and the installation profile from your chec
 refuses a checkout with uncommitted changes, so keep your study files elsewhere.
 
 ```bash
-STUDY_DIR="$HOME/trex-studies/cd45"
+STUDY_DIR="$(cd .. && pwd)/trex-studies/cd45"
 ASSETS=/absolute/path/to/T-REX-assets
 mkdir -p "$(dirname "$STUDY_DIR")"
 cp -a examples/publication_campaign "$STUDY_DIR"
@@ -46,7 +46,7 @@ and context in the example match exactly this file.
 **2. Fill in the paths.**
 
 - `campaign.yaml`: set `run.archive_root` to an absolute directory for runs, for
-  example `$HOME/trex-runs` written out in full.
+  example the folder `trex-runs` next to the checkout, written out in full.
 - `installation.env`: `trex setup` wrote the backend paths. For Claude, add
   `TREX_CLAUDE_BINARY=` followed by the output of `command -v claude`, and
   for either provider set `TMPDIR=/tmp` or another directory of at most 73 characters, as in
@@ -112,5 +112,5 @@ local Qwen use workers `['0', '1', '2']`, serving GPU `'3'` and
 Set `run.max_wall_hours` to the desired duration in hours and request at least one
 CPU per worker with `--cpus-per-task`. The built-in Complexa search modes
 (`complexa_beam`, `complexa_best_of_n`, `complexa_fk_steering`, `complexa_mcts`) are
-outside the default pool; add them to `run.enabled_families` to use them. Their
-contracts are already in `runtime_registry.json`.
+outside the default pool; add them to `run.enabled_families` to use them, after downloading their checkpoints
+([assets](assets.md)). Their contracts are already in `runtime_registry.json`.

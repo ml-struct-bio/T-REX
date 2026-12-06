@@ -35,7 +35,8 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 - Standard layout: `run.worker_gpus: ['0', '1', '2', '3']`, `run.max_wall_hours: 12`.
 - Built-in Complexa search modes (outside the default pool): add `complexa_beam`,
   `complexa_best_of_n`, `complexa_fk_steering` or `complexa_mcts` to
-  `run.enabled_families`. Their contracts are already in `runtime_registry.json`.
+  `run.enabled_families` and download their checkpoints first
+  ([assets](../../docs/assets.md)). Their contracts are already in `runtime_registry.json`.
 - Sonnet instead of Opus: `llm.profile: sonnet55_32k_medium`.
 - Local Qwen: merge the `run` fields of [qwen.fields.yaml](qwen.fields.yaml) into your
   `run` section and replace the whole `llm` section with its `llm` section. Replace the

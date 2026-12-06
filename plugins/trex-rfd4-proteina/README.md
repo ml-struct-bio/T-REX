@@ -13,7 +13,7 @@ Run from the T-REX checkout with the controller environment active
 About 10 GB of disk. `RFD4_HOME` is any folder the compute nodes can read.
 
 ```bash
-export RFD4_HOME=/path/to/rfd4-proteina      # any persistent folder
+export RFD4_HOME="$(cd .. && pwd)/rfd4-proteina"   # any folder the compute nodes can read; change if you like
 mkdir -p "$RFD4_HOME"
 
 # 1. Adapter, in the T-REX controller environment
