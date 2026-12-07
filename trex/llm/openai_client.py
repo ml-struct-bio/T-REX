@@ -164,6 +164,11 @@ class OpenAIClient(LLMClient):
         if self.check_local_context:
             # Qualified local-Qwen transport: explicit flag on every request.
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": self.enable_thinking}}
+            from .profiles import selected_local_profile
+            sampling = dict(getattr(selected_local_profile(), "decoding", {}).get("request_sampling", {}))
+            if "top_k" in sampling:  # not an OpenAI parameter; vLLM reads it from the body
+                kwargs["extra_body"]["top_k"] = sampling.pop("top_k")
+            kwargs.update(sampling)
         elif self.enable_thinking:
             # Plain OpenAI-compatible client: Qwen/vLLM flag only when requested;
             # other OpenAI-compatible endpoints never receive chat_template_kwargs.

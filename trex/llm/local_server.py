@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from urllib.request import ProxyHandler, build_opener
 
 from ..native.gpu import physical_gpu  # noqa: F401 - re-exported for existing callers
-from .registry import LOCAL_QWEN_MODEL, validate_local_qwen_endpoint
+from .registry import validate_local_qwen_endpoint
 
 
 class LocalServerConfigurationError(ValueError):
@@ -76,9 +76,11 @@ def serving_decoding_flags() -> list[str]:
     without a qualified profile, the plain server default applies (thinking disabled
     in the chat template).
     """
-    from .profiles import qualified_local_profile, campaign_contract_active
+    from .profiles import qualified_local_profile, campaign_contract_active, selected_local_profile
     if qualified_local_profile(os.environ.get("TREX_LLM_PROFILE")) or campaign_contract_active():
-        return ["--reasoning-parser", "qwen3"]
+        decoding = getattr(selected_local_profile(), "decoding", {})
+        return ["--reasoning-parser", decoding.get("server_reasoning_parser", "qwen3"),
+                *decoding.get("server_flags", [])]
     return ["--default-chat-template-kwargs", json.dumps({"enable_thinking": False})]
 
 
@@ -150,7 +152,9 @@ def managed_local_server(archive: Path):
         raise TimeoutError("No allocation time remains for local server startup")
     # An explicit served_model_name is served as given; otherwise campaign llm.server
     # configurations serve the local Qwen alias.
-    served_name = config.get("served_model_name") or LOCAL_QWEN_MODEL.split("/", 1)[1]
+    from .profiles import local_qwen_model, selected_local_profile
+    decoding = getattr(selected_local_profile(), "decoding", {})
+    served_name = config.get("served_model_name") or local_qwen_model().split("/", 1)[1]
     if not isinstance(served_name, str) or not served_name.strip() or any(c.isspace() for c in served_name):
         raise LocalServerConfigurationError("served_model_name must be a non-empty name without whitespace")
     command = [config["python"], "-m", "vllm.entrypoints.openai.api_server",
@@ -162,9 +166,11 @@ def managed_local_server(archive: Path):
                # (same-tick re-asks and re-decisions); greedy outputs were identical with and without it.
                "--enable-prefix-caching"]
     if config.get("mtp", False):
-        command.extend(["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": 3})])
+        command.extend(["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": 3,
+                                                               **decoding.get("mtp_options", {})})])
     # The served model process never receives credentials.
-    env = worker_environment({"CUDA_VISIBLE_DEVICES": physical_gpu(config["gpu"])})
+    env = worker_environment({"CUDA_VISIBLE_DEVICES": physical_gpu(config["gpu"]),
+                              **decoding.get("server_env", {})})
     # Calling a venv Python by absolute path does not activate its command-line
     # tools. FlashInfer invokes ninja by name; keep the venv symlink location.
     python_bin = Path(config["python"]).parent

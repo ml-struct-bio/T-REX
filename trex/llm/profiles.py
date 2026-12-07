@@ -24,10 +24,12 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Mapping
 
 LOCAL_QWEN_MODEL = "vllm/Qwen/Qwen3.6-27B-FP8"
+LOCAL_QWEN4_MODEL = "vllm/Qwen/Qwen4-35B-A3B-FP8"
+LOCAL_QWEN_MODELS = frozenset({LOCAL_QWEN_MODEL, LOCAL_QWEN4_MODEL})
 CAMPAIGN_LLM_PROFILES = frozenset({
     "qwen_v1", "sonnet55_v1", "opus5_v1", "opus5_32k_v1",
     "sonnet55_medium_v1", "opus5_medium_v1", "opus5_32k_medium",
-    "sonnet55_32k_medium", "qwen_32k", "qwen_32k_nothink",
+    "sonnet55_32k_medium", "qwen_32k", "qwen_32k_nothink", "qwen4_32k_nothink",
 })
 JSON_OUTER_OBJECT = "outer_object_v1"
 JSON_FIRST_PARSEABLE_OBJECT = "first_parseable_object_v0"
@@ -195,6 +197,43 @@ PROFILES["qwen_32k_nothink"] = replace(
            "as in ORIGINAL_DEFAULTS (enable_thinking False) and legacy_public_qwen "
            "(first public T-REX release)."),
 )
+
+
+# qwen_32k_nothink transport and call ceilings on Qwen4-35B-A3B-FP8: vLLM Qwen4 recipe
+# serving (H100, text only) and the Qwen model card's non-thinking sampling, all sent
+# per request.
+PROFILES["qwen4_32k_nothink"] = replace(
+    PROFILES["qwen_32k_nothink"], name="qwen4_32k_nothink", requested_model=LOCAL_QWEN4_MODEL,
+    planner_temperature=0.7, supervisor_temperature=0.7,
+    decoding={
+        **PROFILES["qwen_32k_nothink"].decoding,
+        "request_sampling_parameters": "temperature 0.7 per role, top_p 0.8, top_k 20, presence_penalty 1.5",
+        "planner_temperature": 0.7, "supervisor_temperature": 0.7,
+        "request_sampling": {"top_p": 0.8, "top_k": 20, "presence_penalty": 1.5},
+        "sampling_defaults_source": "Qwen model card, non-thinking mode; all values sent per request",
+        "server_reasoning_parser": "qwen4",
+        "server_flags": ["--kv-cache-dtype", "nvfp4", "--attention-config.indexer_kv_dtype", "fp8",
+                         "--language-model-only"],
+        "server_env": {"VLLM_USE_RUST_FRONTEND": "1"},
+        "mtp_options": {"index_share_for_mtp_iteration": True},
+    },
+    notes=(PROFILES["qwen_32k"].notes + " Qwen4-35B-A3B-FP8, thinking off, Qwen model card "
+           "non-thinking sampling; vLLM Qwen4 recipe server flags."),
+)
+
+
+def selected_local_profile() -> LLMProfile | None:
+    """The local Qwen profile this process runs under (resolved record, else TREX_LLM_PROFILE)."""
+    for name in ((resolved_from_environment() or {}).get("profile"), os.environ.get("TREX_LLM_PROFILE")):
+        if qualified_local_profile(name):
+            return PROFILES[name]
+    return None
+
+
+def local_qwen_model() -> str:
+    """The selected local profile's model; the Qwen3.6 reference model otherwise."""
+    selected = selected_local_profile()
+    return selected.requested_model if selected else LOCAL_QWEN_MODEL
 
 
 def qualified_local_profile(name: str | None) -> bool:

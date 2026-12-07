@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 from .base import LLMClient
 from .claude_cli_client import ClaudeCLIClient, DEFAULT_MODEL
-from .profiles import LOCAL_QWEN_MODEL, campaign_contract_active
+from .profiles import LOCAL_QWEN_MODEL, LOCAL_QWEN_MODELS, campaign_contract_active, local_qwen_model
 
 # Provider detection rules outside campaign profiles (checked in order).
 _PROVIDER_PREFIXES = [
@@ -62,12 +62,13 @@ def validate_local_qwen_endpoint(endpoint: str) -> None:
 
 def local_qwen_metadata() -> dict:
     from ..provenance import verify_model_manifest
+    model = local_qwen_model()
     if not os.environ.get("TREX_QWEN_MODEL_PATH"):
         from .local_server import check_endpoint
         endpoint = os.environ.get("TREX_VLLM_BASE_URL", "")
-        check_endpoint(endpoint, LOCAL_QWEN_MODEL.split("/", 1)[1])
-        return {"provider": "vllm", "client_model": LOCAL_QWEN_MODEL,
-                "served_name": LOCAL_QWEN_MODEL.split("/", 1)[1],
+        check_endpoint(endpoint, model.split("/", 1)[1])
+        return {"provider": "vllm", "client_model": model,
+                "served_name": model.split("/", 1)[1],
                 "content_sha256": None, "weights_available_locally": False,
                 "checkpoint_identity_status": "served_alias_only_unverified",
                 "base_url": endpoint}
@@ -75,8 +76,8 @@ def local_qwen_metadata() -> dict:
     model_path = Path(os.environ["TREX_QWEN_MODEL_PATH"]).resolve()
     manifest_path = Path(os.environ["TREX_MODEL_MANIFEST"]).resolve()
     digest = verify_model_manifest(model_path, json.loads(manifest_path.read_text()))
-    return {"provider": "vllm", "client_model": LOCAL_QWEN_MODEL,
-            "served_name": LOCAL_QWEN_MODEL.split("/", 1)[1],
+    return {"provider": "vllm", "client_model": model,
+            "served_name": model.split("/", 1)[1],
             "path": str(model_path), "manifest_path": str(manifest_path),
             "content_sha256": digest, "weights_available_locally": True,
             "checkpoint_identity_status": "weights_manifest_verified",
@@ -105,7 +106,7 @@ def _claude_cli_model_ok(model: str) -> bool:
 
 def detect_provider(model: str, *, campaign: bool | None = None) -> str:
     """Return the transport for ``model``; raise ValueError when not admissible."""
-    if model == LOCAL_QWEN_MODEL:
+    if model in LOCAL_QWEN_MODELS:
         return "vllm"
     if model.startswith("claude-cli/"):
         if not _claude_cli_model_ok(model):

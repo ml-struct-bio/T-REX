@@ -5,7 +5,7 @@ import json
 import time
 
 from ..schemas import LLMCallRecord
-from .registry import LOCAL_QWEN_MODEL, qualified_local_qwen_transport
+from .registry import LOCAL_QWEN_MODELS, qualified_local_qwen_transport
 
 
 class ContextHealthStop(RuntimeError):
@@ -25,7 +25,7 @@ class ContextHealthGuard:
         # Only the qualified local-Qwen transport prechecks context. Any other
         # client (outside campaign profiles) keeps the per-call fallback to
         # deterministic candidates and never stops the campaign.
-        self.enabled = model == LOCAL_QWEN_MODEL and qualified_local_qwen_transport()
+        self.enabled = model in LOCAL_QWEN_MODELS and qualified_local_qwen_transport()
         self.threshold = threshold
         self.seen = ({r.call_id for r in archive.iter_records(LLMCallRecord, copy_records=False)}
                      if self.enabled else set())
@@ -40,7 +40,7 @@ class ContextHealthGuard:
             if record.call_id in self.seen:
                 continue
             self.seen.add(record.call_id)
-            if record.model != LOCAL_QWEN_MODEL:
+            if record.model not in LOCAL_QWEN_MODELS:
                 continue
             budget = (record.provider_usage or {}).get("context_budget")
             if not isinstance(budget, dict):
