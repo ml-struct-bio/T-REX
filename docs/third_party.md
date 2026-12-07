@@ -25,6 +25,7 @@ below only where this repository records them; otherwise see the upstream licenc
 | MMseqs2 | [soedinglab/MMseqs2](https://github.com/soedinglab/MMseqs2) | See the upstream licence |
 | PROPKA (`diagnostics` extra) | PyPI package `propka` 3.5.1 | See the upstream licence |
 | Qwen3.6-27B-FP8 | [Hugging Face snapshot](https://huggingface.co/Qwen/Qwen3.6-27B-FP8/tree/ec4160bf26124fa57e6451d070ee0c459a36d5b7) | Weights: Apache-2.0 |
+| Qwen4-35B-A3B-FP8 (optional) | [Hugging Face snapshot](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/tree/4d35041fcd017a5608bd83bb65388757919d029c) | Weights: Apache-2.0 |
 | vLLM | [vllm-project/vllm](https://github.com/vllm-project/vllm) | See the upstream licence |
 | Claude Code | [code.claude.com](https://code.claude.com/docs/en/setup) | Anthropic's terms for your subscription |
 
