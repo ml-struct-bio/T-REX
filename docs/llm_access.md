@@ -11,8 +11,9 @@ API-key providers.
 | `sonnet55_32k_medium` | Claude Sonnet 5.5 through Claude Code | Claude subscription login; no GPU |
 | `qwen_32k` | Local Qwen3.6-27B-FP8, thinking on | vLLM serving environment, weights, one GPU |
 | `qwen_32k_nothink` | Local Qwen3.6-27B-FP8, thinking off (Planner temperature 0.2, Supervisor 0.0); the recommended Qwen profile | as above |
+| `qwen4_32k_nothink` | Optional local Qwen4-35B-A3B-FP8, thinking off (Qwen model card sampling: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5) | its own serving environment (below), weights, one GPU |
 
-All four request at most 32,768 output tokens per call with a 600 s timeout; the
+All five request at most 32,768 output tokens per call with a 600 s timeout; the
 Claude profiles use medium effort.
 
 **Claude Code.** Install Claude Code 2.1.284 or later
@@ -36,3 +37,30 @@ is not counted in the SU per GPU-hour denominator; report it separately.
 smaller run keep the GPU indices consecutive, for example `run.worker_gpus: ['0']`,
 `run.llm_gpu: '1'`, `llm.server.gpu: '1'` and `run.charged_worker_gpus: 1`. The first
 server start needs `nvcc` ([installation](installation.md#controller-and-serving-environment)).
+
+## Optional local Qwen4
+
+`qwen4_32k_nothink` serves Qwen4-35B-A3B-FP8. It needs a newer vLLM than
+`.venv-serving`, so it has its own serving environment; the controller and the Qwen3.6
+profiles are unchanged.
+
+1. Install the weights and the environment (rerun of `trex setup` is safe):
+
+   ```bash
+   trex setup --with-qwen4
+   ```
+
+   This downloads the snapshot at a fixed revision into
+   `T-REX-assets/checkpoints/Qwen4-35B-A3B-FP8` (about 61 GB, every file checked by
+   SHA256) and creates `.venv-serving-qwen4` from
+   [serving_qwen4_requirements.lock.txt](../config/trex/serving_qwen4_requirements.lock.txt):
+   vLLM at commit `45efe472b59f4a474c84309c32c5d33ed7db78d4` (the vLLM commit wheel index),
+   PyTorch 2.14 and CUDA 13, so the NVIDIA driver must support CUDA 13.
+
+2. Merge [qwen4.fields.yaml](../examples/publication_campaign/qwen4.fields.yaml) into
+   your campaign instead of `qwen.fields.yaml`. It differs only in `llm.profile`,
+   `llm.server.python` (`.venv-serving-qwen4/bin/python`), `llm.server.model_path` and
+   `llm.server.model_manifest` ([Qwen4 model manifest](../config/trex/qwen4_35b_a3b_fp8_model_manifest.json)).
+
+To go back to Qwen3.6, merge `qwen.fields.yaml` again. The server flags (Qwen4 reasoning
+parser, the vLLM Qwen4 H100 recipe) and the sampling values are set by the profile.

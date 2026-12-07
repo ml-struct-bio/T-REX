@@ -241,6 +241,7 @@ def test_real_manifest_is_portable_and_has_expected_components():
         "af2",
         "proteinmpnn",
         "qwen",
+        "qwen4",
         "targets",
         "documentation",
     }

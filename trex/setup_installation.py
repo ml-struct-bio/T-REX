@@ -184,6 +184,15 @@ def _install_serving(root: Path, uv: str) -> Path:
     return python
 
 
+def _install_serving_qwen4(root: Path, uv: str) -> Path:
+    # Qwen4 needs a newer vLLM than .venv-serving; only the served model runs here.
+    python = _ensure_venv(uv, root / ".venv-serving-qwen4", PYTHON)
+    lock = root / "config/trex/serving_qwen4_requirements.lock.txt"
+    _run([uv, "pip", "sync", "--python", python, "--index-strategy", "unsafe-best-match", lock])
+    _run([uv, "pip", "check", "--python", python])
+    return python
+
+
 def _install_complexa(root: Path, uv: str, repository: Path) -> Path:
     script = root / "scripts/setup_complexa_env.py"
     environment = repository / ".venv"
@@ -408,6 +417,7 @@ def setup_installation(
     asset_zip: Path | None,
     jobs: int,
     with_qwen: bool = False,
+    with_qwen4: bool = False,
 ) -> None:
     """Install and configure every component needed by the default campaign."""
     root = root.expanduser().resolve()
@@ -426,7 +436,7 @@ def setup_installation(
     )
     # Every campaign needs the core components; the Qwen snapshot only the local Qwen profiles.
     # Complexa checkpoints only the optional Complexa search modes (docs/assets.md).
-    components = list(CORE_ASSET_COMPONENTS) + ["qwen"] * with_qwen
+    components = list(CORE_ASSET_COMPONENTS) + ["qwen"] * with_qwen + ["qwen4"] * with_qwen4
 
     print("\n[1/7] Preparing pinned backend sources", flush=True)
     paths = _prepare_sources(root, stack)
@@ -434,6 +444,8 @@ def setup_installation(
     _prepare_assets(root, asset_root, paths, components=components, asset_zip=asset_zip)
     print("\n[3/7] Installing local LLM/controller environment", flush=True)
     _install_serving(root, uv)
+    if with_qwen4:
+        _install_serving_qwen4(root, uv)
     print("\n[4/7] Installing Complexa/AF2/ProteinMPNN environment", flush=True)
     complexa_python = _install_complexa(root, uv, paths["proteina_complexa"])
     print("\n[5/7] Building the recorded Foldseek and MMseqs2 revisions", flush=True)

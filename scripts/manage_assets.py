@@ -280,7 +280,8 @@ def configure(
         return any(asset_path(root, e["path"]).exists() or asset_path(root, e["path"]).is_symlink()
                    for e in manifest["components"][name]["files"])
     with_qwen = installed("qwen")
-    optional = [name for name in ("complexa", "qwen") if installed(name)]
+    optional = [name for name in ("complexa", "qwen", "qwen4")
+                if name in manifest["components"] and installed(name)]
     components = selected_components(manifest, required + optional)
     for path in (complexa, community):
         if not path.is_dir():

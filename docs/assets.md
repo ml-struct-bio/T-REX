@@ -17,9 +17,10 @@ redistributed from a T-REX server.
 | `documentation` | <0.001 GB | Guides, version records, citations, notices and the installation inputs in `setup/` | Written from the manifest |
 | `complexa` | 7.03 GB | Proteina-Complexa protein-target checkpoint and autoencoder; only for the optional Complexa search modes | Hugging Face, fixed revision |
 | `qwen` | 30.89 GB | Qwen3.6-27B-FP8 model snapshot; only for the local Qwen profiles (`trex setup --with-qwen`) | Hugging Face, fixed revision |
+| `qwen4` | 60.20 GB | Qwen4-35B-A3B-FP8 model snapshot; only for the optional `qwen4_32k_nothink` profile (`trex setup --with-qwen4`) | Hugging Face, fixed revision |
 
-`trex setup` installs the first four components and `qwen` only with
-`--with-qwen`. To use the Complexa search modes, download `complexa` and rerun
+`trex setup` installs the first four components, `qwen` only with
+`--with-qwen` and `qwen4` only with `--with-qwen4`. To use the Complexa search modes, download `complexa` and rerun
 `trex setup`, which then connects it:
 
 ```bash
@@ -91,6 +92,7 @@ T-REX-assets/
   checkpoints/
     complexa/  af2/  proteinmpnn/
     Qwen3.6-27B-FP8/        # with --with-qwen
+    Qwen4-35B-A3B-FP8/      # with --with-qwen4
   targets/
     bindcraft_targets/  alpha_proteo_targets/
 ```

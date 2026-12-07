@@ -53,6 +53,12 @@ def add_public_parsers(subparsers: argparse._SubParsersAction) -> None:
         help="also install the Qwen3.6-27B-FP8 snapshot (about 31 GB; only for the local Qwen profiles)",
     )
     setup.add_argument(
+        "--with-qwen4",
+        action="store_true",
+        help="also install the Qwen4-35B-A3B-FP8 snapshot (about 61 GB) and its serving "
+        "environment .venv-serving-qwen4 (only for the qwen4_32k_nothink profile)",
+    )
+    setup.add_argument(
         "--jobs",
         type=int,
         default=min(os.cpu_count() or 1, 16),
@@ -108,6 +114,7 @@ def _setup(args: argparse.Namespace) -> int:
         asset_zip=args.asset_zip,
         jobs=args.jobs,
         with_qwen=args.with_qwen,
+        with_qwen4=args.with_qwen4,
     )
     return 0
 

@@ -89,6 +89,9 @@ Each step by hand: [BindCraft2](plugins/trex-bindcraft2/README.md),
 **4. LLM access.** Claude through Claude Code (`claude auth login`; no LLM GPU) or a
 local Qwen model (`trex setup --with-qwen`; one extra GPU). You choose it with
 `llm.profile` ([LLM access](docs/llm_access.md)). Check it with `claude auth status`.
+Qwen4-35B-A3B is optional: `trex setup --with-qwen4` and
+[qwen4.fields.yaml](examples/publication_campaign/qwen4.fields.yaml)
+([LLM access](docs/llm_access.md#optional-local-qwen4)).
 
 ## Quick Start
 
