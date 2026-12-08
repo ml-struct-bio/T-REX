@@ -20,6 +20,10 @@ run:
     - bindcraft2
     - rfd4_proteina
     - pxdesign
+    - complexa_beam
+    - complexa_best_of_n
+    - complexa_fk_steering
+    - complexa_mcts
     - proteinmpnn_redesign
     - structure_refilter             # canonical AF2 evaluation; always required
 llm:

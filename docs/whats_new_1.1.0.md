@@ -71,9 +71,8 @@ cutoff values. The changes, by topic:
 **Methods and evaluation**
 
 - **Methods and plugins.** The default pool is BindCraft2, RFD4-Proteina and PXDesign
-  (plugins under `plugins/`) with the built-in ProteinMPNN redesign and canonical AF2
-  evaluation. The four Proteina-Complexa search modes are built in but outside the default
-  pool; ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are optional plugins;
+  (plugins under `plugins/`) with the four built-in Proteina-Complexa search modes,
+  ProteinMPNN redesign and canonical AF2 evaluation; ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are optional plugins;
   `trex-backend init --package` starts a new one
   ([adding methods](adding_methods.md)).
 - **Evaluation.** Strict success comes from one AF2 evaluation per design: the

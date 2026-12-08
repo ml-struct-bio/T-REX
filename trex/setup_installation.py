@@ -434,9 +434,9 @@ def setup_installation(
     stack = json.loads(
         (root / "config/reproducibility/production_stack.json").read_text()
     )
-    # Every campaign needs the core components; the Qwen snapshot only the local Qwen profiles.
-    # Complexa checkpoints only the optional Complexa search modes (docs/assets.md).
-    components = list(CORE_ASSET_COMPONENTS) + ["qwen"] * with_qwen + ["qwen4"] * with_qwen4
+    # Every campaign needs the core components; the default pool also the Complexa
+    # checkpoints; the Qwen snapshots only the local Qwen profiles (docs/assets.md).
+    components = list(CORE_ASSET_COMPONENTS) + ["complexa"] + ["qwen"] * with_qwen + ["qwen4"] * with_qwen4
 
     print("\n[1/7] Preparing pinned backend sources", flush=True)
     paths = _prepare_sources(root, stack)

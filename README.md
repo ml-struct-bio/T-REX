@@ -48,7 +48,7 @@ has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`,
 CUDA 12 toolkit (`nvcc`) for PXDesign. For the LLM:
 the Claude Code CLI (`claude` on `PATH`) or one extra GPU for a local Qwen model. Run the
 installation on a host with internet access, on storage that compute nodes also see.
-About 63 GB of disk for the default pool.
+About 70 GB of disk for the default pool.
 Full list: [requirements](docs/installation.md#requirements).
 
 **1. Clone and set up.** `trex setup` installs what every campaign needs (it can be
@@ -96,8 +96,8 @@ Qwen4-35B-A3B is optional: `trex setup --with-qwen4` and
 ## Quick Start
 
 A first run on CD45, one of the seven benchmark targets in the asset bundle, with the
-default method pool (BindCraft2, RFD4-Proteina, PXDesign, ProteinMPNN redesign and
-canonical AF2 evaluation): one worker GPU, two hours and Claude Code. It checks the
+default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Proteina-Complexa search
+modes, ProteinMPNN redesign and canonical AF2 evaluation): one worker GPU, two hours and Claude Code. It checks the
 installation. Run every command in one shell from the T-REX checkout, starting with:
 
 ```bash

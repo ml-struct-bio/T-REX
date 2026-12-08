@@ -123,7 +123,7 @@ def test_setup_downloads_the_core_assets_and_applies_the_overlay_last(tmp_path: 
     monkeypatch.setattr(overlays, "apply_overlay", lambda name, checkout: steps.append(("overlay", name, checkout)) or "applied")
     setup.setup_installation(root=root, asset_root=tmp_path / "assets", asset_zip=None, jobs=1, with_qwen=with_qwen)
     components, asset_zip = steps[1]
-    core = ["af2", "proteinmpnn", "targets", "documentation"]
+    core = ["af2", "proteinmpnn", "targets", "documentation", "complexa"]
     assert components == core + ["qwen"] * with_qwen and asset_zip is None
     assert steps[-2] == "configure" and steps[-1] == ("overlay", "proteina_complexa", complexa)
 

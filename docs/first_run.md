@@ -1,8 +1,8 @@
 # First run (CD45)
 
 This run designs binders against CD45, one of the benchmark targets in the asset
-bundle, with the default method pool (BindCraft2, RFD4-Proteina, PXDesign, ProteinMPNN
-redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
+bundle, with the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four
+Proteina-Complexa search modes, ProteinMPNN redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
 allocation and Claude Code. It needs the [installation](../README.md#installation),
 including the three plugins and the combined runtime file `$RUNTIME`, and a working
 `claude auth status`. Two
@@ -115,7 +115,4 @@ With four allocated GPUs, Claude can use all four as workers. For
 local Qwen use workers `['0', '1', '2']`, serving GPU `'3'` and
 `run.charged_worker_gpus: 3`, as in [the Qwen fields](../examples/publication_campaign/qwen.fields.yaml).
 Set `run.max_wall_hours` to the desired duration in hours and request at least one
-CPU per worker with `--cpus-per-task`. The built-in Complexa search modes
-(`complexa_beam`, `complexa_best_of_n`, `complexa_fk_steering`, `complexa_mcts`) are
-outside the default pool; add them to `run.enabled_families` to use them, after downloading their checkpoints
-([assets](assets.md)). Their contracts are already in `runtime_registry.json`.
+CPU per worker with `--cpus-per-task`.

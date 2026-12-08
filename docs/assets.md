@@ -15,17 +15,12 @@ redistributed from a T-REX server.
 | `proteinmpnn` | 0.03 GB | Four vanilla ProteinMPNN weight files | GitHub, fixed commit |
 | `targets` | 0.001 GB | Seven benchmark target structures with their registered crops, chains and residue numbering | Proteina-Complexa GitHub, fixed commit |
 | `documentation` | <0.001 GB | Guides, version records, citations, notices and the installation inputs in `setup/` | Written from the manifest |
-| `complexa` | 7.03 GB | Proteina-Complexa protein-target checkpoint and autoencoder; only for the optional Complexa search modes | Hugging Face, fixed revision |
+| `complexa` | 7.03 GB | Proteina-Complexa protein-target checkpoint and autoencoder for the Complexa search modes in the default pool | Hugging Face, fixed revision |
 | `qwen` | 30.89 GB | Qwen3.6-27B-FP8 model snapshot; only for the local Qwen profiles (`trex setup --with-qwen`) | Hugging Face, fixed revision |
 | `qwen4` | 60.20 GB | Qwen4-35B-A3B-FP8 model snapshot; only for the optional `qwen4_32k_nothink` profile (`trex setup --with-qwen4`) | Hugging Face, fixed revision |
 
-`trex setup` installs the first four components, `qwen` only with
-`--with-qwen` and `qwen4` only with `--with-qwen4`. To use the Complexa search modes, download `complexa` and rerun
-`trex setup`, which then connects it:
-
-```bash
-python scripts/manage_assets.py fetch --root ../T-REX-assets --component complexa
-```
+`trex setup` installs the first five components, `qwen` only with
+`--with-qwen` and `qwen4` only with `--with-qwen4`.
 
 The targets are BetV1, CbAgo, CD45, HER2, SC2RBD, IL7RA and PD-L1, the
 seven primary benchmark targets; the `her2aav` target label refers to the human HER2
@@ -42,8 +37,8 @@ Run from the checkout with any Python 3.10–3.12 (the standard library is enoug
 ```bash
 python scripts/manage_assets.py list
 python scripts/manage_assets.py fetch --root ../T-REX-assets \
-  --component af2 --component proteinmpnn --component targets --component documentation
-python scripts/manage_assets.py fetch --root ../T-REX-assets --component complexa   # Complexa modes only
+  --component af2 --component proteinmpnn --component targets --component documentation \
+  --component complexa
 python scripts/manage_assets.py fetch --root ../T-REX-assets --component qwen   # local Qwen only
 python scripts/manage_assets.py verify --root ../T-REX-assets
 ```

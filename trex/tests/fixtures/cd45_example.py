@@ -42,8 +42,9 @@ def copy_example(directory: Path, *, archive_root: Path | None = None, absolute:
     config = directory / "campaign.yaml"
     text = config.read_text()
     # Tests run without the plugin packages: replace the example's plugin generators
-    # (BindCraft2, RFD4-Proteina, PXDesign) with the built-in Complexa beam search.
-    plugins = "    - bindcraft2\n    - rfd4_proteina\n    - pxdesign\n"
+    # (BindCraft2, RFD4-Proteina, PXDesign) and the Complexa modes with the built-in Complexa beam search.
+    plugins = ("    - bindcraft2\n    - rfd4_proteina\n    - pxdesign\n    - complexa_beam\n    - complexa_best_of_n\n"
+               "    - complexa_fk_steering\n    - complexa_mcts\n")
     assert text.count(plugins) == 1
     text = text.replace(plugins, "    - complexa_beam\n")
     assert text.count(ARCHIVE_PLACEHOLDER) == 1

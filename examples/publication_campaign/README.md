@@ -6,7 +6,7 @@ targets in the T-REX asset bundle. The step-by-step instructions are in the
 
 | File | Content | Edit? |
 |---|---|---|
-| `campaign.yaml` | Campaign definition: 1 worker GPU, 2 h, Claude Opus 5 (`opus5_32k_medium`) and the default method pool (BindCraft2, RFD4-Proteina, PXDesign, ProteinMPNN redesign, canonical AF2) | Set `run.archive_root` |
+| `campaign.yaml` | Campaign definition: 1 worker GPU, 2 h, Claude Opus 5 (`opus5_32k_medium`) and the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Complexa search modes, ProteinMPNN redesign, canonical AF2) | Set `run.archive_root` |
 | `target.constraint.json` | Target ID `05_CD45`, chain `A`, hotspot `A1` (as in `config/targets/cd45.json`) | No |
 | `target_residue_map.tsv` | One row per residue of the 88-residue crop: chain, PDB residue number, amino acid, reference position | No |
 | `target.context.json` | Exact sequence of chain A, its SHA256, `residue_start: 1`, the SU-only objective and one background claim | No |
@@ -33,10 +33,6 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 ## Change the run shape and the methods
 
 - Standard layout: `run.worker_gpus: ['0', '1', '2', '3']`, `run.max_wall_hours: 12`.
-- Built-in Complexa search modes (outside the default pool): add `complexa_beam`,
-  `complexa_best_of_n`, `complexa_fk_steering` or `complexa_mcts` to
-  `run.enabled_families` and download their checkpoints first
-  ([assets](../../docs/assets.md)). Their contracts are already in `runtime_registry.json`.
 - Sonnet instead of Opus: `llm.profile: sonnet55_32k_medium`.
 - Local Qwen: merge the `run` fields of [qwen.fields.yaml](qwen.fields.yaml) into your
   `run` section and replace the whole `llm` section with its `llm` section. Replace the
@@ -45,8 +41,8 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 
 ## Runtime registry for the plugins
 
-The default method pool in `campaign.yaml` (BindCraft2, RFD4-Proteina, PXDesign,
-ProteinMPNN redesign and canonical AF2) needs the three plugins installed, the three
+The default method pool in `campaign.yaml` (BindCraft2, RFD4-Proteina, PXDesign, the
+four built-in Complexa search modes, ProteinMPNN redesign and canonical AF2) needs the three plugins installed, the three
 `TREX_BINDCRAFT2_*` paths in the installation profile and a runtime registry that adds
 [plugin_contracts.json](plugin_contracts.json) and your native runtime file (the
 RFD4-Proteina and PXDesign entries) to `runtime_registry.json`. The
