@@ -11,7 +11,8 @@ are diagnostic only: designs earn SU only through the canonical AF2 evaluation
 
 Run from the folder that holds `T-REX` and `T-REX-assets`
 ([installation](../../README.md#installation)), on a host with internet access (no GPU
-needed), with uv 0.11.1 on `PATH` and no Python or Conda environment active. Keep
+needed), with uv 0.11.1 on `PATH` and no Python or Conda environment active (`conda deactivate`
+also for conda `base`). Keep
 everything where the compute nodes can read it.
 
 ```bash

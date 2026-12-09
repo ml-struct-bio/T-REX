@@ -101,7 +101,7 @@ python scripts/manage_assets.py fetch --root ../my-assets --source-dir /path/to/
 # download from a web mirror that preserves the manifest paths
 python scripts/manage_assets.py fetch --root ../my-assets --base-url https://mirror.example.org/T-REX-assets
 # pack a verified collection into one ZIP, then import it (trex setup --asset-zip does the same)
-CORE="--component af2 --component proteinmpnn --component targets --component documentation"
+CORE="--component af2 --component proteinmpnn --component targets --component documentation --component complexa"
 python scripts/manage_assets.py build-zip --root /path/to/T-REX-assets --out T-REX-assets.zip $CORE
 python scripts/manage_assets.py import-zip --archive T-REX-assets.zip --root ../my-assets $CORE
 ```

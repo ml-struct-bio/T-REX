@@ -42,8 +42,8 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 ## Runtime registry for the plugins
 
 The default method pool in `campaign.yaml` (BindCraft2, RFD4-Proteina, PXDesign, the
-four built-in Complexa search modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2) needs the three
-plugins installed (`trex setup` installs the ProteinMPNN plugin), the three
+four built-in Complexa search modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2) needs the
+BindCraft2, RFD4-Proteina and PXDesign plugins installed (`trex setup` installs the ProteinMPNN plugin), the three
 `TREX_BINDCRAFT2_*` paths in the installation profile and a runtime registry that adds
 [plugin_contracts.json](plugin_contracts.json) and your native runtime file (the
 RFD4-Proteina and PXDesign entries) to `runtime_registry.json`. The

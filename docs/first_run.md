@@ -4,7 +4,7 @@ This run designs binders against CD45, one of the benchmark targets in the asset
 bundle, with the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four
 Proteina-Complexa search modes, ProteinMPNN and SolubleMPNN redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
 allocation and Claude Code. It needs the [installation](../README.md#installation),
-including the three plugins and the combined runtime file `$RUNTIME`, and a working
+including the BindCraft2, RFD4-Proteina and PXDesign plugins and the combined runtime file `$RUNTIME`, and a working
 `claude auth status`. Two
 hours on one GPU is a check of the installation.
 
@@ -19,7 +19,7 @@ CD45 structure from the asset bundle and the installation profile from your chec
 | `target_residue_map.tsv` | Residue numbering of the 88-residue CD45 crop |
 | `target.context.json` | Exact target sequence, its SHA256 and the SU-only objective |
 | `common.template.json` | Canonical evaluation attempt cap and outage limit |
-| `runtime_registry.json` | Execution contracts of the built-in Complexa modes and ProteinMPNN/SolubleMPNN redesign |
+| `runtime_registry.json` | Execution contracts of the built-in Complexa modes and the ProteinMPNN plugin families |
 | `plugin_contracts.json` | Execution contracts of BindCraft2, RFD4-Proteina and PXDesign |
 | `installation.env.example` | Template for backend paths, the Claude Code path and `TMPDIR` |
 
@@ -70,6 +70,7 @@ GPU_TYPE=h100
 RUNS_ROOT=/absolute/path/to/trex-runs   # the value of run.archive_root
 RUN_ID=cd45-first-run-$(date +%Y%m%d-%H%M%S)   # a new folder on every attempt
 RUN_DIR="$RUNS_ROOT/$RUN_ID"
+RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # written in Installation step 3
 # Runtime registry: built-in and plugin contracts plus the runtime file $RUNTIME
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
   '.[0] * .[1] | del(.notes) | .methods_runtime = {path: $path, sha256: $sha}' \

@@ -13,6 +13,8 @@ existing installation or for troubleshooting. Software versions are recorded in
 - For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`
   and `uv` 0.11.1.
 - `jq`, for the plugin guides and the runtime registry of a campaign.
+- For the default-pool plugins (`scripts/install_default_pool.sh`): conda and a CUDA 12
+  toolkit with `nvcc` (PXDesign).
 - On the GPU nodes: an NVIDIA driver compatible with CUDA 12.8 (CUDA 13 for the default
   RFD4-Proteina install; [its guide](../plugins/trex-rfd4-proteina/DETAILS.md#native-environment)
   has a CUDA 12 route). Serving a local Qwen model also needs a CUDA toolkit (`nvcc`;
@@ -55,6 +57,7 @@ then hardlinks files into the environments instead of copying them):
 |---|---|---|
 | `UV_CACHE_DIR` | `~/.cache/uv` | uv package cache, about 20 GB |
 | `UV_PYTHON_INSTALL_DIR` | `~/.local/share/uv/python` | uv's Python 3.12.13, the base interpreter of `.venv-serving` and the Complexa environment; must stay readable from compute nodes |
+| `UV_PYTHON_BIN_DIR` | `~/.local/bin` | `python3.12` link written by the RFD4-Proteina setup |
 | `CARGO_HOME` | `~/.cargo` | Rust packages fetched while building Foldseek and MMseqs2 |
 | `XDG_CACHE_HOME` | `~/.cache` | Other tool caches, such as pip and Hugging Face |
 | `CONDA_PKGS_DIRS` | `~/.conda/pkgs` | conda packages for the PXDesign environment |
@@ -68,7 +71,7 @@ can be rerun after an interruption:
    and applies `external/patches/bindcraft-production.patch` to BindCraft
    ([backend sources](#backend-sources)).
 2. Downloads the core assets from their pinned upstream sources: the
-   AF2 and ProteinMPNN (vanilla and soluble) weights and the seven benchmark target structures
+   Complexa checkpoints, the AF2 and ProteinMPNN (vanilla and soluble) weights and the seven benchmark target structures
    such as CD45. It verifies every file's SHA256 and links the weights into the
    backend checkouts. `--with-qwen` also downloads the Qwen3.6-27B-FP8 snapshot from
    Hugging Face, which only the local Qwen profiles need. `--asset-zip`
@@ -101,7 +104,7 @@ trex --help
 
 `trex prepare` records the Python that runs it as the campaign's controller Python
 (override with `--python`), so that interpreter must be visible from compute
-nodes. Any environment with `python -m pip install -e .` from this checkout works
+nodes. Any environment with `python -m pip install -e . -e plugins/trex-proteinmpnn` from this checkout works
 for Claude campaigns and for reading results; Python 3.10–3.12 is supported.
 
 Optional extras: `.[qwen]` (pinned OpenAI-compatible client for local Qwen),
@@ -127,6 +130,7 @@ uv venv --python 3.12.13 .venv-serving
 uv pip sync --python .venv-serving/bin/python \
   config/trex/serving_requirements.lock.txt
 uv pip install --python .venv-serving/bin/python --no-deps -e .
+uv pip install --python .venv-serving/bin/python --no-deps -e plugins/trex-proteinmpnn
 uv pip check --python .venv-serving/bin/python
 ```
 
@@ -260,6 +264,7 @@ creates the links):
 | Complexa autoencoder | `$TREX_COMPLEXA_REPO/ckpts/complexa_ae.ckpt` |
 | AF2 parameters | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ckpts/AF2/` |
 | ProteinMPNN weights | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ProteinMPNN/vanilla_model_weights/` |
+| SolubleMPNN weights | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ProteinMPNN/soluble_model_weights/` |
 | Qwen model snapshot (`--with-qwen`) | `T-REX-assets/checkpoints/Qwen3.6-27B-FP8` (referenced by `llm.server.model_path`) |
 
 File names, sizes and SHA256 hashes are recorded in
@@ -329,7 +334,6 @@ the checkout with the controller environment active:
 ```bash
 set -a; source installation.env; set +a
 trex-validate --target cd45 --asset-root /absolute/path/to/T-REX-assets/targets \
-  --enabled-families proteinmpnn_redesign,structure_refilter \
   --require-backends --verify-backend-revisions
 ```
 
