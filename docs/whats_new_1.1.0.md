@@ -5,14 +5,30 @@ v1.0.0 is the version used for the T-REX paper and stays available as the Git ta
 v1.1.0 keeps the objective (SU per worker GPU-hour) and the default strict-success
 cutoff values. The changes, by topic:
 
-**Running a campaign**
+**Methods and evaluation**
 
-- **Prepared runs.** `trex prepare` checks the target files and method contracts,
-  copies the source and freezes every input into a run directory, which you launch
-  with `sbatch RUN_DIR/launch.sbatch`. To change anything, prepare a new run.
-- **Installation.** `trex setup` installs one design environment (Complexa, AF2,
-  ProteinMPNN) and the controller environment `.venv-serving`, and writes `installation.env` for
-  `trex prepare`.
+- **Methods and plugins.** The default pool is BindCraft2, RFD4-Proteina and PXDesign
+  (plugins under `plugins/`) with the four built-in Proteina-Complexa search modes,
+  ProteinMPNN and SolubleMPNN redesign (`plugins/trex-proteinmpnn`, installed by `trex setup`) and canonical AF2 evaluation; ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are optional plugins;
+  `trex-backend init --package` starts a new one
+  ([adding methods](adding_methods.md)).
+- **Evaluation.** Strict success comes from one AF2 evaluation per design: the
+  canonical AF2 protocol for designs admitted for evaluation, or Complexa's own AF2
+  check for Complexa designs under the default profile
+  ([canonical AF2 evaluation](definitions.md#canonical-af2-evaluation)). The cutoffs are
+  unchanged. v1.0.0 used AlphaFold-Multimer v3 model_1 and measured scRMSD after
+  superposing the target; v1.1.0 draws one of the five models per evaluation
+  ([AF2 model choice](reproducibility.md#af2-model-choice)), superposes the binder on
+  itself as in Complexa's benchmark, and evaluates and credits identical sequences once.
+- **Which designs are evaluated.** v1.0.0 allowed 4 AF2 evaluations per route, raised to 8, 16,
+  32, 64 and beyond only after improvement; v1.1.0 reserves each launch's first N unique sequences
+  (`evaluation_tranche_size`) and by default evaluates the rest as budget allows. With
+  `evaluation_tail_policy: supervisor`, further designs need the Supervisor's `evaluate_more`.
+- **Scheduling.** While the LLMs deliberate, free workers start queued AF2 evaluations and
+  approved design launches; when nothing is queued, the controller fills free workers with
+  copies of setups that recently produced a new SU. The LLMs see the worker capacity expected
+  until the next decision. The Foldseek clustering that runs before each decision and the
+  structural-root clustering run in parallel, each with up to 8 threads (half of the CPUs).
 
 **LLMs and decisions**
 
@@ -68,31 +84,6 @@ cutoff values. The changes, by topic:
   (long-term) and recent decisions with their outcomes (short-term) take the place of v1.0.0's
   card lifecycle, recent-tick history and method-health summaries in the LLM input.
 
-**Methods and evaluation**
-
-- **Methods and plugins.** The default pool is BindCraft2, RFD4-Proteina and PXDesign
-  (plugins under `plugins/`) with the four built-in Proteina-Complexa search modes,
-  ProteinMPNN and SolubleMPNN redesign (`plugins/trex-proteinmpnn`, installed by `trex setup`) and canonical AF2 evaluation; ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are optional plugins;
-  `trex-backend init --package` starts a new one
-  ([adding methods](adding_methods.md)).
-- **Evaluation.** Strict success comes from one AF2 evaluation per design: the
-  canonical AF2 protocol for designs admitted for evaluation, or Complexa's own AF2
-  check for Complexa designs under the default profile
-  ([canonical AF2 evaluation](definitions.md#canonical-af2-evaluation)). The cutoffs are
-  unchanged. v1.0.0 used AlphaFold-Multimer v3 model_1 and measured scRMSD after
-  superposing the target; v1.1.0 draws one of the five models per evaluation
-  ([AF2 model choice](reproducibility.md#af2-model-choice)), superposes the binder on
-  itself as in Complexa's benchmark, and evaluates and credits identical sequences once.
-- **Which designs are evaluated.** v1.0.0 allowed 4 AF2 evaluations per route, raised to 8, 16,
-  32, 64 and beyond only after improvement; v1.1.0 reserves each launch's first N unique sequences
-  (`evaluation_tranche_size`) and by default evaluates the rest as budget allows. With
-  `evaluation_tail_policy: supervisor`, further designs need the Supervisor's `evaluate_more`.
-- **Scheduling.** While the LLMs deliberate, free workers start queued AF2 evaluations and
-  approved design launches; when nothing is queued, the controller fills free workers with
-  copies of setups that recently produced a new SU. The LLMs see the worker capacity expected
-  until the next decision. The Foldseek clustering that runs before each decision and the
-  structural-root clustering run in parallel, each with up to 8 threads (half of the CPUs).
-
 **Results, targets and goals**
 
 - **Results.** `trex readout` reclusters all strict successes after a run and writes
@@ -102,3 +93,12 @@ cutoff values. The changes, by topic:
   constraints, residue map, target context with the exact sequence). Optional
   secondary goals (for example affinity or pH dependence), goal tools and
   cross-model predictions guide the LLMs but never change strict success or SU.
+
+**Running a campaign**
+
+- **Prepared runs.** `trex prepare` checks the target files and method contracts,
+  copies the source and freezes every input into a run directory, which you launch
+  with `sbatch RUN_DIR/launch.sbatch`. To change anything, prepare a new run.
+- **Installation.** `trex setup` installs one design environment (Complexa, AF2,
+  ProteinMPNN) and the controller environment `.venv-serving`, and writes `installation.env` for
+  `trex prepare`.
