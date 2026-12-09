@@ -69,7 +69,7 @@ uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS"
 source .venv-serving/bin/activate
 set -a; source installation.env; set +a
 trex-validate --target cd45 --asset-root "$ASSETS/targets" \
-  --enabled-families proteinmpnn_redesign,structure_refilter \
+  --enabled-families proteinmpnn_redesign,solublempnn_redesign,structure_refilter \
   --require-backends --verify-backend-revisions
 ```
 
