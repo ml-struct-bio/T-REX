@@ -301,9 +301,12 @@ def configure(
                     for repo in (complexa, community)
                 ]
             elif name == "proteinmpnn" and basename.endswith(".pt"):
+                folder = ("soluble_model_weights" if source.parent.name == "soluble_model_weights"
+                          else "vanilla_model_weights")
                 destinations = [
                     repo
-                    / "community_models/ProteinMPNN/vanilla_model_weights"
+                    / "community_models/ProteinMPNN"
+                    / folder
                     / basename
                     for repo in (complexa, community)
                 ]

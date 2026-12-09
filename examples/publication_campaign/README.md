@@ -6,12 +6,12 @@ targets in the T-REX asset bundle. The step-by-step instructions are in the
 
 | File | Content | Edit? |
 |---|---|---|
-| `campaign.yaml` | Campaign definition: 1 worker GPU, 2 h, Claude Opus 5 (`opus5_32k_medium`) and the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Complexa search modes, ProteinMPNN redesign, canonical AF2) | Set `run.archive_root` |
+| `campaign.yaml` | Campaign definition: 1 worker GPU, 2 h, Claude Opus 5 (`opus5_32k_medium`) and the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Complexa search modes, ProteinMPNN and SolubleMPNN redesign, canonical AF2) | Set `run.archive_root` |
 | `target.constraint.json` | Target ID `05_CD45`, chain `A`, hotspot `A1` (as in `config/targets/cd45.json`) | No |
 | `target_residue_map.tsv` | One row per residue of the 88-residue crop: chain, PDB residue number, amino acid, reference position | No |
 | `target.context.json` | Exact sequence of chain A, its SHA256, `residue_start: 1`, the SU-only objective and one background claim | No |
 | `common.template.json` | Canonical evaluation attempt cap (180 s) and evaluator outage limit (2 consecutive failures) | No |
-| `runtime_registry.json` | Execution contracts of the built-in methods (Complexa modes, ProteinMPNN redesign) | No; combined with the plugin contracts ([below](#runtime-registry-for-the-plugins)) |
+| `runtime_registry.json` | Execution contracts of the Complexa modes and ProteinMPNN/SolubleMPNN redesign | No; combined with the plugin contracts ([below](#runtime-registry-for-the-plugins)) |
 | `installation.env.example` | Backend, Foldseek, MMseqs2 and Claude paths (`trex prepare --installation-profile`) | Copy and fill in (`trex setup` writes the backend paths to `installation.env` in the checkout) |
 | `qwen.fields.yaml` | Fields to switch to a local Qwen model | Optional |
 | `plugin_contracts.json` | Execution contracts for BindCraft2, RFD4-Proteina and PXDesign | No |
@@ -42,7 +42,8 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 ## Runtime registry for the plugins
 
 The default method pool in `campaign.yaml` (BindCraft2, RFD4-Proteina, PXDesign, the
-four built-in Complexa search modes, ProteinMPNN redesign and canonical AF2) needs the three plugins installed, the three
+four built-in Complexa search modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2) needs the three
+plugins installed (`trex setup` installs the ProteinMPNN plugin), the three
 `TREX_BINDCRAFT2_*` paths in the installation profile and a runtime registry that adds
 [plugin_contracts.json](plugin_contracts.json) and your native runtime file (the
 RFD4-Proteina and PXDesign entries) to `runtime_registry.json`. The
@@ -54,8 +55,8 @@ contract exposes vanilla sampling.
 
 With `--require-method` for each plugin family, prepare fails unless that method is
 selected. In the new run, `prepare_report.json` records selection and `activation.json`
-lists the methods under `launch.enabled_families`. ProteinMPNN becomes actionable when a
-suitable parent is available.
+lists the methods under `launch.enabled_families`. ProteinMPNN and SolubleMPNN become actionable
+when a suitable parent is available.
 
 ## Optional goals and tools
 

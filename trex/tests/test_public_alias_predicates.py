@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import pytest
 from trex import campaign_contract, validation
-from trex.backends.proteinmpnn import prepare_proteinmpnn_launch
+from trex_proteinmpnn.launch import prepare_proteinmpnn_launch
 
 @pytest.mark.parametrize('old,new', [('target_frame_campaign', 'target_frame_campaign'), ('structural_campaign', 'structural_campaign')])
 def test_proteinmpnn_alias_keeps_exact_argv_gpu_binding_and_input_receipt(tmp_path, monkeypatch, old, new):

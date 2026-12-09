@@ -155,8 +155,8 @@ def _compact_evidence(evidence: EvidenceSummary | None) -> dict[str, Any] | None
 
 
 def _method_table(evidence: EvidenceSummary | None) -> dict[str, Any]:
-    """Route-ledger totals per root generator: its own launches, ProteinMPNN redesigns of its
-    backbones, and everything descended from its backbones (total). Owned SU sums to run SU."""
+    """Route-ledger totals per root generator: its own launches, ProteinMPNN/SolubleMPNN redesigns
+    of its backbones, and everything descended from its backbones (total). Owned SU sums to run SU."""
     from ..evidence.route_ledger import ledger_row
     ledger = getattr(evidence, "route_ledger", None)
     if not isinstance(ledger, dict) or not isinstance(ledger.get("routes"), dict):
@@ -167,7 +167,7 @@ def _method_table(evidence: EvidenceSummary | None) -> dict[str, Any]:
         family, root = row.get("family"), row.get("root_family")
         root = family if root is None else root if isinstance(root, str) else "mixed"
         parts = table.setdefault(root, {part: {"launches": 0, "gpu_h": 0.0, "strict": 0, "su": 0}
-                                        for part in ("own", "proteinmpnn_redesign", "total")})
+                                        for part in ("own", "proteinmpnn_redesign", "solublempnn_redesign", "total")})
         for part in {"total", "own" if family == root else family} & set(parts):
             cell = parts[part]
             cell["launches"] += sum(n for state, n in (row.get("launches") or {}).items()

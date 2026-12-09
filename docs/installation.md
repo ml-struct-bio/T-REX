@@ -68,13 +68,14 @@ can be rerun after an interruption:
    and applies `external/patches/bindcraft-production.patch` to BindCraft
    ([backend sources](#backend-sources)).
 2. Downloads the core assets from their pinned upstream sources: the
-   AF2 and ProteinMPNN weights and the seven benchmark target structures
+   AF2 and ProteinMPNN (vanilla and soluble) weights and the seven benchmark target structures
    such as CD45. It verifies every file's SHA256 and links the weights into the
    backend checkouts. `--with-qwen` also downloads the Qwen3.6-27B-FP8 snapshot from
    Hugging Face, which only the local Qwen profiles need. `--asset-zip`
    imports the same files from a site mirror ZIP instead. Contents, sources and
    mirrors: [assets](assets.md).
-3. Creates `.venv-serving` (Python 3.12.13, vLLM 0.19.0, T-REX itself). This is the
+3. Creates `.venv-serving` (Python 3.12.13, vLLM 0.19.0, T-REX itself and the
+   [ProteinMPNN plugin](../plugins/trex-proteinmpnn/README.md)). This is the
    controller environment used below.
 4. Creates the Complexa/AF2/ProteinMPNN environment `external/Proteina-Complexa/.venv`.
 5. Builds Foldseek and MMseqs2 into that environment.

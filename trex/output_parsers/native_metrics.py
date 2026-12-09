@@ -51,7 +51,10 @@ def native_prefix(family: str) -> str | None:
         return "complexa_native_"
     if family in _BUILTIN_PREFIXES:
         return _BUILTIN_PREFIXES[family]
-    if family in {"structure_refilter", "proteinmpnn_redesign", ""}:
+    if family in {"structure_refilter", ""}:
+        return None
+    from ..backend_extensions import is_design_redesign
+    if is_design_redesign(family):
         return None
     # Operator plugins (trex.methods.adapters) require <family>_ keys.
     return f"{family}_"

@@ -10,7 +10,7 @@ from trex.native import launch
 
 
 @pytest.mark.parametrize("family", [
-    "af2_refilter", "proteinmpnn", "complexa_beam", "pxdesign",
+    "af2_refilter", "complexa_beam", "pxdesign",
 ])
 def test_launch_metadata_matches_open_log_and_preserves_native_output(tmp_path, monkeypatch, family):
     worker = tmp_path / "worker"
@@ -49,9 +49,7 @@ def test_launch_metadata_matches_open_log_and_preserves_native_output(tmp_path, 
             cwd=None, output_dir=native_output,
         )
 
-    for name in ("prepare_af2_refilter_launch",
-                 "prepare_proteinmpnn_launch"):
-        monkeypatch.setattr(launch, name, prepare)
+    monkeypatch.setattr(launch, "prepare_af2_refilter_launch", prepare)
 
     if family == "af2_refilter":
         # This test inspects the one-shot Popen launch; the resident mode has its own tests.
@@ -60,9 +58,6 @@ def test_launch_metadata_matches_open_log_and_preserves_native_output(tmp_path, 
             candidate, worker, parent, "A,C", "B", "1", runtime_paths=runtime, campaign_seed=17)
         assert seen["prepare"]["target_chain"] == "A,C"
         assert seen["prepare"]["binder_chain"] == "B"
-    elif family == "proteinmpnn":
-        process, output = launch._exec_proteinmpnn_async(
-            candidate, worker, parent, "1", runtime_paths=runtime, campaign_seed=17)
     elif family == "complexa_beam":
         monkeypatch.setattr(launch, "build_complexa_overrides", lambda **kwargs: ["fixture=true"])
         monkeypatch.setattr(complexa, "effective_complexa_config", lambda *args: {})
@@ -98,7 +93,7 @@ def test_launch_metadata_matches_open_log_and_preserves_native_output(tmp_path, 
     assert process._trex_worker_log_path.parent == (worker.resolve() if family == "complexa_beam" else worker)
     assert seen["popen"]["stderr"] == launch.subprocess.STDOUT
     assert seen["popen"]["start_new_session"] is True
-    if family in {"af2_refilter", "proteinmpnn", "pxdesign"}:
+    if family in {"af2_refilter", "pxdesign"}:
         assert not hasattr(process, "_trex_progress_path")
     if family in {"complexa_beam", "pxdesign"}:
         assert output != process._trex_worker_log_path.parent

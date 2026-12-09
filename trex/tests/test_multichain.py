@@ -4,7 +4,7 @@ from pathlib import Path
 
 from trex import controller as controller
 from trex.foldseek_clusterer import _record_binder_chain, _write_chain_only_pdb
-from trex.output_parsers.proteinmpnn import _binder_sequence_from_mpnn
+from trex_proteinmpnn.parser import _binder_sequence_from_mpnn
 from trex.schemas import ResultRecord
 from trex.sequence_clusterer import _sequence_for_result
 

@@ -1767,8 +1767,9 @@ def prepare(args) -> int:
                                                                evaluator=evaluator, canonical_evaluation_attempt_cap_s=L_cap,
                                                                require_qualification=certified)
         selected = [f for f, r in rows.items() if r["status"] == "selected"]
+        from .backend_extensions import is_design_redesign
         plugin_selected = any(defn.methods[f]["provider"] != "builtin" and f != "proton_pottsmpnn_redesign"
-                              for f in selected)
+                              and not is_design_redesign(f) for f in selected)
         prepared_env = plugin_environment(defn, rows, observation_status, source_root)
         prepared_env["TREX_CONTROLLER_PYTHON"] = args.python
         native_config_files = dict(target_asset_files)

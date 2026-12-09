@@ -29,7 +29,8 @@ PROFILES = (DESIGN_POSE, AF2_PREDICTION)
 DECISION = "canonical_L_prediction_encoding"
 # Generator metadata, not an admission allowlist. The actual atoms
 # decide whether the exact canonical-L prediction is needed for encoding.
-BACKBONE_ONLY_DESIGN_FAMILIES = frozenset({"rfdiffusion3", "pxdesign", "proteinmpnn_redesign"})
+BACKBONE_ONLY_DESIGN_FAMILIES = frozenset({"rfdiffusion3", "pxdesign", "proteinmpnn_redesign",
+                                           "solublempnn_redesign"})
 SIDECHAIN_FREE = frozenset({"N", "CA", "C", "O", "CB"})
 # The C-terminal carboxylate oxygen is a backbone atom. PXDesign writes it on
 # the binder's last residue of every frozen (backbone-only) pose; it is admitted there only.

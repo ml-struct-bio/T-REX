@@ -160,6 +160,15 @@ def test_route_ledger_rows_and_family_accounting(structural_campaign_profile):
     signals = acc['pxdesign']['advisory_runtime_signals']
     assert signals['max_launch_charged_gpu_h'] == 2.0 and signals['circuit_breaker_would_trip'] is False
 
+def test_route_ledger_hard_ceiling_uses_the_plugin_ceiling(monkeypatch):
+    import types
+    import trex.backend_extensions as be
+    from trex.evidence import route_ledger as rl
+    plugin = types.SimpleNamespace(hard_ceiling_seconds=86400)
+    monkeypatch.setattr(be, 'get_backend_adapter', lambda family: plugin if family == 'pxdesign' else None)
+    acc = rl.build(*_ledger_campaign(canonical='canonical_af2_binder_aligned')[:5])['family_route_accounting']
+    assert acc['pxdesign']['advisory_runtime_signals']['hard_ceiling_s'] == 86400
+
 def test_route_ledger_excludes_observation_routes_and_paths():
     from trex.evidence import route_ledger as rl
     (results, spawning, candidates, batches, leases, _) = _ledger_campaign()

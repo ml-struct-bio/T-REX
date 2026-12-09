@@ -23,7 +23,6 @@ from ..backends.process_management import (
     popen_kwargs as _popen_kwargs,
     worker_environment as _credential_free_environment,
 )
-from ..backends.proteinmpnn import prepare_proteinmpnn_launch
 from ..backends.worker_memory import (
     apply_worker_memory_environment as _apply_worker_memory_environment,
     extension_memory_environment as _extension_memory_environment,
@@ -319,61 +318,6 @@ def _resolve_pdb_chains(
     )
     return target_default, binder_default
 
-
-def _exec_proteinmpnn_async(
-    cand: ActionCandidate,
-    out_dir: Path,
-    parent_pdb: Path,
-    gpu_id: str,
-    binder_chain: str = "B",
-    *,
-    runtime_paths: RuntimePaths,
-    campaign_seed: int,
-) -> tuple["subprocess.Popen | None", Path]:
-    """Launch ProteinMPNN sequence redesign.
-
-    The parser threads sequences onto the parent structure; downstream AF2 evaluation
-    supplies qualification measurements.
-    """
-    paths = runtime_paths
-    out_dir.mkdir(parents=True, exist_ok=True)
-    proteinmpnn_directory = paths.proteinmpnn_dir
-    if not proteinmpnn_directory.exists() or not paths.proteinmpnn_weights.exists():
-        print(f"  [SKIP] ProteinMPNN scripts/weights missing", flush=True)
-        return None, out_dir
-    if not paths.complexa_python.exists() or not parent_pdb.exists():
-        print(f"  [SKIP] python or parent PDB missing", flush=True)
-        return None, out_dir
-
-    launch = prepare_proteinmpnn_launch(
-        output_dir=out_dir,
-        parent_pdb=parent_pdb,
-        binder_chain=binder_chain,
-        gpu_id=gpu_id,
-        python=paths.complexa_python,
-        proteinmpnn_dir=proteinmpnn_directory,
-        candidate_id=cand.candidate_id,
-        campaign_seed=campaign_seed,
-        config_delta=cand.config_delta,
-    )
-    sequence_count = int((cand.config_delta or {}).get("num_seq_per_target", 8))
-    log_path = out_dir / "worker.log"
-    log_fp = open(log_path, "w")
-    print(
-        f"  [worker:proteinmpnn][gpu={gpu_id}] "
-        f"parent={parent_pdb.name} num_seq={sequence_count}",
-        flush=True,
-    )
-    proc = subprocess.Popen(
-        launch.argv,
-        env=launch.environment,
-        stdout=log_fp,
-        stderr=subprocess.STDOUT,
-        **_popen_kwargs(),
-    )
-    log_fp.close()
-    proc._trex_worker_log_path = log_path
-    return proc, launch.output_dir
 
 def _exec_complexa_async(
     cand: ActionCandidate,

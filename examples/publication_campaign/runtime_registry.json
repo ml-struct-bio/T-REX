@@ -511,6 +511,58 @@
           "parameter": "num_seq_per_target"
         }
       }
+    },
+    "solublempnn_redesign": {
+      "execution_contract": {
+        "control_support": {
+          "change_running_sample_count": false,
+          "checkpoint_resume": false,
+          "extend_current_process_lease": true,
+          "stop": true
+        },
+        "native_parameters": {
+          "num_seq_per_target": {
+            "minimum": 1,
+            "maximum": 32,
+            "type": "integer"
+          },
+          "sampling_temp": {
+            "minimum": 0.05,
+            "maximum": 0.5
+          },
+          "model_name": {
+            "enum": [
+              "v_48_002",
+              "v_48_010",
+              "v_48_020",
+              "v_48_030"
+            ]
+          },
+          "backbone_noise": {
+            "minimum": 0,
+            "maximum": 0.3
+          },
+          "omit_AAs": {
+            "enum": [
+              "X",
+              "C",
+              "CP",
+              "CW",
+              "FWY",
+              "G",
+              "P",
+              "GP",
+              "DE",
+              "KR"
+            ]
+          }
+        },
+        "output_bound_semantics": {
+          "default": 8,
+          "kind": "qualified_exact_parameter_bound",
+          "parameter": "num_seq_per_target"
+        }
+      }
     }
   }
 }

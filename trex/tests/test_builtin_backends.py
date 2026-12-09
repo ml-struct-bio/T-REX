@@ -14,7 +14,7 @@ from trex.backends.complexa import (
     canonical_af2_overrides,
     refinement_overrides,
 )
-from trex.backends.proteinmpnn import prepare_proteinmpnn_launch
+from trex_proteinmpnn.launch import prepare_proteinmpnn_launch
 
 
 def _argument(argv: tuple[str, ...], name: str) -> str:

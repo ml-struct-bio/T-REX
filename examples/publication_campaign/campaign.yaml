@@ -25,6 +25,7 @@ run:
     - complexa_fk_steering
     - complexa_mcts
     - proteinmpnn_redesign
+    - solublempnn_redesign
     - structure_refilter             # canonical AF2 evaluation; always required
 llm:
   profile: opus5_32k_medium          # or sonnet55_32k_medium

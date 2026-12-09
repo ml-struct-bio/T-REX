@@ -52,7 +52,8 @@ About 70 GB of disk for the default pool.
 Full list: [requirements](docs/installation.md#requirements).
 
 **1. Clone and set up.** `trex setup` installs what every campaign needs (it can be
-rerun after an interruption); the default-pool generators are plugins (step 3):
+rerun after an interruption), including the ProteinMPNN plugin; the other default-pool
+generators are plugins (step 3):
 
 ```bash
 git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
@@ -97,7 +98,7 @@ Qwen4-35B-A3B is optional: `trex setup --with-qwen4` and
 
 A first run on CD45, one of the seven benchmark targets in the asset bundle, with the
 default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Proteina-Complexa search
-modes, ProteinMPNN redesign and canonical AF2 evaluation): one worker GPU, two hours and Claude Code. It checks the
+modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2 evaluation): one worker GPU, two hours and Claude Code. It checks the
 installation. Run every command in one shell from the T-REX checkout, starting with:
 
 ```bash

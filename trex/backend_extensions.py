@@ -285,6 +285,18 @@ def get_backend_adapter(family: str) -> BackendAdapter | None:
     return load_backend_adapters().get(family)
 
 
+#: seq_redesign adapters whose outputs keep their own diagnostic paths (not design redesign).
+_DIAGNOSTIC_REDESIGN_FAMILIES = frozenset({"proton_pottsmpnn_redesign", "arcrefine"})
+
+
+def is_design_redesign(family: str | None) -> bool:
+    """A loaded seq_redesign family whose outputs are new binder designs (e.g. ProteinMPNN)."""
+    if not family or family in _DIAGNOSTIC_REDESIGN_FAMILIES:
+        return False
+    adapter = get_backend_adapter(family)
+    return adapter is not None and adapter.capability.role == "seq_redesign"
+
+
 def validate_backend_command(command: BackendCommand, output_root: Path) -> BackendCommand:
     """Validate an adapter-built direct command before a worker is started."""
 
@@ -383,6 +395,7 @@ __all__ = [
     "backend_extension_provenance",
     "clear_backend_adapter_cache",
     "get_backend_adapter",
+    "is_design_redesign",
     "load_backend_adapters",
     "validate_backend_adapter",
     "validate_backend_command",

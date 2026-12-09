@@ -12,7 +12,7 @@ redistributed from a T-REX server.
 | Component | Size | Contents | Source |
 | --- | ---: | --- | --- |
 | `af2` | 5.59 GB | 15 AlphaFold2 parameter files, shared by canonical AF2 evaluation and Complexa | AlphaFold parameter archive (`alphafold_params_2022-12-06.tar`) |
-| `proteinmpnn` | 0.03 GB | Four vanilla ProteinMPNN weight files | GitHub, fixed commit |
+| `proteinmpnn` | 0.05 GB | Four vanilla and four soluble ProteinMPNN weight files | GitHub, fixed commit |
 | `targets` | 0.001 GB | Seven benchmark target structures with their registered crops, chains and residue numbering | Proteina-Complexa GitHub, fixed commit |
 | `documentation` | <0.001 GB | Guides, version records, citations, notices and the installation inputs in `setup/` | Written from the manifest |
 | `complexa` | 7.03 GB | Proteina-Complexa protein-target checkpoint and autoencoder for the Complexa search modes in the default pool | Hugging Face, fixed revision |

@@ -68,7 +68,8 @@ def native_strict_like_pending_score_conversion(record: Any) -> bool:
 def proxy_promising_pending_score_conversion(record: Any) -> bool:
     """Weaker native-model signal used for queue ordering, not strict credit."""
     family = str(getattr(record, "method_family", "") or "")
-    if family == "proteinmpnn_redesign":
+    from .backend_extensions import is_design_redesign
+    if is_design_redesign(family):
         return proteinmpnn_proxy_promising(record)
     return False
 

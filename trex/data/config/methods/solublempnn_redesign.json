@@ -1,0 +1,20 @@
+{
+  "schema": "trex.method-card-variants.v1",
+  "family": "solublempnn_redesign",
+  "variants": {
+    "structural": {
+      "method_family": "solublempnn_redesign",
+      "role": "seq_redesign",
+      "knowledge_kind": "method_metadata",
+      "inputs": "identified parent complex, fixed target and binder mask",
+      "outputs": "binder sequence variants with inherited lineage",
+      "mechanism": "Condition binder sequence redesign on the fixed parent backbone and target with ProteinMPNN weights trained on soluble proteins only.",
+      "interpretation_limit": "Likelihood is not affinity or pH selectivity; descendants require L against the fixed reference.",
+      "source_refs": [
+        "registry"
+      ],
+      "card_revision": "compact_method_cards_v2",
+      "card_sha256": "7c40131468308663dbb0ebc8b0d7a003faf2def6497e65d9a543a8ccefa97453"
+    }
+  }
+}

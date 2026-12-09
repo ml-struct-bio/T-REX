@@ -131,7 +131,7 @@ def test_unsupported_route_continue_fails_before_ledger(campaign):
         apply_actions(adapter, evidence.task_context, [invalid], [], decision_id='unsupported')
     assert adapter.ledger.read() == before
 
-def test_measured_parent_inherits_design_input_and_metric_reference(campaign, tmp_path):
+def test_measured_parent_inherits_design_input_and_metric_reference(campaign, tmp_path, monkeypatch):
     from trex.af2_observation import file_sha256
     from trex.execution.result_processing import WorkerOutputRequest, OutputParserRegistry, process_worker_output
     (adapter, evidence) = campaign
@@ -161,7 +161,8 @@ def test_measured_parent_inherits_design_input_and_metric_reference(campaign, tm
     with pytest.raises(ValueError, match='differs from measured design input'):
         runtime.validate_parent(adapter, replace(candidate, intent_contract=forged))
     runtime_bucket = evidence.task_context['capabilities'][candidate.method_family]['runtime_bucket_id']
-    output = process_worker_output(WorkerOutputRequest(candidate, tmp_path, adapter.target, 'probe', runtime_bucket_id=runtime_bucket), parser_registry=OutputParserRegistry(proteinmpnn=lambda *args: [replace(original, result_id='child')]))
+    monkeypatch.setattr('trex.execution.result_processing._parse_output_directory', lambda **kw: [replace(original, result_id='child')])
+    output = process_worker_output(WorkerOutputRequest(candidate, tmp_path, adapter.target, 'probe', runtime_bucket_id=runtime_bucket), parser_registry=OutputParserRegistry())
     child = output.result_records[0]
     assert child.artifacts['metric_reference_sha256'] == file_sha256(reference)
     assert file_sha256(Path(child.artifacts['metric_reference_pdb'])) == file_sha256(reference)

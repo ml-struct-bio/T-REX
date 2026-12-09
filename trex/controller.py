@@ -36,6 +36,7 @@ from .dispatch_outcomes import is_dispatch_deferred
 from .backend_extensions import (
     BackendLaunchContext,
     get_backend_adapter,
+    is_design_redesign,
     validate_backend_command,
 )
 from .backends.af2 import prepare_af2_refilter_launch
@@ -44,7 +45,6 @@ from .backends.complexa import (
     build_complexa_overrides,
     build_complexa_shell_command,
 )
-from .backends.proteinmpnn import prepare_proteinmpnn_launch
 from .backends.process_management import (
     isolated_subprocess_environment as _isolated_env_for_subprocess,
     popen_kwargs as _popen_kwargs,
@@ -103,7 +103,6 @@ from .live_tick import (
 )
 from .output_parsers.af2_refilter import parse_af2_refilter_output
 from .output_parsers.complexa import parse_complexa_output
-from .output_parsers.proteinmpnn import parse_proteinmpnn_output
 from .refilter_roles import (
     CANONICAL_SCORE_CONVERSION,
     infer_refilter_role,
@@ -227,12 +226,6 @@ def _exec_af2_refilter_async(cand, out_dir, parent_pdb, target_chain, binder_cha
         cand, out_dir, parent_pdb, target_chain, binder_chain, gpu_id,
         runtime_paths=runtime_paths or RUNTIME_PATHS, campaign_seed=RUN_SEED,
         metric_reference_pdb=metric_reference_pdb)
-
-
-def _exec_proteinmpnn_async(cand, out_dir, parent_pdb, gpu_id, binder_chain="B", runtime_paths=None):
-    return _native_launch._exec_proteinmpnn_async(
-        cand, out_dir, parent_pdb, gpu_id, binder_chain,
-        runtime_paths=runtime_paths or RUNTIME_PATHS, campaign_seed=RUN_SEED)
 
 
 def _exec_complexa_async(cand, out_dir, target_id, run_name, gpu_id, runtime_paths=None, output_namespace=None):
@@ -385,29 +378,6 @@ def _dispatch_candidate_unchecked(
             gpu_id=gpu_id,
             runtime_paths=paths,
             **({"metric_reference_pdb": Path(frozen["reference_path"])} if frozen else {}),
-        )
-        if proc is None:
-            return None
-    elif cand.method_family == "proteinmpnn_redesign":
-        parent = _resolve_parent_artifact(archive, cand)
-        if parent is None:
-            print(f"  [SKIP] proteinmpnn: no parent PDB found", flush=True)
-            return None
-        parent_pdb, parent_result_id = parent
-        parent_pdb_str = str(parent_pdb)
-        tgt_ch, bnd_ch = _resolve_pdb_chains(
-            parent_pdb,
-            target_chain_ids=tuple(target.chain_ids),
-            target_pdb=Path(target_pdb),
-        )
-        target_chains_csv, binder_chain = tgt_ch, bnd_ch
-        proc, out_dir = _exec_proteinmpnn_async(
-            cand,
-            worker_out,
-            parent_pdb,
-            gpu_id=gpu_id,
-            binder_chain=bnd_ch,
-            runtime_paths=paths,
         )
         if proc is None:
             return None
@@ -685,7 +655,6 @@ def _parse_and_archive_worker_output_unchecked(
         processing_request,
         parser_registry=OutputParserRegistry(
             af2_refilter=parse_af2_refilter_output,
-            proteinmpnn=parse_proteinmpnn_output,
             complexa=parse_complexa_output,
         ),
     )
@@ -2147,7 +2116,7 @@ def _main(
     )
     p2_runtime = _require_p2_runtime_available(
         require_af2="structure_refilter" in enabled_method_families,
-        require_proteinmpnn="proteinmpnn_redesign" in enabled_method_families,
+        require_proteinmpnn=any(map(is_design_redesign, enabled_method_families)),
         runtime_paths=active_runtime_paths,
     )
     if p2_runtime:

@@ -136,19 +136,19 @@ def test_runtime_activation_ignores_tests_but_preserves_old_receipt_semantics(ac
 
 def test_selected_plugin_closure_and_runtime_changes(activation):
     (config, receipt, root, write, freeze) = activation
-    for name in ('selected', 'unused'):
+    for name in ('trex-proteinmpnn', 'unused'):
         p = root / 'plugins' / name / 'adapter.py'
         p.parent.mkdir(parents=True)
         p.write_text('# fixture\n')
-    receipt['runtime_plugin_packages'] = ['selected']
-    receipt['source_files'] = production.source_files(root, plugin_packages=['selected'])
+    receipt['runtime_plugin_packages'] = ['trex-proteinmpnn']
+    receipt['source_files'] = production.source_files(root, plugin_packages=['trex-proteinmpnn'])
     freeze()
     (root / 'plugins/unused/adapter.py').write_text('# unused change\n')
     assert production.validate_activation(config, source_root=root)
-    (root / 'plugins/selected/adapter.py').write_text('# runtime change\n')
+    (root / 'plugins/trex-proteinmpnn/adapter.py').write_text('# runtime change\n')
     with pytest.raises(ValueError, match='source differs'):
         production.validate_activation(config, source_root=root)
-    receipt['source_files'] = production.source_files(root, plugin_packages=['selected'])
+    receipt['source_files'] = production.source_files(root, plugin_packages=['trex-proteinmpnn'])
     family = next(iter(config['campaign']['capabilities']))
     ref = write('method.json', {'status': 'qualified', 'method_family': family, 'native_sources': {'plugins/unused/adapter.py': 'fixture'}, 'runtime_files': {'fixture': 'fixture'}})
     config['campaign']['capabilities'][family].update(qualification_receipt=ref['path'], qualification_sha256=ref['sha256'])

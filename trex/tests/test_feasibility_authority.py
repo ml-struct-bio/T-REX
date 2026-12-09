@@ -152,7 +152,7 @@ def test_missing_runtime_binding_has_no_generic_fallback(campaign, tmp_path, dam
     with pytest.raises(ValueError):
         runtime_bucket_for(candidate, archive_root=tmp_path)
 
-def test_actual_parser_receives_explicit_runtime_context_without_candidate_copy(campaign, tmp_path):
+def test_actual_parser_receives_explicit_runtime_context_without_candidate_copy(campaign, tmp_path, monkeypatch):
     (_, _, _, candidate) = compiled(campaign)
     observed = []
 
@@ -160,7 +160,8 @@ def test_actual_parser_receives_explicit_runtime_context_without_candidate_copy(
         observed.append(context.runtime_bucket_id)
         return []
     request = WorkerOutputRequest(candidate, tmp_path, TargetConstraint(target_id='runtime-fixture', target_class='test'), 'runtime-fixture', runtime_bucket_id='rb_actual_launch_context')
-    processed = process_worker_output(request, parser_registry=OutputParserRegistry(proteinmpnn=parse))
+    monkeypatch.setattr('trex.execution.result_processing._parse_output_directory', lambda **kw: parse(kw['output_directory'], kw['parser_context']))
+    processed = process_worker_output(request, parser_registry=OutputParserRegistry())
     assert processed.parser_context.runtime_bucket_id == 'rb_actual_launch_context'
     assert observed == ['rb_actual_launch_context']
     assert 'feasibility' not in to_jsonable(candidate)

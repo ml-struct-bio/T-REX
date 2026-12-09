@@ -10,8 +10,8 @@ import hashlib
 import re
 from pathlib import Path
 
-from ..schemas import ResultRecord
-from .types import ParseError, ParserContext
+from trex.output_parsers.types import ParseError, ParserContext
+from trex.schemas import ResultRecord
 
 PROTEINMPNN_GPU_H_PER_SEQ = 0.001  # MPNN is ~ms per sequence
 

@@ -17,7 +17,6 @@ NATIVE_LAUNCH = "trex.native.launch"
 #: and output parser.
 BUILTIN_METHOD_ROOTS = {
     "structure_refilter": (NATIVE_LAUNCH, "trex.af2_refilter_runner", "trex.output_parsers.af2_refilter"),
-    "proteinmpnn_redesign": (NATIVE_LAUNCH, "trex.output_parsers.proteinmpnn"),
     "complexa_beam": (NATIVE_LAUNCH, "trex.output_parsers.complexa"),
     "complexa_best_of_n": (NATIVE_LAUNCH, "trex.output_parsers.complexa"),
     "complexa_fk_steering": (NATIVE_LAUNCH, "trex.output_parsers.complexa"),

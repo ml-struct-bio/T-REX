@@ -2,7 +2,7 @@
 
 This run designs binders against CD45, one of the benchmark targets in the asset
 bundle, with the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four
-Proteina-Complexa search modes, ProteinMPNN redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
+Proteina-Complexa search modes, ProteinMPNN and SolubleMPNN redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
 allocation and Claude Code. It needs the [installation](../README.md#installation),
 including the three plugins and the combined runtime file `$RUNTIME`, and a working
 `claude auth status`. Two
@@ -19,7 +19,7 @@ CD45 structure from the asset bundle and the installation profile from your chec
 | `target_residue_map.tsv` | Residue numbering of the 88-residue CD45 crop |
 | `target.context.json` | Exact target sequence, its SHA256 and the SU-only objective |
 | `common.template.json` | Canonical evaluation attempt cap and outage limit |
-| `runtime_registry.json` | Execution contracts of the built-in Complexa modes and ProteinMPNN redesign |
+| `runtime_registry.json` | Execution contracts of the built-in Complexa modes and ProteinMPNN/SolubleMPNN redesign |
 | `plugin_contracts.json` | Execution contracts of BindCraft2, RFD4-Proteina and PXDesign |
 | `installation.env.example` | Template for backend paths, the Claude Code path and `TMPDIR` |
 

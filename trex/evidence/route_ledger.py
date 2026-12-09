@@ -480,12 +480,14 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
     if recent_window is not None:
         ledger['recent_window'] = dict(recent_window)
     accounting = {}
+    from ..backend_extensions import get_backend_adapter
     from ..campaign.runtime.timeouts import DEFAULT_HARD_CEILING_S, FAMILY_TIMEOUT_S, HARD_CEILING_S
     for (name, f) in sorted(families.items()):
         launches = f.pop('_launch_gpu_h', [])
         charged = _sum_cost((g for (state, _, g) in launches if state == 'closed'))
         total = _sum_cost(row['route_gpu_h'] for row in out_routes.values() if row['family'] == name)
-        ceiling = HARD_CEILING_S.get(name, DEFAULT_HARD_CEILING_S)
+        adapter = get_backend_adapter(name)  # plugin families declare their own ceiling
+        ceiling = HARD_CEILING_S.get(name, adapter.hard_ceiling_seconds if adapter is not None else DEFAULT_HARD_CEILING_S)
         over = [g for (state, _, g) in launches if state in ('running', 'closed') and g is not None and (g * 3600.0 > ceiling)]
         no_finals = [g for (state, finals, g) in launches if state == 'closed' and finals == 0]
         signals = {'reference_runtime_s': FAMILY_TIMEOUT_S.get(name), 'hard_ceiling_s': ceiling, 'launches_over_hard_ceiling': len(over), 'max_launch_charged_gpu_h': _round_cost(_max_cost((g for (_, _, g) in launches))), 'closed_launches_without_finals': len(no_finals), 'family_timeouts': f['timeouts'], 'circuit_breaker_would_trip': bool(f['native_gpu_h'] is not None and f['native_gpu_h'] >= 3.0 and (f['strict_rows'] == 0) and (f['near_miss_rows'] == 0) and (f['timeouts'] >= 2))}

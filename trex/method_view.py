@@ -46,6 +46,9 @@ _LIMIT_FACTS = {
     "proteinmpnn_redesign": {
         "Likelihood is not affinity or pH selectivity; descendants require L against the fixed reference.": ""
     },
+    "solublempnn_redesign": {
+        "Likelihood is not affinity or pH selectivity; descendants require L against the fixed reference.": ""
+    },
     "bindcraft2": {
         "Accepted-count goals are not output bounds; intermediate trajectories are not final candidates.": "Accepted-count goals are not output bounds; intermediate trajectories are not final candidates."
     },

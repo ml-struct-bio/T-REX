@@ -73,15 +73,15 @@ def validate_config_delta(
 DEFAULT_EVAL_BUDGET_CAP: int = 32_768
 
 # Per-family limits use workload settings, not measured GPU time.
-EVAL_BUDGET_CAP_PER_FAMILY: dict[str, int] = _method_budget_table('cap', ('complexa_beam', 'complexa_best_of_n', 'complexa_fk_steering', 'complexa_mcts', 'proteinmpnn_redesign', 'structure_refilter'))
+EVAL_BUDGET_CAP_PER_FAMILY: dict[str, int] = _method_budget_table('cap', ('complexa_beam', 'complexa_best_of_n', 'complexa_fk_steering', 'complexa_mcts', 'structure_refilter'))
 
 
 # Match the executor default when a setting is omitted: the pinned native
 # binder_generate.yaml values (best_of_n replicas 2 :57, mcts n_simulations 20 :73;
 # trex.methods.official_defaults).
-EVAL_BUDGET_DEFAULTS_PER_FAMILY: dict[str, dict[str, int]] = _method_budget_table('defaults', ('complexa_beam', 'complexa_fk_steering', 'complexa_best_of_n', 'complexa_mcts', 'proteinmpnn_redesign', 'structure_refilter'))
+EVAL_BUDGET_DEFAULTS_PER_FAMILY: dict[str, dict[str, int]] = _method_budget_table('defaults', ('complexa_beam', 'complexa_fk_steering', 'complexa_best_of_n', 'complexa_mcts', 'structure_refilter'))
 
-EVAL_BUDGET_FORMULA_PER_FAMILY: dict[str, str] = _method_budget_table('display_formula', ('complexa_beam', 'complexa_fk_steering', 'complexa_best_of_n', 'complexa_mcts', 'proteinmpnn_redesign', 'structure_refilter'))
+EVAL_BUDGET_FORMULA_PER_FAMILY: dict[str, str] = _method_budget_table('display_formula', ('complexa_beam', 'complexa_fk_steering', 'complexa_best_of_n', 'complexa_mcts', 'structure_refilter'))
 
 
 def eval_budget_cap(family: str) -> int:
@@ -126,7 +126,6 @@ def compute_eval_budget(family: str, config_delta: dict[str, object] | None) -> 
     For Complexa search families:
       budget = nsteps × nsamples × beam_width × n_branch
     For MCTS: budget = nsteps × nsamples × n_simulations
-    For ProteinMPNN: budget = num_seq_per_target
     For refilters: budget = model/sample count × recycle/step count
     For plugin families: budget = product of the adapter's budget parameters
     """
@@ -141,8 +140,6 @@ def compute_eval_budget(family: str, config_delta: dict[str, object] | None) -> 
         # beam-family default
         return (g("nsteps", 400) * g("nsamples", 4)
                 * g("beam_width", 4) * g("n_branch", 4))
-    if family == "proteinmpnn_redesign":
-        return g("num_seq_per_target", 8)
     if family == "structure_refilter":
         return _model_names_count(
             cd, "model_1_multimer_v3") * g("num_recycles", 3)
@@ -260,7 +257,7 @@ def builtin_capabilities(
     # Allowed settings for the four supported Complexa search families.
 
 
-    LOCAL_PARAMS = _method_domains(('complexa_beam', 'complexa_best_of_n', 'complexa_fk_steering', 'complexa_mcts', 'proteinmpnn_redesign', 'structure_refilter'))
+    LOCAL_PARAMS = _method_domains(('complexa_beam', 'complexa_best_of_n', 'complexa_fk_steering', 'complexa_mcts', 'structure_refilter'))
     # Campaign-scoped search policy: generic methods above remain unchanged.
     # target-frame production fixes canonical AF2 and varies interpretable Complexa axes.
     if os.environ.get("TREX_METHOD_SEARCH_PROFILE", "") == "core_method_search":
@@ -307,19 +304,6 @@ def builtin_capabilities(
             availability="available",
             allowed_params=LOCAL_PARAMS["complexa_mcts"],
             notes="MCTS: tree search over flow-based generation trajectories. High compute.",
-        ),
-        "proteinmpnn_redesign": Capability(
-            family="proteinmpnn_redesign",
-            default_operator_id="interface_redesign",
-            default_lane_id="proteinmpnn_redesign",
-            default_cost_class="low",
-            runtime_bucket_id=runtime_bucket_id,
-            availability="available",
-            allowed_params=LOCAL_PARAMS["proteinmpnn_redesign"],
-            role="seq_redesign",
-            requires_parent_pdb=True,
-            outputs_diagnostic_only=True,  # no scoring; refold via AF2 chain
-            notes="Fixed-backbone conditional sequence redesign of the identified binder chain; target sequence remains fixed. Requires a concrete parent complex, then canonical AF2 and required independent evaluation. Descendants share parent geometry and are not independent generator trials. ProteinMPNN likelihood is not affinity or pH selectivity.",
         ),
         # structure_refilter is an AF2 RE-SCORER, NOT a generator. The same
         # backend has two explicit roles in ActionCandidate.refilter_role:

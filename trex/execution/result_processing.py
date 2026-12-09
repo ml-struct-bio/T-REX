@@ -16,12 +16,12 @@ from typing import AbstractSet, Callable, Iterable, Literal
 from ..candidate_execution import runtime_bucket_for
 from ..backend_extensions import (
     get_backend_adapter,
+    is_design_redesign,
     validate_extension_records,
 )
 from ..output_parsers import ParseError, ParserContext
 from ..output_parsers.af2_refilter import parse_af2_refilter_output
 from ..output_parsers.complexa import parse_complexa_output
-from ..output_parsers.proteinmpnn import parse_proteinmpnn_output
 from ..output_identity import annotate_output_identity
 from ..refilter_roles import infer_refilter_role
 from ..schemas import ActionCandidate, ResultRecord, TargetConstraint
@@ -35,7 +35,6 @@ class OutputParserRegistry:
     """Named built-in parsers used by the worker-output dispatcher."""
 
     af2_refilter: OutputParser = parse_af2_refilter_output
-    proteinmpnn: OutputParser = parse_proteinmpnn_output
     complexa: OutputParser = parse_complexa_output
 
 
@@ -196,8 +195,6 @@ def _parse_output_directory(
 ) -> list[ResultRecord]:
     if method_family == "structure_refilter":
         return parser_registry.af2_refilter(output_directory, parser_context)
-    if method_family == "proteinmpnn_redesign":
-        return parser_registry.proteinmpnn(output_directory, parser_context)
     if method_family.startswith("complexa_"):
         return parser_registry.complexa(output_directory, parser_context)
 
@@ -315,7 +312,7 @@ def process_worker_output(
         binder_chain=request.binder_chain,
         target_chains_csv=request.target_chains_csv,
     )
-    if request.candidate.method_family == "proteinmpnn_redesign" and request.candidate.intent_contract:
+    if is_design_redesign(request.candidate.method_family) and request.candidate.intent_contract:
         from ..af2_observation import file_sha256
         reference = request.candidate.intent_contract.get("frozen_metric_reference")
         if not reference or file_sha256(Path(reference["path"])) != reference["sha256"]:

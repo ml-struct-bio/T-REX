@@ -1,4 +1,4 @@
-"""ProteinMPNN sequence-redesign launch construction."""
+"""ProteinMPNN sequence-redesign launch construction (vanilla or soluble weights)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Mapping
 
-from .process_management import WorkerLaunch, isolated_subprocess_environment
+from trex.backends.process_management import WorkerLaunch, isolated_subprocess_environment
 
 
 def _launch_seed(candidate_id: str, campaign_seed: int) -> int:
@@ -26,6 +26,7 @@ def prepare_proteinmpnn_launch(
     candidate_id: str,
     campaign_seed: int,
     config_delta: Mapping[str, object] | None,
+    weights_folder: str = "vanilla_model_weights",
 ) -> WorkerLaunch:
     """Resolve one deterministic ProteinMPNN redesign command."""
 
@@ -52,18 +53,18 @@ def prepare_proteinmpnn_launch(
         "--backbone_noise",
         str(float(delta.get("backbone_noise", 0.0))),
         "--path_to_model_weights",
-        str(proteinmpnn_dir / "vanilla_model_weights"),
+        str(proteinmpnn_dir / weights_folder),
         "--suppress_print",
         "1",
     ]
     if "omit_AAs" in delta:
         argv.extend(("--omit_AAs", str(delta["omit_AAs"])))
-    from ..campaign_profiles import GOAL_PROFILES
+    from trex.campaign_profiles import GOAL_PROFILES
     if (os.environ.get("TREX_CAMPAIGN_GOAL_PROFILE")) in GOAL_PROFILES:  # every campaign goal profile
-        from ..af2_observation import file_sha256
-        from ..identity import atomic_json
+        from trex.af2_observation import file_sha256
+        from trex.identity import atomic_json
         runtime_files = [proteinmpnn_dir / "protein_mpnn_run.py", proteinmpnn_dir / "protein_mpnn_utils.py",
-                         proteinmpnn_dir / "vanilla_model_weights" / f"{delta.get('model_name', 'v_48_020')}.pt"]
+                         proteinmpnn_dir / weights_folder / f"{delta.get('model_name', 'v_48_020')}.pt"]
         output_dir.mkdir(parents=True, exist_ok=True)
         atomic_json(output_dir / "proteinmpnn_input_receipt.json", {
             "schema": "trex.native-proteinmpnn-input.v1", "candidate_id": candidate_id,
@@ -71,7 +72,7 @@ def prepare_proteinmpnn_launch(
             "runtime_files": {str(path): file_sha256(path) for path in runtime_files},
             "python_executable_sha256": file_sha256(python), "argv": argv})
     environment = isolated_subprocess_environment(python.parent.parent)
-    from ..native.gpu import physical_gpu
+    from trex.native.gpu import physical_gpu
     environment["CUDA_VISIBLE_DEVICES"] = physical_gpu(gpu_id)
     return WorkerLaunch(
         argv=tuple(argv),

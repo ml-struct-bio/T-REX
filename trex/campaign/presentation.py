@@ -134,12 +134,12 @@ def _number(value, digits=2) -> str:
 
 def _method_lines(methods: dict) -> list[str]:
     w = max(len("Method"), *(len(name) for name in methods)) + 2
-    header = f"{'':<{w}}{'own runs':<28}{'ProteinMPNN redesign':<28}total"
-    columns = f"{'Method':<{w}}" + f"{'launches':>9}{'GPU-h':>7}{'strict':>7}{'SU':>5}" * 2 + f"{'SU':>6}{'SU/GPU-h':>10}"
+    header = f"{'':<{w}}{'own runs':<28}{'ProteinMPNN redesign':<28}{'SolubleMPNN redesign':<28}total"
+    columns = f"{'Method':<{w}}" + f"{'launches':>9}{'GPU-h':>7}{'strict':>7}{'SU':>5}" * 3 + f"{'SU':>6}{'SU/GPU-h':>10}"
     lines = [header, columns]
     for name, parts in methods.items():
         cells = "".join(f"{parts[p]['launches']:>9}{parts[p]['gpu_h']:>7.1f}{parts[p]['strict']:>7}{parts[p]['su']:>5}"
-                        for p in ("own", "proteinmpnn_redesign"))
+                        for p in ("own", "proteinmpnn_redesign", "solublempnn_redesign"))
         total = parts["total"]
         rate = total["su"] / total["gpu_h"] if total["gpu_h"] > 0 else None
         lines.append(f"{name:<{w}}{cells}{total['su']:>6}{_number(rate, 1):>10}")

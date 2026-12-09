@@ -250,7 +250,7 @@ def test_modern_exact_length_is_chosen_inside_the_search_space_not_the_initial_r
 
 
 def test_proteinmpnn_input_receipt_is_written_for_the_modern_profile(tmp_path, monkeypatch):
-    from trex.backends.proteinmpnn import prepare_proteinmpnn_launch
+    from trex_proteinmpnn.launch import prepare_proteinmpnn_launch
     mpnn = tmp_path / "mpnn"
     (mpnn / "vanilla_model_weights").mkdir(parents=True)
     for name in ("protein_mpnn_run.py", "protein_mpnn_utils.py", "vanilla_model_weights/v_48_020.pt"):

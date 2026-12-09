@@ -181,7 +181,8 @@ def test_applied_tail_evaluation_drains_before_restart_and_abstain_does_not_forc
 
 
 PLUGINS = ("trex_pxdesign.adapter:create_adapter,trex_esmfold2.adapter:design,"
-           "trex_bindcraft2.adapter:create_adapter,trex_rfdiffusion3.adapter:create_adapter")
+           "trex_bindcraft2.adapter:create_adapter,trex_rfdiffusion3.adapter:create_adapter,"
+           "trex_proteinmpnn.adapter:create_adapter")
 FAMILIES = ["complexa_beam", "complexa_best_of_n", "complexa_fk_steering", "complexa_mcts",
             "bindcraft2", "rfdiffusion3", "pxdesign", "esmfold2_design", "proteinmpnn_redesign"]
 

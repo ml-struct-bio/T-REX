@@ -57,6 +57,7 @@ DEFAULT_FAMILIES = (
     "complexa_fk_steering",
     "complexa_mcts",
     "proteinmpnn_redesign",
+    "solublempnn_redesign",
     "structure_refilter",
 )
 INSTALLATION_VALIDATION_SCHEMA = "trex.installation-validation"
@@ -527,7 +528,9 @@ def validate_install(
             )
 
     need_complexa = any(family.startswith("complexa_") for family in families)
-    need_af2 = bool({"structure_refilter", "proteinmpnn_redesign"} & families)
+    from .backend_extensions import is_design_redesign
+    need_mpnn = registry is not None and any(map(is_design_redesign, families))
+    need_af2 = "structure_refilter" in families or need_mpnn
     complexa = _env_path(
         "TREX_COMPLEXA_REPO", REPO_ROOT / "external" / "Proteina-Complexa"
     )
@@ -603,7 +606,7 @@ def validate_install(
         path_check(
             f"ProteinMPNN weight {model_name}",
             mpnn_root / f"{model_name}.pt" if mpnn_root else None,
-            "proteinmpnn_redesign" in families,
+            need_mpnn,
             "file",
         )
 
@@ -640,7 +643,7 @@ def validate_install(
 
     if need_af2:
         manifest_check("AF2 parameters", af2_root, AF2_ASSET_MANIFEST)
-    if "proteinmpnn_redesign" in families:
+    if need_mpnn:
         manifest_check("ProteinMPNN weights", mpnn_root, PROTEINMPNN_ASSET_MANIFEST)
 
     if require_model:
@@ -699,7 +702,7 @@ def validate_install(
             "proteina_complexa": (complexa, need_complexa or need_af2),
             "proteina_complexa_community": (
                 legacy,
-                need_af2 or "proteinmpnn_redesign" in families,
+                need_af2,
             ),
         }
         for name, (path, enabled) in paths.items():

@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import trex.output_parsers.proteinmpnn as mpnn_mod
+import trex_proteinmpnn.parser as mpnn_mod
 from trex.capability_registry import default_registry, validate_config_delta
 from trex.evidence_reducer import build_diagnostic_metric_stats
-from trex.output_parsers.proteinmpnn import parse_proteinmpnn_output
+from trex_proteinmpnn.parser import parse_proteinmpnn_output
 from trex.output_parsers.types import ParserContext
 from trex.schemas import ResultRecord
 from trex.tests.fixtures.fake_generator_plugin import fake_generator  # noqa: F401

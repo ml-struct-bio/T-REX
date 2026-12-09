@@ -313,7 +313,7 @@ def test_parse_and_archive_resilient_on_nonzero_rc(tmp_path: Path):
     _record_frozen_runtime(slot.out_dir, slot.cand)
     slot.tick_id = 'tick001'
     fake_records = [ResultRecord(result_id='r_bg', parent_ids=['c1'], target_id='t1', method_family='proteinmpnn_redesign',  metrics=dict(_PASS_METRICS),   gpu_h=1.0, exit_status='ok', bins={'proteinmpnn_score': '0.85'}, artifacts={})]
-    with patch('trex.controller.parse_proteinmpnn_output', return_value=fake_records):
+    with patch('trex.execution.result_processing._parse_output_directory', return_value=fake_records):
         n = _parse_and_archive_slot(slot, rc=1, archive=arc, target=_target(), chain_seq_ref=[0])
     assert n == 1
 
@@ -482,7 +482,7 @@ def test_parse_synthetic_exit_status_distinguishes_timeout_from_nonzero(tmp_path
     slot.out_dir = tmp_path
     _record_frozen_runtime(slot.out_dir, slot.cand)
     slot.tick_id = 'tick053'
-    with patch('trex.controller.parse_proteinmpnn_output', return_value=[]):
+    with patch('trex.execution.result_processing._parse_output_directory', return_value=[]):
         _parse_and_archive_slot(slot, rc=-1, archive=arc, target=_target(), chain_seq_ref=[0], elapsed_gpu_h=1.5)
     assert list(arc.iter_records(ResultRecord))[0].exit_status == 'timeout'
     arc2 = Archive(tmp_path / 'arc2')
@@ -491,7 +491,7 @@ def test_parse_synthetic_exit_status_distinguishes_timeout_from_nonzero(tmp_path
     slot2.out_dir = tmp_path / 'arc2'
     _record_frozen_runtime(slot2.out_dir, slot2.cand)
     slot2.tick_id = 'tick054'
-    with patch('trex.controller.parse_proteinmpnn_output', return_value=[]):
+    with patch('trex.execution.result_processing._parse_output_directory', return_value=[]):
         _parse_and_archive_slot(slot2, rc=0, archive=arc2, target=_target(), chain_seq_ref=[0], elapsed_gpu_h=1.5)
     assert list(arc2.iter_records(ResultRecord))[0].exit_status == 'no_artifacts'
 

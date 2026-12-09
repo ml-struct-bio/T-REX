@@ -38,7 +38,7 @@ def _campaign(goal="target_frame_campaign", **section):
 # ------------------------------------------------------------------- one lane definition
 
 def test_lane_is_one_spec_attribute_read_by_every_consumer(clean_plugins):
-    clean_plugins("trex.proton.adapter:backend", entrypoints=False)
+    clean_plugins("trex.proton.adapter:backend,trex_proteinmpnn.adapter:create_adapter", entrypoints=False)
     registry = MethodRegistry.discover()
     assert runtime.OPTIONAL_LANE_FAMILIES is method_spec.OPTIONAL_LANE_FAMILIES
     for family, spec in registry.specs.items():

@@ -13,6 +13,7 @@ FAMILY_TIMEOUT_S: dict[str, int] = {
     "complexa_mcts": 3600,
     "structure_refilter": 900,
     "proteinmpnn_redesign": 300,
+    "solublempnn_redesign": 300,
 }
 
 # Generous hang backstops.
@@ -23,6 +24,7 @@ HARD_CEILING_S: dict[str, int] = {
     "complexa_fk_steering": 5400,
     "structure_refilter": 2160,
     "proteinmpnn_redesign": 900,
+    "solublempnn_redesign": 900,
 }
 DEFAULT_HARD_CEILING_S = 7200
 

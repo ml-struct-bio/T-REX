@@ -56,7 +56,8 @@ def main():
     prior_manifest = json.loads((prior_root / "manifest.json").read_text())
     # The pipeline_qualification_root receipt demonstrates the native output shape. This job qualifies the
     # adapter/runtime, so its temporary capability is explicitly qualification-only.
-    native_sources = ["trex/backends/proteinmpnn.py", "trex/output_parsers/proteinmpnn.py"]
+    native_sources = ["plugins/trex-proteinmpnn/src/trex_proteinmpnn/launch.py",
+                      "plugins/trex-proteinmpnn/src/trex_proteinmpnn/parser.py"]
     for path, sha in spec["native_runtime_hashes"].items():
         if file_sha256(Path(path)) != sha:
             raise ValueError("Native runtime changed before qualification")

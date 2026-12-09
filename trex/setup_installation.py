@@ -180,6 +180,8 @@ def _install_serving(root: Path, uv: str) -> Path:
     lock = root / "config/trex/serving_requirements.lock.txt"
     _run([uv, "pip", "sync", "--python", python, lock])
     _run([uv, "pip", "install", "--python", python, "--no-deps", "-e", root])
+    # ProteinMPNN/SolubleMPNN redesign (default pool) runs in the Complexa environment set up here.
+    _run([uv, "pip", "install", "--python", python, "--no-deps", "-e", root / "plugins" / "trex-proteinmpnn"])
     _run([uv, "pip", "check", "--python", python])
     return python
 

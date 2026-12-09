@@ -386,7 +386,7 @@ def test_generic_launch_cannot_replace_an_absent_system_source(tmp_path, marker)
         runtime_bucket_for(candidate, output_directory=tmp_path)
     assert runtime_bucket_for(candidate, binding='actual_system_source') == 'actual_system_source'
 
-def test_current_parse_context_preserves_explicit_source_and_elapsed_charge(tmp_path):
+def test_current_parse_context_preserves_explicit_source_and_elapsed_charge(tmp_path, monkeypatch):
     candidate = _runtime_candidate()
     target = TargetConstraint(target_id='fixture', target_class='test')
     observed = []
@@ -394,7 +394,8 @@ def test_current_parse_context_preserves_explicit_source_and_elapsed_charge(tmp_
     def parser(directory, context):
         observed.append((directory, context.runtime_bucket_id, context.parent_ids))
         return []
-    registry = OutputParserRegistry(proteinmpnn=parser)
+    monkeypatch.setattr('trex.execution.result_processing._parse_output_directory', lambda **kw: parser(kw['output_directory'], kw['parser_context']))
+    registry = OutputParserRegistry()
     current_result = process_worker_output(WorkerOutputRequest(candidate, tmp_path, target, 'tick', elapsed_gpu_hours=0.75, previously_archived_gpu_hours=0.25, runtime_bucket_id='rb_actual_execution'), parser_registry=registry)
     assert current_result.elapsed_gpu_hours_delta == 0.5
     assert observed == [(tmp_path, 'rb_actual_execution', [candidate.candidate_id])]

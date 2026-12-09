@@ -9,7 +9,8 @@ STRUCTURAL_BINDER_PROFILE = "canonical_af2_binder_aligned"
 STRUCTURAL_DEFAULT_PROFILE = "canonical_af2_structural"
 SIMPLE_CONTROLLER_FAMILIES = (
     "bindcraft2", "rfd4_proteina", "pxdesign", "complexa_beam", "complexa_best_of_n",
-    "complexa_fk_steering", "complexa_mcts", "proteinmpnn_redesign", "structure_refilter")
+    "complexa_fk_steering", "complexa_mcts", "proteinmpnn_redesign", "solublempnn_redesign",
+    "structure_refilter")
 BINDER_ALIGNED_PROFILES = frozenset({STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE})
 #: Observation profiles a structural campaign may select (its default and the explicit alternative).
 STRUCTURAL_PROFILES = frozenset({STRUCTURAL_BINDER_PROFILE, STRUCTURAL_DEFAULT_PROFILE})

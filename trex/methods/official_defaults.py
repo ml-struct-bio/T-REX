@@ -56,6 +56,18 @@ def _complexa(**variant) -> dict:
             "parameters": {**_COMPLEXA_COMMON, **variant}}
 
 
+def _mpnn() -> dict:
+    # SolubleMPNN is the same script and defaults with soluble_model_weights (--use_soluble_model).
+    return {"native_revision": "ProteinMPNN 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57",
+            "parameters": {
+                "num_seq_per_target": {"official": 1, "source": "ProteinMPNN protein_mpnn_run.py:444",
+                                       "initial": 8, "decision": "original_trex_initial_default",
+                                       "initial_basis": "original T-REX (trex_proteinmpnn/launch.py)"},
+                "sampling_temp": {"official": 0.1, "source": "ProteinMPNN protein_mpnn_run.py:447"},
+                "model_name": {"official": "v_48_020", "source": "ProteinMPNN protein_mpnn_run.py:426"},
+                "backbone_noise": {"official": 0.0, "source": "ProteinMPNN protein_mpnn_run.py:443"}}}
+
+
 DEFAULTS: dict[str, dict] = {
     "complexa_beam": _complexa(
         beam_width={"official": 4, "source": _GEN + ":61"},
@@ -94,15 +106,8 @@ DEFAULTS: dict[str, dict] = {
         "parameters": {
             "num_designs": {"official": 1, "source": "esm binder design cookbook batch_size=1 "
                                                      "(esm 43b4548 cookbook/tutorials/binder_design.py:100)"}}},
-    "proteinmpnn_redesign": {
-        "native_revision": "ProteinMPNN 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57",
-        "parameters": {
-            "num_seq_per_target": {"official": 1, "source": "ProteinMPNN protein_mpnn_run.py:444",
-                                   "initial": 8, "decision": "original_trex_initial_default",
-                                   "initial_basis": "original T-REX (trex/backends/proteinmpnn.py)"},
-            "sampling_temp": {"official": 0.1, "source": "ProteinMPNN protein_mpnn_run.py:447"},
-            "model_name": {"official": "v_48_020", "source": "ProteinMPNN protein_mpnn_run.py:426"},
-            "backbone_noise": {"official": 0.0, "source": "ProteinMPNN protein_mpnn_run.py:443"}}},
+    "proteinmpnn_redesign": _mpnn(),
+    "solublempnn_redesign": _mpnn(),
 }
 
 # Complexa MCTS profile initial default = Proteina-Complexa paper App. I.4 (very hard

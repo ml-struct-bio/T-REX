@@ -241,7 +241,7 @@ def test_override_conflicts_are_errors_not_last_wins(clean_plugins):
 
 def test_qualified_domain_narrows_native_api_and_s8_stays_advisory(tmp_path, monkeypatch, clean_plugins):
     profile_env(monkeypatch, False)
-    clean_plugins('trex_rfdiffusion3.adapter:create_adapter', entrypoints=False)
+    clean_plugins('trex_rfdiffusion3.adapter:create_adapter,trex_proteinmpnn.adapter:create_adapter', entrypoints=False)
     registry = MethodRegistry.discover()
     (target, evaluator) = ({'t': 1}, {'e': 1})
     verifier = ReceiptVerifier(digest(target), digest(evaluator), 'adaptive_qualification')

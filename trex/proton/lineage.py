@@ -1,4 +1,5 @@
 """Exact campaign ancestry for redesign parents; no inferred ID/name joins."""
+from ..backend_extensions import is_design_redesign
 from ..campaign_profiles import CAMPAIGN_DE_NOVO_GENERATORS
 from ..identity import RecordRef, digest
 from ..schemas import to_jsonable
@@ -61,7 +62,8 @@ def design_origin(view, source, candidates, rows, *, legacy_mpnn=False):
                         'family': source.method_family,
                         'root_ref': current_ref, 'root_family': current.method_family,
                         'ancestor_refs': links, 'launch_refs': launches}
-            if legacy_mpnn and current.method_family not in ANCESTOR_REDESIGNERS:
+            if legacy_mpnn and not (current.method_family in ANCESTOR_REDESIGNERS
+                                    or is_design_redesign(current.method_family)):
                 return fail('unsupported_ancestor_family:' + current.method_family)
             parent_ref = candidate.intent_contract.get('execution_parent_ref')
             if parent_ref is None and not legacy_mpnn and current.method_family == 'proton_pottsmpnn_redesign':

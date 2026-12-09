@@ -6,6 +6,7 @@ import hashlib
 import json
 from typing import Any, TypedDict
 
+from ..backend_extensions import is_design_redesign
 from ..refilter_roles import CANONICAL_SCORE_CONVERSION, PARENT_MODEL_REFOLD, infer_refilter_role
 from ..schemas import ActionCandidate, ResultRecord
 from .attribution import _refilter_role_for_record, resolve_generating_record
@@ -102,7 +103,7 @@ def route_role_label(
     if scope == "family":
         if action_family == "structure_refilter":
             return "af2_refilter_family_rollup"
-        if action_family == "proteinmpnn_redesign":
+        if is_design_redesign(action_family):
             return "sequence_redesign_family_rollup"
         return "generator_family_rollup"
     if action_family == "structure_refilter":
@@ -111,7 +112,7 @@ def route_role_label(
         if refilter_role == CANONICAL_SCORE_CONVERSION:
             return "af2_score_conversion"
         return "af2_refilter"
-    if action_family == "proteinmpnn_redesign":
+    if is_design_redesign(action_family):
         return (
             "sequence_redesign_with_af2_score_conversion"
             if canonical_refilter_gpu_h > 0 else "sequence_redesign"
@@ -127,7 +128,7 @@ def _route_identity_for_record(r: ResultRecord, *, by_result_id: dict[str, Resul
 
     For a direct generator route this uses its recorded method/config identity. For
     canonical AF2 score-conversion it resolves to the upstream generator route.
-    For proteinmpnn_redesign it preserves both the original root generator and
+    For sequence redesign (e.g. proteinmpnn_redesign) it preserves both the original root generator and
     the MPNN action, so Complexa->MPNN and BindCraft->MPNN are learned as
     distinct routes while SU is still counted once globally.
     """

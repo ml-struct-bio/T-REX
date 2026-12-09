@@ -48,21 +48,18 @@ _BUILTIN_GROUPS = {
     "complexa_best_of_n": ("complexa", "best_of_n"),
     "complexa_fk_steering": ("complexa", "fk_steering"),
     "complexa_mcts": ("complexa", "mcts"),
-    "proteinmpnn_redesign": ("proteinmpnn", None),
     "structure_refilter": ("canonical_af2_verifier", None),
 }
 # Built-in parsers that emit a native ``final_emission_ordinal``
 # (``native_final_emission_order_v1``). ``source`` is the parser's own
 # ``final_emission_ordinal_source`` label (EMISSION_SOURCE in
-# trex/output_parsers/complexa.py); ProteinMPNN stamps no source bin, so its
-# label describes the parser's append order. ``coverage``: ``all_finals``, or
+# trex/output_parsers/complexa.py). ``coverage``: ``all_finals``, or
 # ``finals_with_native_row`` when finals without that native row keep the
 # tranche content-hash fallback. Undeclared families (None) always
 # use the fallback. Plugins declare theirs on the adapter (``BackendAdapter.emission_ordinal``).
 EMISSION_ORDINAL_COVERAGE = frozenset({"all_finals", "finals_with_native_row"})
 _COMPLEXA_EMISSION = {"source": "complexa_rewards_csv_row_order", "coverage": "all_finals"}
 _BUILTIN_EMISSION_ORDINAL = {
-    "proteinmpnn_redesign": {"source": "proteinmpnn_sorted_fasta_sample_order", "coverage": "all_finals"},
     "complexa_beam": _COMPLEXA_EMISSION,
     "complexa_best_of_n": _COMPLEXA_EMISSION,
     "complexa_fk_steering": _COMPLEXA_EMISSION,

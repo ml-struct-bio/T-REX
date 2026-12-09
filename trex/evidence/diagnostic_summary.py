@@ -8,15 +8,16 @@ def _field(value, name, default=None):
 
 
 def _metric_direction(metric, families):
-    from ..evidence_reducer import DIAGNOSTIC_AXIS_THRESHOLDS, ADVISORY_SCORE_DIRECTIONS, _diagnostic_metric_prefix
+    from ..evidence_reducer import (DIAGNOSTIC_AXIS_THRESHOLDS, ADVISORY_SCORE_DIRECTIONS,
+                                    REDESIGN_ADVISORY_SCORE_PREFIX, _diagnostic_metric_prefix)
     from ..success_criteria import STRICT_SUCCESS
-    from ..backend_extensions import get_backend_adapter
+    from ..backend_extensions import get_backend_adapter, is_design_redesign
     directions = set()
     for family in families:
         prefix = _diagnostic_metric_prefix(family)
         name = metric[len(prefix):] if metric.startswith(prefix) else metric.removeprefix(family + "_")
-        if family == "proteinmpnn_redesign":
-            name = name.removeprefix("mpnn_")
+        if is_design_redesign(family):
+            name = name.removeprefix(REDESIGN_ADVISORY_SCORE_PREFIX)
         direction = DIAGNOSTIC_AXIS_THRESHOLDS.get(name, (None, None, None, 0))[2]
         if direction is None:
             direction = ADVISORY_SCORE_DIRECTIONS.get(name)

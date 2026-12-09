@@ -345,9 +345,8 @@ DIAGNOSTIC_AXIS_REMEDIATION: dict[str, str | None] = {
 }
 
 
-ADVISORY_SCORE_PREFIXES: dict[str, str] = {
-    "proteinmpnn_redesign": "mpnn_",
-}
+#: Native score prefix of sequence-redesign (ProteinMPNN parser) rows.
+REDESIGN_ADVISORY_SCORE_PREFIX = "mpnn_"
 
 ADVISORY_SCORE_DIRECTIONS: dict[str, str] = {
     "aggregate_score": "increase",
@@ -398,7 +397,8 @@ def _advisory_quality_like(score_key: str, raw_value: float) -> float | None:
 
 
 def _record_advisory_scores(r: ResultRecord) -> dict[str, float]:
-    prefix = ADVISORY_SCORE_PREFIXES.get(r.method_family)
+    from .backend_extensions import is_design_redesign
+    prefix = REDESIGN_ADVISORY_SCORE_PREFIX if is_design_redesign(r.method_family) else None
     sources = (r.bins or {},)
     allowed_scores = {}
     if prefix is None:
@@ -628,6 +628,8 @@ def _record_diagnostic_metrics(record: ResultRecord) -> dict[str, float]:
     family = str(record.method_family or "unknown")
     prefix = _diagnostic_metric_prefix(family)
     bin_prefix = native_prefix(family) or family + "_"
+    from .backend_extensions import is_design_redesign
+    redesign = is_design_redesign(family)
     main_axes = {"pLDDT", "iPAE", "binder_scRMSD"}
     out: dict[str, float] = {}
 
@@ -644,7 +646,7 @@ def _record_diagnostic_metrics(record: ResultRecord) -> dict[str, float]:
         if not math.isfinite(number):
             return
         name = key if (key.startswith(prefix) or key.startswith(family + "_")
-                       or family == "proteinmpnn_redesign" and key.startswith("mpnn_")) else family + "_" + key
+                       or redesign and key.startswith(REDESIGN_ADVISORY_SCORE_PREFIX)) else family + "_" + key
         out.setdefault(name, number)
 
     for key, value in (record.metrics or {}).items():
@@ -654,7 +656,7 @@ def _record_diagnostic_metrics(record: ResultRecord) -> dict[str, float]:
             continue
         if key.startswith(bin_prefix):
             add(key, value)
-        elif family == "proteinmpnn_redesign" and key in {"mpnn_score", "mpnn_global_score", "mpnn_seq_recovery"}:
+        elif redesign and key in {"mpnn_score", "mpnn_global_score", "mpnn_seq_recovery"}:
             add(key, value)
     return out
 

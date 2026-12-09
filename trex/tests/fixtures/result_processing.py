@@ -18,6 +18,6 @@ def _empty_parser(output_directory: Path, parser_context: ParserContext) -> list
 
 
 def _registry(**overrides: OutputParser) -> OutputParserRegistry:
-    parsers = {'af2_refilter': _empty_parser, 'proteinmpnn': _empty_parser, 'complexa': _empty_parser}
+    parsers = {'af2_refilter': _empty_parser, 'complexa': _empty_parser}
     parsers.update(overrides)
     return OutputParserRegistry(**parsers)
