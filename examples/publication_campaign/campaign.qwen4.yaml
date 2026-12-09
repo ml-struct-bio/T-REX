@@ -1,0 +1,80 @@
+# First T-REX campaign on CD45 with the default method pool: one worker GPU, two hours,
+# and the local Qwen4 model on one more GPU (campaign.yaml: Claude instead).
+# The pool needs the BindCraft2, RFD4-Proteina and PXDesign plugins. Before use, copy this
+# folder to T-REX-home/trex-studies/cd45 and copy CD45.pdb into it (see README.md).
+schema: trex.campaign
+name: cd45-first-run
+target:
+  name: cd45
+  pdb: CD45.pdb                      # copied from T-REX-assets/targets/bindcraft_targets/
+  constraint: target.constraint.json
+  residue_map: target_residue_map.tsv
+  scope: cd45_benchmark_crop_chain_A
+run:
+  archive_root: runs                 # relative to this folder; each run gets runs/<run-id>
+  max_wall_hours: 2
+  seed: 0
+  worker_gpus: ['1']                 # or trex prepare --gpus N (GPU 0 = Qwen4, 1..N-1 = workers)
+  llm_gpu: '0'                       # serves Qwen4; not a worker, not in the SU/GPU-h denominator
+  charged_worker_gpus: 1             # must equal len(worker_gpus)
+  enabled_families:                  # the default method pool
+    - bindcraft2
+    - rfd4_proteina
+    - pxdesign
+    - complexa_beam
+    - complexa_best_of_n
+    - complexa_fk_steering
+    - complexa_mcts
+    - proteinmpnn_redesign
+    - solublempnn_redesign
+    - structure_refilter             # canonical AF2 evaluation; always required
+llm:
+  profile: qwen4_32k_nothink
+  base_url: http://127.0.0.1:28483/v1   # a port that is free on the compute node
+  server:                            # paths relative to this folder (T-REX-home layout)
+    python: ../../T-REX/.venv-serving-qwen4/bin/python
+    model_path: ../../T-REX-assets/checkpoints/Qwen4-35B-A3B-FP8
+    model_manifest: ../../T-REX/config/trex/qwen4_35b_a3b_fp8_model_manifest.json
+    gpu: '0'
+    mtp: true
+    max_model_len: 131072
+    gpu_memory_utilization: 0.9
+    startup_timeout_s: 1500
+policy:
+  critic: false
+  evidence_skip: false
+  exemplars: true
+  foldseek_su_tm_score: 0.6
+  foldseek_collapse_tm_score: 0.6
+  selector_mode_window_k: 1
+memory:
+  cross_campaign_path: null
+  target_context_path: target.context.json
+execution:
+  context_preset: goals
+  campaign_goal_profile: structural_campaign
+  information_profile: structural_task_aware
+  canonical_observation_profile: canonical_af2_structural
+  planner_card_profile: hypothesis_cards
+  controller_policy: llm_adaptive
+  evaluation_policy: sequence_evaluation_batches
+  evaluation_tranche_size: 1  # Reserve the first unique sequence and its AF2 retry at launch.
+  # Optional numeric strict cutoffs; omitted axes keep the defaults shown here.
+  # strict_thresholds:
+  #   pLDDT: 90.0
+  #   iPAE: {numerator: 7, denominator: 31}
+  #   binder_scRMSD: 1.5
+  structural_diversity_profile: tm_score_0_6
+  af2_protocol: af2_refold
+  tranche_config_path: common.template.json
+  binder_length_limits: [10, 250]
+  binder_length_request: [50, 120]
+  complexa_reward_contract: confidence_reward
+  complexa_mcts_initial_default: native_generic
+  sequence_only_hotspots: null
+  official_binder_defaults: true
+  bindcraft2_settings_mode: adaptive # the LLMs may set all BindCraft2 contract parameters
+  complexa_max_batch_size: null
+  automatic_observation: null        # no optional cross-model predictions
+  adaptive_timeout:
+    enabled: false

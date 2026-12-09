@@ -16,8 +16,7 @@ registry, the run directory and the controller settings.
 
 ## Common points
 
-- `--config`, `--runtime-registry`, `--installation-profile`, `--run-id`, either
-  `--runs-root` or `--run-root`, `--provider-max-attempts` (the LLM call cap)
+- `--config`, `--runtime-registry`, `--installation-profile`, `--provider-max-attempts` (the LLM call cap)
   and the Slurm values `--cpus-per-task`, `--mem-gb`, `--account`, `--partition`
   are required. Worker GPUs, the LLM GPU, wall time and seed come from
   `campaign.yaml` unless given on the command line; the worker GPU-hour budget defaults to workers × wall time.
@@ -34,8 +33,9 @@ registry, the run directory and the controller settings.
 | `--config PATH` | yes | Campaign YAML (`schema: trex.campaign`) |
 | `--runtime-registry PATH` (alias `--receipts`) | yes | [Runtime registry](#runtime-registry) |
 | `--installation-profile PATH` | yes | [Installation profile](#installation-profile) |
-| `--run-id ID` | yes | 3–96 characters `[A-Za-z0-9_.-]`, starting with a letter or digit; the run directory name |
-| `--runs-root DIR` or `--run-root DIR` | one of them | Parent of the run directory, or the run directory itself (must end in the run ID). Must be the campaign's `run.archive_root` unless `--dry-run` |
+| `--gpus N` | no | Allocated GPUs. A local model profile serves the LLM on GPU 0 (`llm.server.gpu: '0'`) and uses GPUs 1..N-1 as workers; Claude uses all N. Replaces `--worker-gpus` and `--llm-gpu` |
+| `--run-id ID` | no | Default `<campaign name>-<YYYYmmdd-HHMMSS>`. 3–96 characters `[A-Za-z0-9_.-]`, starting with a letter or digit; the run directory name |
+| `--runs-root DIR` or `--run-root DIR` | no | Parent of the run directory (default: the campaign's `run.archive_root`), or the run directory itself (must end in the run ID). Must be the campaign's `run.archive_root` unless `--dry-run` |
 | `--provider-max-attempts N` | yes | Maximum number of LLM call attempts for the run |
 | `--cpus-per-task N` | yes | Slurm CPUs; at least the number of worker GPUs |
 | `--mem-gb N` | yes | Slurm memory in GB |

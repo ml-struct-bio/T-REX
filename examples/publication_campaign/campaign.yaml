@@ -1,7 +1,7 @@
 # First T-REX campaign on CD45 with the default method pool: one worker GPU, two hours,
-# Claude Code CLI. The pool needs the BindCraft2, RFD4-Proteina and PXDesign plugins.
-# Before use, copy this folder outside the T-REX checkout, copy CD45.pdb into it
-# (see README.md) and replace the one path marked REPLACE below.
+# Claude Code CLI (campaign.qwen4.yaml: the local Qwen4 model). The pool needs the BindCraft2,
+# RFD4-Proteina and PXDesign plugins. Before use, copy this folder outside the T-REX checkout
+# and copy CD45.pdb into it (see README.md).
 schema: trex.campaign
 name: cd45-first-run
 target:
@@ -11,10 +11,10 @@ target:
   residue_map: target_residue_map.tsv
   scope: cd45_benchmark_crop_chain_A
 run:
-  archive_root: /REPLACE/absolute/path/to/trex-runs   # pass the same path as --runs-root
+  archive_root: runs                 # relative to this folder; each run gets runs/<run-id>
   max_wall_hours: 2
   seed: 0
-  worker_gpus: ['0']                 # standard layout: ['0', '1', '2', '3'] with max_wall_hours: 12
+  worker_gpus: ['0']                 # or trex prepare --gpus N (every GPU a worker)
   llm_gpu: null                      # Claude Code CLI uses no local GPU
   enabled_families:                  # the default method pool
     - bindcraft2

@@ -45,22 +45,23 @@ under GPU-hour leases, and draws the AF2 evaluation model from five:
 NVIDIA driver for CUDA 12.8 (CUDA 13 for the default RFD4-Proteina install; its guide
 has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`,
 [uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`), and conda and a
-CUDA 12 toolkit (`nvcc`) for PXDesign. For the LLM:
-the Claude Code CLI (`claude` on `PATH`) or one extra GPU for a local Qwen model. Run the
-installation on a host with internet access, on storage that compute nodes also see.
-About 70 GB of disk for the default pool.
+CUDA 12 toolkit (`nvcc`) for PXDesign. For the LLM: one extra GPU for the local Qwen4
+model (default; a driver for CUDA 13) or the Claude Code CLI. Run the installation on a
+host with internet access, on storage that compute nodes also see. About 130 GB of disk
+for the default pool and Qwen4.
 Full list: [requirements](docs/installation.md#requirements).
 
 **1. Clone and set up.** `trex setup` installs what every campaign needs (it can be
-rerun after an interruption), including the ProteinMPNN plugin; the other default-pool
-generators are plugins (step 3):
+rerun after an interruption), including the ProteinMPNN plugin and the local Qwen4 model;
+the other default-pool generators are plugins (step 3):
 
 ```bash
+mkdir -p T-REX-home && cd T-REX-home   # one folder for T-REX and everything it installs and runs
 git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
 cd T-REX
 ASSETS="$(cd .. && pwd)/T-REX-assets"        # the asset folder, outside the checkout; used again below
 export UV_CACHE_DIR="$(cd .. && pwd)/uv-cache"  # uv cache on the checkout's filesystem (hardlinks, not copies)
-uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS"
+uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --with-qwen4
 ```
 
 **2. Check the installation** (no GPU, no LLM call; it ends with `Preflight passed.`):
@@ -86,18 +87,16 @@ Each step by hand: [BindCraft2](plugins/trex-bindcraft2/README.md),
 [RFD4-Proteina](plugins/trex-rfd4-proteina/README.md),
 [PXDesign](plugins/trex-pxdesign/README.md).
 
-**4. LLM access.** Claude through Claude Code (`claude auth login`; no LLM GPU) or a
-local Qwen model (`trex setup --with-qwen`; one extra GPU). You choose it with
-`llm.profile` ([LLM access](docs/llm_access.md)). Check it with `claude auth status`.
-Qwen4-35B-A3B is optional: `trex setup --with-qwen4` and
-[qwen4.fields.yaml](examples/publication_campaign/qwen4.fields.yaml)
-([LLM access](docs/llm_access.md#optional-local-qwen4)).
+**4. LLM access.** The example campaign uses the local Qwen4-35B-A3B model installed in
+step 1 (one extra GPU). For Claude through Claude Code, see
+[Claude instead of Qwen4](#claude-instead-of-qwen4) ([LLM access](docs/llm_access.md)).
 
 ## Quick Start
 
 A first run on CD45, one of the seven benchmark targets in the asset bundle, with the
 default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Proteina-Complexa search
-modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2 evaluation): one worker GPU, two hours and Claude Code. It checks the
+modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2 evaluation): one worker GPU,
+two hours and the local Qwen4 model on a second GPU. It checks the
 installation. Run every command in one shell from the T-REX checkout, starting with:
 
 ```bash
@@ -108,31 +107,26 @@ RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # written in Installation step 
 
 **1. Copy the example campaign** into a new campaign folder outside the checkout
 (`trex prepare` refuses a checkout with uncommitted files) and add the CD45 structure
-and your installation profile. Both folders below are created here; choose any paths:
+and your installation profile. Runs are written to `runs/` inside this folder:
 
 ```bash
 STUDY_DIR="$(cd .. && pwd)/trex-studies/cd45"   # new campaign folder (your editable copy)
-RUNS_ROOT="$(cd .. && pwd)/trex-runs"            # new folder; each run gets a directory here
-mkdir -p "$(dirname "$STUDY_DIR")" "$RUNS_ROOT"
+mkdir -p "$(dirname "$STUDY_DIR")"
 cp -a examples/publication_campaign "$STUDY_DIR"
 cp "$ASSETS/targets/bindcraft_targets/CD45.pdb" "$STUDY_DIR/"
 cp installation.env "$STUDY_DIR/"            # backend paths written by trex setup
 ```
 
-**2. Fill in the paths.** The run directory location in `campaign.yaml`; in
-`installation.env`, the Claude Code path, a short temporary directory and the
+**2. Fill in the paths** in `installation.env`: a short temporary directory and the
 BindCraft2 paths:
 
 ```bash
-sed -i "s|/REPLACE/absolute/path/to/trex-runs|$RUNS_ROOT|" "$STUDY_DIR/campaign.yaml"
 BC2="$(cd .. && pwd)/BindCraft2-d502f19a"     # next to T-REX and T-REX-assets
 cat >> "$STUDY_DIR/installation.env" <<EOF
-TREX_CLAUDE_BINARY=$(command -v claude)
 TMPDIR=/tmp
 TREX_BINDCRAFT2_REPO=$BC2
 TREX_BINDCRAFT2_PYTHON=$BC2/.venv/bin/python
 TREX_BINDCRAFT2_AF2_PARAMS=$ASSETS/checkpoints/af2
-# TREX_CLAUDE_PROXY_MODULE=<module>   # only if compute nodes reach the internet through a module (docs/claude-cli.md)
 EOF
 ```
 
@@ -141,30 +135,35 @@ EOF
 **3. Prepare the run.** The runtime registry combines the built-in contracts, the
 plugin contracts and your runtime file. `trex campaign profile` checks the target
 inputs; `trex prepare` freezes the code and inputs into a new run directory and writes
-its Slurm script. Set the first three lines to your Slurm account (see `sacctmgr show assoc user=$USER format=account`), GPU partition and GPU type:
+its Slurm script. Set the first three lines to your Slurm account (see `sacctmgr show assoc user=$USER format=account`), GPU partition and GPU type, and the
+next two to the GPU count and hours (GPU 0 serves Qwen4, the others are workers;
+GPU-h = workers × hours):
 
 ```bash
 ACCOUNT=YOUR_SLURM_ACCOUNT
 PARTITION=YOUR_GPU_PARTITION
 GPU_TYPE=h100
-RUN_ID=cd45-first-run-$(date +%Y%m%d-%H%M%S)   # a new folder on every attempt
+GPUS=2               # Qwen4 on GPU 0 + 1 worker; GPUS=4: 3 workers
+HOURS=2
+CONFIG="$STUDY_DIR/campaign.qwen4.yaml"   # Claude: campaign.yaml
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
   '.[0] * .[1] | del(.notes) | .methods_runtime = {path: $path, sha256: $sha}' \
   "$STUDY_DIR/runtime_registry.json" "$STUDY_DIR/plugin_contracts.json" \
   > "$STUDY_DIR/runtime_registry.full.json"
-RUN_DIR=$RUNS_ROOT/$RUN_ID
-trex campaign profile --config "$STUDY_DIR/campaign.yaml"
-trex prepare --config "$STUDY_DIR/campaign.yaml" \
+trex campaign profile --config "$CONFIG"
+trex prepare --config "$CONFIG" \
   --runtime-registry "$STUDY_DIR/runtime_registry.full.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
-  --runs-root "$RUNS_ROOT" --run-id "$RUN_ID" \
   --require-method bindcraft2 --require-method rfd4_proteina --require-method pxdesign \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
-  --account "$ACCOUNT" --partition "$PARTITION" --gpu-type "$GPU_TYPE"
+  --account "$ACCOUNT" --partition "$PARTITION" --gpu-type "$GPU_TYPE" \
+  --gpus "$GPUS" --max-wall-h "$HOURS"
+RUN_DIR="$(ls -td "$STUDY_DIR"/runs/*/ | head -1)"   # runs/cd45-first-run-<date>-<time>
 ```
 
-It prints `"status": "prepared"` when the run directory is complete. Prepare never
-reuses a run directory: after a failure, fix the cause and use a new `--run-id`.
+It prints `"status": "prepared"` when the run directory is complete. Each prepare makes a
+new run directory named after the campaign and the time; after a failure, fix the cause
+and run it again.
 
 **4. Launch.**
 
@@ -172,12 +171,25 @@ reuses a run directory: after a failure, fix the cause and use a new `--run-id`.
 sbatch "$RUN_DIR/launch.sbatch"
 ```
 
-Every step in detail, including site proxies for Claude Code:
+Every step in detail:
 [first run](docs/first_run.md). Stopping a run:
 [monitor and stop](docs/running.md#monitor-and-stop). To change the run length, GPUs,
 LLM or methods: [customize a campaign](docs/customize.md). Your own target:
 [new target](docs/new_target.md). A new design method:
 [adding a design method](docs/adding_methods.md).
+
+### Claude instead of Qwen4
+
+Set `CONFIG="$STUDY_DIR/campaign.yaml"` in step 3 (no serving GPU; `GPUS=4`: 4 workers),
+log in with `claude auth login` and add the Claude Code path to `installation.env`:
+
+```bash
+echo "TREX_CLAUDE_BINARY=$(command -v claude)" >> "$STUDY_DIR/installation.env"
+# if compute nodes reach the internet only through an environment module:
+# echo "TREX_CLAUDE_PROXY_MODULE=<module>" >> "$STUDY_DIR/installation.env"
+```
+
+[Claude Code CLI](docs/claude-cli.md) covers site proxies.
 
 ## Checking Results
 

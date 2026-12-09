@@ -11,7 +11,7 @@ API-key providers.
 | `sonnet55_32k_medium` | Claude Sonnet 5.5 through Claude Code | Claude subscription login; no GPU |
 | `qwen_32k` | Local Qwen3.6-27B-FP8, thinking on | vLLM serving environment, weights, one GPU |
 | `qwen_32k_nothink` | Local Qwen3.6-27B-FP8, thinking off (Planner temperature 0.2, Supervisor 0.0); the recommended Qwen profile | as above |
-| `qwen4_32k_nothink` | Optional local Qwen4-35B-A3B-FP8, thinking off (Qwen model card sampling: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5) | its own serving environment (below), weights, one GPU |
+| `qwen4_32k_nothink` | Local Qwen4-35B-A3B-FP8 (`campaign.qwen4.yaml`, the README default), thinking off (Qwen model card sampling: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5) | its own serving environment (below), weights, one GPU |
 
 All five request at most 32,768 output tokens per call with a 600 s timeout; the
 Claude profiles use medium effort.
@@ -38,7 +38,7 @@ smaller run keep the GPU indices consecutive, for example `run.worker_gpus: ['0'
 `run.llm_gpu: '1'`, `llm.server.gpu: '1'` and `run.charged_worker_gpus: 1`. The first
 server start needs `nvcc` ([installation](installation.md#controller-and-serving-environment)).
 
-## Optional local Qwen4
+## Local Qwen4 (example default)
 
 `qwen4_32k_nothink` serves Qwen4-35B-A3B-FP8. It needs a newer vLLM than
 `.venv-serving`, so it has its own serving environment; the controller and the Qwen3.6

@@ -380,7 +380,7 @@ git commit -m "Add example_generator plugin"
 
 Start from a copy of the CD45 example as in the
 [first run](first_run.md) (`$STUDY_DIR` with
-`CD45.pdb`, `installation.env` and `run.archive_root` filled in) and make three
+`CD45.pdb` and `installation.env` filled in) and make three
 edits.
 
 **`campaign.yaml`**: add the family to `run.enabled_families`
@@ -440,7 +440,7 @@ fails if the method is not selected:
 trex prepare --config "$STUDY_DIR/campaign.yaml" \
   --runtime-registry "$STUDY_DIR/runtime_registry.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
-  --runs-root "$RUNS_ROOT" --run-id cd45-example-generator \
+  --run-id cd45-example-generator \
   --require-method example_generator \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
   --account YOUR_SLURM_ACCOUNT --partition YOUR_GPU_PARTITION --gpu-type h100

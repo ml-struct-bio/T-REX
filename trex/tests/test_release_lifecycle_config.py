@@ -155,21 +155,24 @@ def test_installation_profile_cannot_set_campaign_memory():
 
 # --------------------------------------------------------------------------- run and export locations
 
-def test_prepare_has_no_built_in_run_location(tmp_path):
+def test_prepare_defaults_to_the_campaign_archive_root(tmp_path, monkeypatch):
+    import re
     from types import SimpleNamespace
+    from trex.tests.fixtures.cd45_example import CAMPAIGN_NAME, copy_example
     assert not hasattr(ce, "DEFAULT_RUNS_ROOT")
     with pytest.raises(ce.PrepareError, match="--runs-root or --run-root"):
         ce._run_directory("run-id", runs_root=None, run_root=None, dry_run=True)
-    from trex.tests.fixtures.cd45_example import copy_example
     config = copy_example(tmp_path / "cd45")
-    with pytest.raises(ce.PrepareError, match="--runs-root or --run-root"):
-        ce.prepare(SimpleNamespace(config=config,
-                                   run_root=None, runs_root=None, run_id="run-id", dry_run=True))
-    from trex.cli import main
-    with pytest.raises(SystemExit) as exit_info:  # argparse: one of the two is required
-        main(["prepare", "--config", "c.yaml", "--receipts", "r.json",
-              "--installation-profile", "i.env", "--run-id", "run-id"])
-    assert exit_info.value.code == 2
+    seen = {}
+
+    def capture(run_id, **where):
+        seen.update(where, run_id=run_id)
+        raise RuntimeError("captured")
+    monkeypatch.setattr(ce, "_run_directory", capture)
+    with pytest.raises(RuntimeError, match="captured"):
+        ce.prepare(SimpleNamespace(config=config, run_root=None, runs_root=None, run_id=None, dry_run=False))
+    assert seen["runs_root"] == seen["production_root"] == (tmp_path / "cd45" / "runs").resolve()
+    assert re.fullmatch(re.escape(CAMPAIGN_NAME) + r"-\d{8}-\d{6}", seen["run_id"])
 
 
 # --------------------------------------------------------------------------- provider receipt client
@@ -778,3 +781,10 @@ def test_controller_refuses_an_archive_with_another_targets_evidence(tmp_path, b
     inputs = _controller_inputs(tmp_path, bridge, monkeypatch, target_id="05_CD45")
     with pytest.raises(SystemExit, match="foreign target_ids"):
         controller.main(["--archive-root", str(archive.root), *inputs])
+
+
+def test_gpus_split_serving_and_worker_gpus():
+    assert ce.split_gpus(4, local_model=True) == ("1,2,3", "0")
+    assert ce.split_gpus(4, local_model=False) == ("0,1,2,3", None)
+    with pytest.raises(ce.PrepareError, match="at least 2"):
+        ce.split_gpus(1, local_model=True)

@@ -35,7 +35,8 @@ cutoff values. The changes, by topic:
 - **LLM choice.** Claude (Opus 5 or Sonnet 5.5 through the Claude Code CLI, no LLM GPU;
   every GPU is a design worker) or a local Qwen3.6-27B-FP8 server with thinking on or off
   (`qwen_32k_nothink`, thinking off, is the recommended Qwen profile), selected with one
-  `llm.profile`. v1.0.0 used local Qwen with thinking off.
+  `llm.profile`. v1.0.0 used local Qwen with thinking off. The README example uses the
+  local Qwen4-35B-A3B-FP8 model (`campaign.qwen4.yaml`, profile `qwen4_32k_nothink`).
 - **Asynchronous planning.** v1.0.0 called the Planner and Supervisor synchronously in the
   controller loop; v1.1.0 runs one LLM decision at a time in the background while results
   are collected and approved work is dispatched.
@@ -98,7 +99,9 @@ cutoff values. The changes, by topic:
 
 - **Prepared runs.** `trex prepare` checks the target files and method contracts,
   copies the source and freezes every input into a run directory, which you launch
-  with `sbatch RUN_DIR/launch.sbatch`. To change anything, prepare a new run.
+  with `sbatch RUN_DIR/launch.sbatch`. To change anything, prepare a new run. Each run
+  gets `runs/<campaign>-<date>-<time>` in the campaign folder; `--gpus N` sets the
+  allocation (a local model on GPU 0, the other GPUs are workers).
 - **Installation.** `trex setup` installs one design environment (Complexa, AF2,
   ProteinMPNN) and the controller environment `.venv-serving`, and writes `installation.env` for
   `trex prepare`.

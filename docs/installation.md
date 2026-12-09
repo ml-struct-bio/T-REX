@@ -22,8 +22,8 @@ existing installation or for troubleshooting. Software versions are recorded in
 - Run the installer on a host with outbound network access for Git checkouts,
   package downloads and weights. A network-enabled login node can prepare the
   shared installation for the compute nodes.
-- An LLM: a Claude subscription for Claude Code, or one additional GPU for a local
-  Qwen model ([LLM access](llm_access.md)).
+- An LLM: one additional GPU for the local Qwen4 model (the example's default; a driver
+  for CUDA 13), or a Claude subscription for Claude Code ([LLM access](llm_access.md)).
 
 Install Git and Git LFS on login and compute nodes; backend revision checks run Git
 and may need its LFS filter. Keep the checkout, environments and their base Python

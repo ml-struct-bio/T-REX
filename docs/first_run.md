@@ -3,10 +3,11 @@
 This run designs binders against CD45, one of the benchmark targets in the asset
 bundle, with the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four
 Proteina-Complexa search modes, ProteinMPNN and SolubleMPNN redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
-allocation and Claude Code. It needs the [installation](../README.md#installation),
-including the BindCraft2, RFD4-Proteina and PXDesign plugins and the combined runtime file `$RUNTIME`, and a working
-`claude auth status`. Two
-hours on one GPU is a check of the installation.
+allocation and the local Qwen4 model on a second GPU. It needs the
+[installation](../README.md#installation), including `trex setup --with-qwen4`, the
+BindCraft2, RFD4-Proteina and PXDesign plugins and the combined runtime file `$RUNTIME`.
+For Claude instead, see [Claude instead of Qwen4](../README.md#claude-instead-of-qwen4).
+Two hours on one worker GPU is a check of the installation.
 
 The example folder [examples/publication_campaign](../examples/publication_campaign/README.md)
 contains the campaign configuration and target descriptions. Step 1 adds the
@@ -45,8 +46,6 @@ and context in the example match exactly this file.
 
 **2. Fill in the paths.**
 
-- `campaign.yaml`: set `run.archive_root` to an absolute directory for runs, for
-  example the folder `trex-runs` next to the checkout, written out in full.
 - `installation.env`: `trex setup` wrote the backend paths. For Claude, add
   `TREX_CLAUDE_BINARY=` followed by the output of `command -v claude`, and
   for either provider set `TMPDIR=/tmp` or another directory of at most 73 characters, as in
@@ -59,36 +58,38 @@ and context in the example match exactly this file.
 Nothing else needs to change for this run.
 
 **3. Check the inputs and prepare the run.** Run from the checkout with the
-controller environment active. `--runs-root` must equal `run.archive_root`. Set the first
+controller environment active. Each run gets a new directory `$STUDY_DIR/runs/cd45-first-run-<date>-<time>`. Set the first
 three lines to your Slurm account (see `sacctmgr show assoc user=$USER format=account`), GPU
-partition and GPU type.
+partition and GPU type, and the next two to the GPU count and hours (GPU 0 serves Qwen4, the others are
+workers; GPU-h = workers × hours).
 
 ```bash
 ACCOUNT=YOUR_SLURM_ACCOUNT
 PARTITION=YOUR_GPU_PARTITION
 GPU_TYPE=h100
-RUNS_ROOT=/absolute/path/to/trex-runs   # the value of run.archive_root
-RUN_ID=cd45-first-run-$(date +%Y%m%d-%H%M%S)   # a new folder on every attempt
-RUN_DIR="$RUNS_ROOT/$RUN_ID"
+GPUS=2               # Qwen4 on GPU 0 + 1 worker; GPUS=4: 3 workers
+HOURS=2
+CONFIG="$STUDY_DIR/campaign.qwen4.yaml"   # Claude: campaign.yaml
 RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # written in Installation step 3
 # Runtime registry: built-in and plugin contracts plus the runtime file $RUNTIME
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
   '.[0] * .[1] | del(.notes) | .methods_runtime = {path: $path, sha256: $sha}' \
   "$STUDY_DIR/runtime_registry.json" "$STUDY_DIR/plugin_contracts.json" \
   > "$STUDY_DIR/runtime_registry.full.json"
-trex campaign profile --config "$STUDY_DIR/campaign.yaml"
-trex prepare --config "$STUDY_DIR/campaign.yaml" \
+trex campaign profile --config "$CONFIG"
+trex prepare --config "$CONFIG" \
   --runtime-registry "$STUDY_DIR/runtime_registry.full.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
-  --runs-root "$RUNS_ROOT" --run-id "$RUN_ID" \
   --require-method bindcraft2 --require-method rfd4_proteina --require-method pxdesign \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
-  --account "$ACCOUNT" --partition "$PARTITION" --gpu-type "$GPU_TYPE"
+  --account "$ACCOUNT" --partition "$PARTITION" --gpu-type "$GPU_TYPE" \
+  --gpus "$GPUS" --max-wall-h "$HOURS"
+RUN_DIR="$(ls -td "$STUDY_DIR"/runs/*/ | head -1)"   # the run just prepared
 ```
 
 `trex campaign profile` prints the target identity. `trex prepare` writes and checks the
-run directory and prints `"status": "prepared"`; if it fails, fix the cause and use a new
-`RUN_ID` ([details](running.md#trex-prepare)). Each `--require-method` makes prepare fail
+run directory and prints `"status": "prepared"`; if it fails, fix the cause and run it
+again ([details](running.md#trex-prepare)). Each `--require-method` makes prepare fail
 unless that plugin method is selected. `launch.sbatch` always requests
 `--gres=gpu:<type>:<count>`; set `GPU_TYPE` to your cluster's GPU type name. `--provider-max-attempts` caps the number of LLM calls.
 
@@ -112,8 +113,6 @@ python -m json.tool "$RUN_DIR/final_su.json" | head -40
 
 ## Scaling up
 
-With four allocated GPUs, Claude can use all four as workers. For
-local Qwen use workers `['0', '1', '2']`, serving GPU `'3'` and
-`run.charged_worker_gpus: 3`, as in [the Qwen fields](../examples/publication_campaign/qwen.fields.yaml).
-Set `run.max_wall_hours` to the desired duration in hours and request at least one
-CPU per worker with `--cpus-per-task`.
+Set `GPUS=5` for four workers (GPU 0 serves Qwen4) and `HOURS` to the duration. With
+Claude every GPU is a worker (`GPUS=4`: four workers). Request at least one CPU per
+worker with `--cpus-per-task`.

@@ -1,7 +1,7 @@
 """The CD45 example campaign (``examples/publication_campaign``), copied the way its README describes.
 
 The README copies the folder outside the checkout, places ``T-REX-assets/.../CD45.pdb`` next to
-``campaign.yaml`` and replaces the one ``/REPLACE/...`` path. The asset bundle is not part of the
+``campaign.yaml``; ``archive_root`` is written as an absolute path. The asset bundle is not part of the
 repository, so ``copy_example`` writes a stand-in ``CD45.pdb``: chain A with the exact sequence of
 the example context (residues 1-88, the numbering of ``target_residue_map.tsv``), backbone atoms on
 a straight trace. Target identity checks read sequence, numbering and file hashes, which this
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "examples" / "publication_campaign"
 TARGET_ID = "05_CD45"
 CAMPAIGN_NAME = "cd45-first-run"
-ARCHIVE_PLACEHOLDER = "/REPLACE/absolute/path/to/trex-runs"
+ARCHIVE_LINE = "  archive_root: runs "
 
 
 def sequence() -> str:
@@ -47,8 +47,8 @@ def copy_example(directory: Path, *, archive_root: Path | None = None, absolute:
                "    - complexa_fk_steering\n    - complexa_mcts\n")
     assert text.count(plugins) == 1
     text = text.replace(plugins, "    - complexa_beam\n")
-    assert text.count(ARCHIVE_PLACEHOLDER) == 1
-    config.write_text(text.replace(ARCHIVE_PLACEHOLDER, str(archive_root or directory / "runs")))
+    assert text.count(ARCHIVE_LINE) == 1
+    config.write_text(text.replace(ARCHIVE_LINE, f"  archive_root: {archive_root or directory / 'runs'} "))
     if absolute:
         import yaml
         raw = yaml.safe_load(config.read_text())

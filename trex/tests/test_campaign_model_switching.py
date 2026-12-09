@@ -63,3 +63,13 @@ def test_historical_high_profiles_are_explicit_and_unchanged():
     assert get_profile('opus5_v1').effort == 'high'
     assert get_profile('sonnet55_v1').effort == 'high'
     assert resolve_llm(model='claude-cli/claude-opus-5', campaign=True).effort == 'medium'
+
+
+def test_relative_server_paths_keep_the_campaign_folder_in_the_run_campaign(tmp_path):
+    server = {'python': 'venv/bin/python', 'model_path': 'weights', 'model_manifest': 'weights.sha256', 'gpu': '0'}
+    definition = configured(tmp_path, 'qwen_v1', qwen=True, server=server)
+    launch = ce.parse_launch(**launch_values(definition, args())[0])
+    run = tmp_path / 'run'; run.mkdir()
+    path = ce.write_run_campaign(definition, run, source_root=ROOT, launch=launch,
+        families=['complexa_beam', 'structure_refilter'], claude_binary='/fixture/claude')
+    assert parse_campaign(path).llm.server == definition.campaign.llm.server

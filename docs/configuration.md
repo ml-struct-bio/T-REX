@@ -7,7 +7,7 @@ resolve next to the YAML file. Fields you normally change:
 
 | Field | Meaning |
 |---|---|
-| `run.archive_root` | Directory that holds run directories; equals `trex prepare --runs-root` |
+| `run.archive_root` | Directory that holds run directories; a relative path is relative to `campaign.yaml` |
 | `run.worker_gpus` | Logical GPU indices of the workers; together with `run.llm_gpu` they must be `0..N-1` |
 | `run.llm_gpu` | `null` for Claude; the serving GPU index for Qwen |
 | `run.max_wall_hours` | Allocation length; also the Slurm `--time` |

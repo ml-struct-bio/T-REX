@@ -6,14 +6,15 @@ targets in the T-REX asset bundle. The step-by-step instructions are in the
 
 | File | Content | Edit? |
 |---|---|---|
-| `campaign.yaml` | Campaign definition: 1 worker GPU, 2 h, Claude Opus 5 (`opus5_32k_medium`) and the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Complexa search modes, ProteinMPNN and SolubleMPNN redesign, canonical AF2) | Set `run.archive_root` |
+| `campaign.yaml` | Campaign definition: 1 worker GPU, 2 h, Claude Opus 5 (`opus5_32k_medium`) and the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Complexa search modes, ProteinMPNN and SolubleMPNN redesign, canonical AF2) | Runs go to `runs/` in this folder |
 | `target.constraint.json` | Target ID `05_CD45`, chain `A`, hotspot `A1` (as in `config/targets/cd45.json`) | No |
 | `target_residue_map.tsv` | One row per residue of the 88-residue crop: chain, PDB residue number, amino acid, reference position | No |
 | `target.context.json` | Exact sequence of chain A, its SHA256, `residue_start: 1`, the SU-only objective and one background claim | No |
 | `common.template.json` | Canonical evaluation attempt cap (180 s) and evaluator outage limit (2 consecutive failures) | No |
 | `runtime_registry.json` | Execution contracts of the Complexa modes and ProteinMPNN/SolubleMPNN redesign | No; combined with the plugin contracts ([below](#runtime-registry-for-the-plugins)) |
 | `installation.env.example` | Backend, Foldseek, MMseqs2 and Claude paths (`trex prepare --installation-profile`) | Copy and fill in (`trex setup` writes the backend paths to `installation.env` in the checkout) |
-| `qwen.fields.yaml` | Fields to switch to a local Qwen model | Optional |
+| `campaign.qwen4.yaml` | The same campaign with the local Qwen4 model (`qwen4_32k_nothink`) on GPU 0; the README default | Runs go to `runs/` in this folder |
+| `qwen.fields.yaml` | Fields to switch to the local Qwen3.6 model | Optional |
 | `plugin_contracts.json` | Execution contracts for BindCraft2, RFD4-Proteina and PXDesign | No |
 | `target_goals.fields.yaml` | Example of optional secondary goals and tools | Optional |
 | `target_panel.fields.json`, [target_panel.md](target_panel.md) | Optional same-binder comparison across target states | Optional |

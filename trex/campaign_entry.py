@@ -418,6 +418,15 @@ class Launch:
                     "charged_worker_gpu_basis": "the served-model GPU is not a scientific worker"})}
 
 
+def split_gpus(gpus: int, *, local_model: bool) -> tuple[str, str | None]:
+    """``--gpus N``: a local model is served on GPU 0 and GPUs 1..N-1 are workers;
+    with Claude every GPU 0..N-1 is a worker. Returns (worker GPU list, LLM GPU)."""
+    first = 1 if local_model else 0
+    if isinstance(gpus, bool) or not isinstance(gpus, int) or gpus <= first:
+        raise PrepareError(f"--gpus must be at least {first + 1}" + (" (GPU 0 serves the local model)" if local_model else ""))
+    return ",".join(str(i) for i in range(first, gpus)), ("0" if local_model else None)
+
+
 def parse_launch(*, worker_gpus, max_wall_h, worker_budget_gpu_h, provider_max_attempts, seed,
                  cpus_per_task, mem_gb, account, partition, gpu_type="h100", llm_gpu=None) -> Launch:
     """Budgets, wall and workers are explicit; a missing value fails closed."""
@@ -1303,7 +1312,9 @@ def write_run_campaign(defn: Definition, run: Path, *, source_root: Path, launch
                   # states the SU/GPU-h denominator instead of leaving it to the default formula.
                   **({} if launch.llm_gpu is None else {"charged_worker_gpus": len(launch.worker_gpus)}),
                   "enabled_families": families}
-    raw["llm"] = {**raw["llm"], "binary": claude_binary}
+    raw["llm"] = {**raw["llm"], "binary": claude_binary,
+                  # server paths resolved against the campaign folder, not the run directory
+                  **({"server": dict(defn.campaign.llm.server)} if defn.campaign.llm.server else {})}
     if "resolved_parts" in defn.template:
         context_path = run / "target_context.json"
         shutil.copy2(defn.context_path, context_path)
@@ -1675,11 +1686,18 @@ def prepare(args) -> int:
     from .schemas import to_jsonable
     started = time.time()
     defn = load_definition(args.config)
-    if not (args.run_root or args.runs_root):
-        # No built-in (personal) run location for any template.
-        raise PrepareError("prepare requires --runs-root or --run-root (no built-in run location)")
-    run = _run_directory(args.run_id, runs_root=args.runs_root, run_root=args.run_root, dry_run=args.dry_run,
+    # Defaults: the campaign's own run.archive_root and <campaign name>-<local date-time>.
+    run_id = args.run_id or f"{defn.campaign.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    runs_root = args.runs_root if (args.run_root or args.runs_root) else defn.campaign.run.archive_root
+    run = _run_directory(run_id, runs_root=runs_root, run_root=args.run_root, dry_run=args.dry_run,
                          production_root=defn.campaign.run.archive_root)
+    if getattr(args, "gpus", None) is not None:
+        if args.worker_gpus or args.llm_gpu is not None:
+            raise PrepareError("--gpus replaces --worker-gpus and --llm-gpu")
+        local_model = str(defn.campaign.llm.model).startswith("vllm/")
+        if local_model and (defn.campaign.llm.server or {}).get("gpu") != "0":
+            raise PrepareError("--gpus serves the local model on GPU 0; set llm.server.gpu: '0'")
+        args.worker_gpus, args.llm_gpu = split_gpus(args.gpus, local_model=local_model)
     from .campaign.definition_resolution import launch_values
     resolved_launch, launch_origins = launch_values(defn, args)
     launch = parse_launch(**resolved_launch)
@@ -2547,13 +2565,15 @@ def add_parsers(commands) -> None:
                    help="Require qualification/acceptance receipts and explicit human approval (optional)")
     p.add_argument("--installation-profile", type=Path, required=True,
                    help="operator installation env file (backend paths; no run-owned variables)")
-    p.add_argument("--run-id", required=True)
-    where = p.add_mutually_exclusive_group(required=True)  # no built-in run location
+    p.add_argument("--run-id", help="default: <campaign name>-<YYYYmmdd-HHMMSS>")
+    where = p.add_mutually_exclusive_group()
     where.add_argument("--runs-root", type=Path,
-                       help="directory that receives <run-id>; production: the campaign run.archive_root")
+                       help="directory that receives <run-id> (default and production: the campaign run.archive_root)")
     where.add_argument("--run-root", type=Path, help="explicit run directory; production must match the configured archive root")
     p.add_argument("--dry-run", action="store_true",
                    help="allow a scratch run directory; never submits, never approves")
+    p.add_argument("--gpus", type=int, help="allocated GPUs; a local model profile serves the LLM on GPU 0 and "
+                   "uses the others as workers, Claude uses all as workers (replaces --worker-gpus/--llm-gpu)")
     p.add_argument("--worker-gpus", help="worker GPU indices, e.g. 0,1,2,3 (default: run.worker_gpus); exclude the LLM GPU")
     p.add_argument("--llm-gpu", default=None,
                    help="GPU that serves a local model (vLLM profiles; default: run.llm_gpu); omit for Claude profiles")

@@ -209,7 +209,7 @@ with its cited evidence.
 
 Start from a copy of the CD45 example prepared as in the
 [first run](first_run.md) (`$STUDY_DIR` with
-`CD45.pdb`, `installation.env` and `run.archive_root` filled in).
+`CD45.pdb` and `installation.env` filled in).
 
 **1. Write the goal list** next to `campaign.yaml`:
 
@@ -245,7 +245,7 @@ trex campaign profile --config "$STUDY_DIR/campaign.yaml"
 trex prepare --config "$STUDY_DIR/campaign.yaml" \
   --runtime-registry "$STUDY_DIR/runtime_registry.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
-  --runs-root "$RUNS_ROOT" --run-id cd45-goals \
+  --run-id cd45-goals \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
   --account YOUR_SLURM_ACCOUNT --partition YOUR_GPU_PARTITION --gpu-type h100
 ```
@@ -255,7 +255,7 @@ example, because the derived context holds the goal. Prepare prints
 `"status": "prepared"`, and the study folder gains the derived
 `campaign.target_goals-<hash>.*` files.
 
-**5. Inspect the LLM input** with the snippet above (`RUN_DIR="$RUNS_ROOT/cd45-goals"`).
+**5. Inspect the LLM input** with the snippet above (`RUN_DIR="$STUDY_DIR/runs/cd45-goals"`).
 With the optional claim it prints (`source_sha256` depends on the bytes of your
 context file):
 
