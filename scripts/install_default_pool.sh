@@ -22,8 +22,7 @@ SERVING="$TREX/.venv-serving/bin"
 
 if [ "${1:-}" = --check ]; then
   export TREX_DISABLE_ENTRYPOINT_BACKENDS=1
-  TREX_BINDCRAFT2_REPO="$BC2" TREX_BINDCRAFT2_PYTHON="$BC2/.venv/bin/python" \
-  TREX_BINDCRAFT2_AF2_PARAMS="$ASSETS/checkpoints/af2" \
+  set -a; . "$TREX/installation.env"; set +a   # the BindCraft2 paths written below
   TREX_BACKEND_PLUGINS=trex_bindcraft2.adapter:create_adapter "$SERVING/trex-backend" validate
   for plugin in rfd4_proteina pxdesign; do
     TREX_METHODS_RUNTIME="$RUNTIME" TREX_BACKEND_PLUGINS="trex_$plugin.adapter:create_adapter" \
@@ -159,5 +158,13 @@ jq --slurpfile a "$PX/assets.json" '.methods.pxdesign.assets = $a[0]' "$PX/metho
 # Combined runtime file for the Quick Start
 jq -s '{methods: (map(.methods) | add)}' \
   "$RFD4_HOME/methods_runtime.rfd4_proteina.json" "$PX/methods_runtime.json" > "$RUNTIME"
-echo "Installed. Runtime file: $RUNTIME"
+# Installation-profile keys for BindCraft2 and a short TMPDIR (PXDesign: at most 73
+# characters). `trex setup` regenerates installation.env; rerun this script after it.
+grep -q '^TREX_BINDCRAFT2_REPO=' "$TREX/installation.env" || cat >> "$TREX/installation.env" <<EOF
+TMPDIR=/tmp
+TREX_BINDCRAFT2_REPO=$BC2
+TREX_BINDCRAFT2_PYTHON=$BC2/.venv/bin/python
+TREX_BINDCRAFT2_AF2_PARAMS=$ASSETS/checkpoints/af2
+EOF
+echo "Installed. Runtime file: $RUNTIME; BindCraft2 paths and TMPDIR: $TREX/installation.env"
 echo "Next, on a host that can read $CUDA_HOME: bash scripts/install_default_pool.sh --check"

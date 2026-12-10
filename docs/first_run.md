@@ -46,14 +46,14 @@ and context in the example match exactly this file.
 
 **2. Fill in the paths.**
 
-- `installation.env`: `trex setup` wrote the backend paths. For Claude, add
-  `TREX_CLAUDE_BINARY=` followed by the output of `command -v claude`, and
-  for either provider set `TMPDIR=/tmp` or another directory of at most 73 characters, as in
-  `installation.env.example`. If your compute nodes reach the Claude service only
+- `installation.env`: `trex setup` wrote the backend paths and
+  `scripts/install_default_pool.sh` the three `TREX_BINDCRAFT2_*` paths
+  ([BindCraft2](../plugins/trex-bindcraft2/DETAILS.md#configuration)) and `TMPDIR=/tmp`
+  (any directory of at most 73 characters works). For Claude, add
+  `TREX_CLAUDE_BINARY=` followed by the output of `command -v claude`. If your compute nodes reach the Claude service only
   through an environment module (for example a site HTTPS proxy module), also set
   `TREX_CLAUDE_PROXY_MODULE` to that module; `launch.sbatch` loads it before the
-  controller starts ([Claude Code CLI](claude-cli.md)). Add the three
-  `TREX_BINDCRAFT2_*` paths ([BindCraft2](../plugins/trex-bindcraft2/DETAILS.md#configuration)).
+  controller starts ([Claude Code CLI](claude-cli.md)).
 
 Nothing else needs to change for this run.
 

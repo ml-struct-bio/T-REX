@@ -85,8 +85,9 @@ trex-validate --target cd45 --asset-root "$ASSETS/targets" \
 ```
 
 **3. Install the default-pool plugins.** This downloads BindCraft2, RFD4-Proteina and
-PXDesign with their weights next to the checkout, builds the CD45 alignment and writes
-`../methods_runtime.json`. Then check them on a host that can read your CUDA 12 toolkit
+PXDesign with their weights next to the checkout, builds the CD45 alignment, writes
+`../methods_runtime.json` and adds the BindCraft2 paths and `TMPDIR=/tmp` to
+`installation.env`. Then check them on a host that can read your CUDA 12 toolkit
 (often a GPU node); the check prints one `OK` line per plugin:
 
 ```bash
@@ -125,25 +126,10 @@ STUDY_DIR="$(cd .. && pwd)/trex-studies/cd45"   # new campaign folder (your edit
 mkdir -p "$(dirname "$STUDY_DIR")"
 cp -a examples/publication_campaign "$STUDY_DIR"
 cp "$ASSETS/targets/bindcraft_targets/CD45.pdb" "$STUDY_DIR/"
-cp installation.env "$STUDY_DIR/"            # backend paths written by trex setup
+cp installation.env "$STUDY_DIR/"            # backend paths from Installation steps 1 and 3
 ```
 
-**2. Fill in the paths** in `installation.env`: a short temporary directory and the
-BindCraft2 paths:
-
-```bash
-BC2="$(cd .. && pwd)/BindCraft2-d502f19a"     # next to T-REX and T-REX-assets
-cat >> "$STUDY_DIR/installation.env" <<EOF
-TMPDIR=/tmp
-TREX_BINDCRAFT2_REPO=$BC2
-TREX_BINDCRAFT2_PYTHON=$BC2/.venv/bin/python
-TREX_BINDCRAFT2_AF2_PARAMS=$ASSETS/checkpoints/af2
-EOF
-```
-
-`TMPDIR` must be at most 73 characters (socket path limit).
-
-**3. Prepare the run.** The runtime registry combines the built-in contracts, the
+**2. Prepare the run.** The runtime registry combines the built-in contracts, the
 plugin contracts and your runtime file. `trex campaign profile` checks the target
 inputs; `trex prepare` freezes the code and inputs into a new run directory and writes
 its Slurm script. Set the first three lines to your Slurm account (see `sacctmgr show assoc user=$USER format=account`), GPU partition and GPU type, and the
@@ -176,7 +162,7 @@ It prints `"status": "prepared"` when the run directory is complete. Each prepar
 new run directory named after the campaign and the time; after a failure, fix the cause
 and run it again.
 
-**4. Launch.**
+**3. Launch.**
 
 ```bash
 sbatch "$RUN_DIR/launch.sbatch"
@@ -191,7 +177,7 @@ LLM or methods: [customize a campaign](docs/customize.md). Your own target:
 
 ### Claude instead of Qwen4
 
-Set `CONFIG="$STUDY_DIR/campaign.yaml"` in step 3 (no serving GPU; `GPUS=4`: 4 workers),
+Set `CONFIG="$STUDY_DIR/campaign.yaml"` in step 2 (no serving GPU; `GPUS=4`: 4 workers),
 log in with `claude auth login` and add the Claude Code path to `installation.env`:
 
 ```bash

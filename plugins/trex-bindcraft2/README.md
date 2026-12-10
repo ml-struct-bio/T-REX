@@ -57,7 +57,7 @@ Validated 1 backend extension(s).
 ```
 
 A campaign reads the same three `TREX_BINDCRAFT2_*` paths from its installation profile;
-the [Quick Start](../../README.md#quick-start) (step 2) adds them. A BindCraft2-only
+`scripts/install_default_pool.sh` writes them to `installation.env`. A BindCraft2-only
 campaign: [use in a campaign](DETAILS.md#use-in-a-campaign).
 
 ## Action parameters
