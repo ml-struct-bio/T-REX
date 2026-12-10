@@ -52,8 +52,8 @@ for the default pool and Qwen4.
 Full list: [requirements](docs/installation.md#requirements).
 
 **1. Clone and set up.** `trex setup` installs what every campaign needs (it can be
-rerun after an interruption), including the ProteinMPNN plugin and the local Qwen4 model;
-the other default-pool generators are plugins (step 3):
+rerun after an interruption), including the ProteinMPNN plugin; the other default-pool
+generators are plugins (step 3):
 
 ```bash
 mkdir -p T-REX-home && cd T-REX-home   # one folder for T-REX and everything it installs and runs
@@ -61,6 +61,15 @@ git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
 cd T-REX
 ASSETS="$(cd .. && pwd)/T-REX-assets"        # the asset folder, outside the checkout; used again below
 export UV_CACHE_DIR="$(cd .. && pwd)/uv-cache"  # uv cache on the checkout's filesystem (hardlinks, not copies)
+uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS"
+```
+
+Then add the local Qwen4-35B-A3B model used by the example campaign. It downloads about
+60 GB into `$ASSETS/checkpoints/Qwen4-35B-A3B-FP8` and can take hours. If it stops (for
+example `The read operation timed out`), run it again: verified files are kept. Run it
+before step 3, or skip it if you will use Claude.
+
+```bash
 uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --with-qwen4
 ```
 
