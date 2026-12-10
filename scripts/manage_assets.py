@@ -43,10 +43,15 @@ def relative_path(value: str) -> PurePosixPath:
 
 
 def asset_path(root: Path, name: str) -> Path:
-    path = root / relative_path(name)
-    if not path.resolve().is_relative_to(root.resolve()):
-        raise ValueError(f"Asset path escapes root through a symlink: {name}")
-    return path
+    # Existing files may be read through a symlink (e.g. a linked model folder); see writable().
+    return root / relative_path(name)
+
+
+def writable(root: Path, dest: Path) -> Path:
+    """New files are written only inside the asset root, never through a link out of it."""
+    if not dest.resolve().is_relative_to(root.resolve()):
+        raise ValueError(f"Missing asset in a linked folder: {dest}; complete it at the link target")
+    return dest
 
 
 def load_manifest(path: Path) -> dict:
@@ -178,7 +183,7 @@ def fetch_archive(root: Path, url: str, entries: list[dict]) -> None:
             if not member.isfile() or member.size != entry["size"]:
                 raise ValueError(f"Invalid archive member: {name}")
             with closing(archive.extractfile(member)) as stream:
-                install_stream(stream, asset_path(root, entry["path"]), entry)
+                install_stream(stream, writable(root, asset_path(root, entry["path"])), entry)
             print(f"Downloaded {entry['path']}", flush=True)
             if not wanted:
                 break
@@ -220,7 +225,7 @@ def fetch(
             else:
                 raise ValueError(f"No download source for {entry['path']}")
             with closing(stream):
-                install_stream(stream, dest, entry)
+                install_stream(stream, writable(root, dest), entry)
             print(f"Downloaded {entry['path']}", flush=True)
         if archived:
             fetch_archive(root, component["archive_url"], archived)
@@ -260,7 +265,7 @@ def import_zip(root: Path, archive_path: Path, components: dict) -> None:
             if dest.exists():
                 continue
             with archive.open(members["T-REX-assets/" + entry["path"]]) as source:
-                install_stream(source, dest, entry)
+                install_stream(source, writable(root, dest), entry)
             print(f"Imported {entry['path']}", flush=True)
     print("ZIP import complete; all selected file hashes verified.", flush=True)
 
@@ -275,9 +280,10 @@ def configure(
     """Connect asset files to existing backend checkouts; no environment installs."""
     required = ["af2", "proteinmpnn", "targets"]
     # Complexa checkpoints (Complexa search modes) and the Qwen snapshot (local Qwen
-    # profiles) are optional: each is connected when installed.
+    # profiles) are optional: each is connected when all its files are present, so an
+    # interrupted download does not block setup without that component.
     def installed(name):
-        return any(asset_path(root, e["path"]).exists() or asset_path(root, e["path"]).is_symlink()
+        return all(asset_path(root, e["path"]).exists() or asset_path(root, e["path"]).is_symlink()
                    for e in manifest["components"][name]["files"])
     with_qwen = installed("qwen")
     optional = [name for name in ("complexa", "qwen", "qwen4")

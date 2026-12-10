@@ -110,7 +110,8 @@ Each command acts on all components unless `--component` selects some; add
 `--component qwen` to include the Qwen snapshot.
 
 `import-zip` installs only manifest-declared files and rejects path traversal,
-symlinks, duplicate entries and conflicting existing files. A mirror must keep the
+symlinks, duplicate entries and conflicting existing files. A checkpoint folder may be a
+link to a copy elsewhere: its files are checked, but T-REX never writes through the link. A mirror must keep the
 README, notices and component license files with the weights: the collection has
 multiple upstream licenses, and T-REX's MIT license does not replace them. See
 [citations](citations.md) for official repositories and papers.

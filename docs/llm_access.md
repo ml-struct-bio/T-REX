@@ -55,7 +55,10 @@ profiles are unchanged.
    SHA256) and creates `.venv-serving-qwen4` from
    [serving_qwen4_requirements.lock.txt](../config/trex/serving_qwen4_requirements.lock.txt):
    vLLM at commit `45efe472b59f4a474c84309c32c5d33ed7db78d4` (the vLLM commit wheel index),
-   PyTorch 2.14 and CUDA 13, so the NVIDIA driver must support CUDA 13.
+   PyTorch 2.14 and CUDA 13, so the NVIDIA driver must support CUDA 13. A folder you
+   already have can be linked there instead (`ln -s /your/Qwen4-35B-A3B-FP8
+   T-REX-assets/checkpoints/`); its files are checked and nothing is written into it.
+   `llm.server.model_path` can also point to any folder with these files.
 
 2. Merge [qwen4.fields.yaml](../examples/publication_campaign/qwen4.fields.yaml) into
    your campaign instead of `qwen.fields.yaml`. It differs only in `llm.profile`,

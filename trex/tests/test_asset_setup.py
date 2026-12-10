@@ -99,12 +99,19 @@ def test_interrupted_transfer_cleans_temporary(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_symlink_escape_is_rejected(tmp_path):
-    root = tmp_path / "assets"
-    root.mkdir()
-    (root / "outside").symlink_to(tmp_path, target_is_directory=True)
-    with pytest.raises(ValueError, match="escapes"):
-        assets.asset_path(root, "outside/model")
+def test_linked_folder_is_read_but_never_written(tmp_path):
+    root, linked = tmp_path / "assets", tmp_path / "model folder"
+    root.mkdir(), linked.mkdir()
+    (linked / "a").write_bytes(b"synthetic asset")
+    (root / "outside").symlink_to(linked, target_is_directory=True)
+    m = {"components": {"x": {"files": [entry("outside/a")]}}}
+    assets.verify(root, m["components"])  # existing linked file passes SHA256
+    m["components"]["x"]["files"].append(entry("outside/b"))
+    (tmp_path / "src/outside").mkdir(parents=True)
+    (tmp_path / "src/outside/b").write_bytes(b"synthetic asset")
+    with pytest.raises(ValueError, match="linked folder"):
+        assets.fetch(root, m["components"], base_url=None, source_dir=tmp_path / "src")
+    assert sorted(p.name for p in linked.iterdir()) == ["a"]
 
 
 def test_concurrent_destination_is_preserved(tmp_path):
@@ -381,7 +388,10 @@ def test_every_asset_has_a_pinned_download_source():
 def test_configure_connects_qwen_only_when_installed(tmp_path):
     root, m, backends, env = setup_fixture(tmp_path)
     qwen = root / m["components"]["qwen"]["files"][0]["path"]
-    qwen.unlink()
+    second = "checkpoints/Qwen3.6-27B-FP8/second"
+    (root / second).write_bytes(b"synthetic asset")
+    m["components"]["qwen"]["files"].append(entry(second))
+    qwen.unlink()  # interrupted download: one of two files present
     assets.configure(root, m, *backends, env)
     assert "TREX_QWEN_MODEL_PATH" not in env.read_text()
     qwen.write_bytes(b"synthetic asset")

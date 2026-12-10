@@ -67,7 +67,9 @@ uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS"
 Then add the local Qwen4-35B-A3B model used by the example campaign. It downloads about
 60 GB into `$ASSETS/checkpoints/Qwen4-35B-A3B-FP8` and can take hours. If it stops (for
 example `The read operation timed out`), run it again: verified files are kept. Run it
-before step 3, or skip it if you will use Claude.
+before step 3, or skip it if you will use Claude. Already have the files
+(Qwen/Qwen4-35B-A3B-FP8, revision `4d35041`)? Link or copy that folder to
+`$ASSETS/checkpoints/Qwen4-35B-A3B-FP8` first; the command then checks them and downloads nothing.
 
 ```bash
 uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --with-qwen4
