@@ -11,9 +11,12 @@ Princeton University · Massachusetts Institute of Technology
   <img src="docs/images/figure1.png" width="900" alt="Overview of T-REX">
 </p>
 
-<p align="center"><em>Figure 1 of the paper. It shows the paper's (v1.0.0) method set;
-version 1.1.0 changes the method pool (see
-<a href="#whats-new-in-110">What's New in 1.1.0</a>).</em></p>
+<p align="center"><em>Figure 1 from the paper (v1.0.0 method set; see
+<a href="#whats-new-in-110">What's New in 1.1.0</a> for the current pool).</em></p>
+
+T-REX runs a de novo binder design campaign across several generative models and
+structure evaluators on a Slurm GPU allocation. LLM agents decide, as results come in,
+which methods and settings get the remaining GPU-hours.
 
 _Abstract._ Progress in artificial intelligence has produced a rapidly growing
 ecosystem of methods for *de novo* protein design. With access to many specialized
@@ -33,23 +36,31 @@ compute-efficient binder design workflows.
 
 ## What's New in 1.1.0
 
-v1.0.0 is the version in the paper
-(`git clone --branch v1.0.0 https://github.com/ml-struct-bio/T-REX.git`). v1.1.0 keeps
-the objective and cutoffs; it changes the default method pool, lets the LLMs control jobs
-under GPU-hour leases, and draws one of five AlphaFold-Multimer models for each AF2 evaluation:
-[what's new in 1.1.0](docs/whats_new_1.1.0.md).
+- New design methods: BindCraft2, RFD4-Proteina and PXDesign are now in the default
+  pool, alongside Proteina-Complexa and ProteinMPNN/SolubleMPNN redesign.
+  ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are available as optional
+  plugins, and you can add your own method with `trex-backend init --package`.
+- The LLM can be Claude (through Claude Code) or a local Qwen model.
+- The Supervisor LLM now decides directly which design jobs to start, extend or stop.
+- New commands to prepare a run (`trex prepare`) and check on it (`trex status`,
+  `trex report`, `trex readout`).
+
+Full change list and upgrade notes: [what's new in 1.1.0](docs/whats_new_1.1.0.md).
 
 ## Installation
 
-**Requirements.** Linux x86_64 with NVIDIA GPUs (validated on H100 80 GB), Slurm, an
-NVIDIA driver for CUDA 12.8 (CUDA 13 for the default RFD4-Proteina install; its guide
-has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`, `curl`,
-[uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`), and conda and a
-CUDA 12 toolkit (`nvcc`) for PXDesign. For the LLM: one extra GPU for the local Qwen4
-model (default; a driver for CUDA 13) or the Claude Code CLI. Run the installation on a
-host with internet access, on storage that compute nodes also see. About 130 GB of disk
-for the default pool and Qwen4.
-Full list: [requirements](docs/installation.md#requirements).
+**Requirements** (full list: [requirements](docs/installation.md#requirements)):
+
+- **Hardware and scheduler:** Linux x86_64, NVIDIA GPUs (validated on H100 80 GB), Slurm.
+- **Driver:** CUDA 12.8, or CUDA 13 for the default RFD4-Proteina install and for Qwen4
+  (RFD4-Proteina's guide has a CUDA 12 route).
+- **Tools:** `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`, `curl`, and
+  [uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`).
+- **For PXDesign:** conda and a CUDA 12 toolkit (`nvcc`).
+- **LLM:** one extra GPU for the local Qwen4 model (the example default), or the Claude
+  Code CLI.
+- **Storage:** about 130 GB for the default pool and Qwen4, on storage the compute nodes
+  can also read. Run the installation on a host with internet access.
 
 **1. Clone and set up.** `trex setup` installs everything the example campaign needs: the
 core (Complexa, AF2, ProteinMPNN and SolubleMPNN, Foldseek, MMseqs2), the default-pool
@@ -208,6 +219,8 @@ synthetic run.
 All commands: [all commands](docs/running.md#all-commands); run `<command> --help` for
 options.
 
+**Getting started**
+
 | Document | What it covers |
 |---|---|
 | [How T-REX works](docs/how_it_works.md) | The Planner, Supervisor, controller and worker loop |
@@ -216,23 +229,43 @@ options.
 | [LLM access](docs/llm_access.md) | Claude Code and local Qwen profiles |
 | [Claude Code CLI](docs/claude-cli.md) | Login on compute nodes, proxies, token file |
 | [First run (CD45)](docs/first_run.md) | Step-by-step first run with the default pool, and scaling up |
+| [What's new in 1.1.0](docs/whats_new_1.1.0.md) | Full change list |
+
+**Running campaigns**
+
+| Document | What it covers |
+|---|---|
 | [Customize a campaign](docs/customize.md) | What to edit to change run length, GPUs, LLM, methods, target or cutoffs |
 | [Configuration](docs/configuration.md) | `campaign.yaml` fields |
 | [Preparing and running](docs/running.md) | `trex prepare`, runtime registry, run directory, controller settings, monitor and stop, operator commands, all commands |
 | [Outputs and analysis](docs/outputs-and-analysis.md) | Archive files, monitoring, export, panels, interpreting results |
+| [CD45 campaign example](examples/publication_campaign/README.md) | Example files, Qwen fields, full method pool, optional observations |
+| [Analysis demo](examples/analysis_demo/README.md) | Synthetic CPU-only archive |
+
+**Concepts**
+
+| Document | What it covers |
+|---|---|
 | [Definitions](docs/definitions.md) | Strict success, canonical AF2 evaluation, SU, GPU-hour denominator |
-| [New target](docs/new_target.md) | Structure, constraint, residue map and target context |
 | [Goals and objectives](docs/goals.md) | Secondary goals, optimizers, diagnostics |
+| [Reproducibility](docs/reproducibility.md) | Run identity, software pins and validation scope |
+
+**Extending**
+
+| Document | What it covers |
+|---|---|
+| [New target](docs/new_target.md) | Structure, constraint, residue map and target context |
 | [Method plugins](docs/plugins.md) | Optional method packages and their READMEs |
 | [Adding a design method](docs/adding_methods.md) | Building and qualifying a method plugin |
 | [Extending T-REX](docs/extending.md) | Own target, new method and secondary goals in brief |
+
+**Reference**
+
+| Document | What it covers |
+|---|---|
 | [File formats](docs/file_formats.md) | Document schemas and presentation names |
-| [Reproducibility](docs/reproducibility.md) | Run identity, software pins and validation scope |
 | [Citations](docs/citations.md) | Official sources and research references of the tools |
 | [Third-party tools and licences](docs/third_party.md) | Licences and modified upstream files |
-| [What's new in 1.1.0](docs/whats_new_1.1.0.md) | Full change list |
-| [CD45 campaign example](examples/publication_campaign/README.md) | Example files, Qwen fields, full method pool, optional observations |
-| [Analysis demo](examples/analysis_demo/README.md) | Synthetic CPU-only archive |
 
 ## Citation
 
@@ -251,9 +284,9 @@ Please also credit the tools you use ([software references](docs/citations.md)).
 
 ## License
 
-T-REX code uses the [MIT licence](LICENSE); each tool and model keeps its own licence
+T-REX code uses the [MIT license](LICENSE); each tool and model keeps its own license
 ([third-party tools and licences](docs/third_party.md)). The two PXDesignBench
 regression fixtures retain their
-[upstream Apache-2.0 licence](trex/tests/fixtures/pxdesignbench_gpu/LICENSE).
+[upstream Apache-2.0 license](trex/tests/fixtures/pxdesignbench_gpu/LICENSE).
 Contributing and tests: [CONTRIBUTING.md](CONTRIBUTING.md). Security:
 [SECURITY.md](SECURITY.md).
