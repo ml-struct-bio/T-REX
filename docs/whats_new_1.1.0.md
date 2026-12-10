@@ -22,7 +22,7 @@ _Released 2026-12-10._
 
 ## Upgrading from v1.0.0
 
-- **Methods.** BindCraft (v1) and BoltzGen are no longer included. BindCraft v1 can be
+- **Methods.** BindCraft (v1) and BoltzGen are no longer included. These methods can be
   added back as a plugin ([adding methods](adding_methods.md)).
   <!-- TODO(author): say whether BoltzGen is planned as a plugin or dropped for good. -->
 - **No warm start.** Campaigns no longer open with fixed seed jobs. Every design setup
