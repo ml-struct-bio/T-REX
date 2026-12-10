@@ -247,7 +247,7 @@ def render(view):
              f'<h2>Decisions ({esc(", ".join(shown) or "none recorded")})</h2>',
              '<div class="d">' + table(['Tick', 'Role', 'Item', 'Method and settings', 'Decision', 'Reason (as written by the LLM)', 'Outcome'], decisions) + '</div>'
              if decisions else '<p>No recorded decisions for this selection.</p>',
-             '<p class="note">Use --ticks N for more decision rounds or --tick TICK for one. Full LLM inputs, responses, cited evidence and file links: report.json.</p>',
+             '<p class="note">Use --ticks N for more decision rounds or --tick TICK for one. LLM responses, cited evidence and file links: report.json; LLM inputs: archive/llm_inputs/.</p>',
              '</html>']
     return '\n'.join(parts)
 

@@ -245,7 +245,8 @@ tail -n 60 "$RUN_DIR"/logs/controller-*.log
 `report.json` into a new directory outside the archive. The page shows progress, the
 per-method counts of `trex status` and the LLM decisions of the last N ticks (default 5)
 with their stated reasons and outcomes; `report.json` keeps the full record (cited
-evidence, LLM inputs and responses, dispatches, file links and LLM usage). Rerun it to refresh; without `OUTPUT_DIR` each call writes a new directory. Copy the
+evidence, LLM responses, the path and SHA-256 check of each saved LLM input in
+`archive/llm_inputs/`, dispatches, file links and LLM usage). Rerun it to refresh; without `OUTPUT_DIR` each call writes a new directory. Copy the
 folder to your workstation if the cluster has no browser.
 
 | What you see | What it means |

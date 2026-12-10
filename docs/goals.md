@@ -72,7 +72,8 @@ variant:
 ```
 
 With `target_goals`, `trex campaign profile` and `trex prepare` write the derived
-definition next to the YAML (`campaign.target_goals-<hash>.yaml`, `.template.json`,
+definition next to the YAML (`<config name>.target_goals-<hash>.yaml`, for example
+`campaign.qwen4.target_goals-<hash>.yaml`, plus `.template.json`,
 `.context.json` and `.derivation.json`), add `-goals` to the campaign name and
 prepare from it; the base files are not changed. The YAML must therefore lie
 outside the T-REX checkout. `su_only` uses the YAML as written, without the two
@@ -204,8 +205,8 @@ PY
 
 **A running or finished run.** `archive/llm_inputs/` holds the exact messages of
 every LLM call, referenced by hash from `archive/llm_call_records.jsonl`
-([outputs and analysis](outputs-and-analysis.md)); `trex report` shows each decision
-with its cited evidence.
+([outputs and analysis](outputs-and-analysis.md)); `trex report` lists the recent decisions
+(`--ticks N`, default 5) with the reason each LLM wrote; its `report.json` holds the cited evidence.
 
 ## Worked example: CD45 with an affinity goal
 
@@ -257,7 +258,7 @@ trex prepare --config "$CONFIG" \
 `trex campaign profile` now reports a different `context_sha256` than the SU-only
 example, because the derived context holds the goal. Prepare prints
 `"status": "prepared"`, and the study folder gains the derived
-`campaign.target_goals-<hash>.*` files.
+`<config name>.target_goals-<hash>.*` files.
 
 **5. Inspect the LLM input** with the snippet above (`RUN_DIR="$STUDY_DIR/runs/cd45-goals"`).
 With the optional claim it prints (`source_sha256` depends on the bytes of your

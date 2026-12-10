@@ -227,7 +227,7 @@ and `--checkpoint-root` it checks dependencies and imports only.
 
 ## Runtime overlays
 
-`trex setup` applies the reviewed Complexa runtime overlay as its last step. It runs
+`trex setup` applies the reviewed Complexa runtime overlay (step 7, before the default-pool plugins). It runs
 the same command you can run yourself after a manual installation, from the T-REX
 root with the controller environment:
 
