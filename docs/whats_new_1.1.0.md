@@ -51,14 +51,6 @@ cutoff values. The changes, by topic:
 - **Leases instead of fixed time limits.** v1.0.0 stopped jobs at fixed per-method ceilings and
   disabled methods after repeated timeouts; in v1.1.0 the Supervisor gives each design job a
   GPU-hour and time lease, reserved against a frozen GPU-hour budget, which bounds the job.
-- **A failed decision authorizes nothing.** v1.0.0 fell back to rule-based allocation after an
-  invalid LLM output; in v1.1.0 a failed or abstaining decision starts no new work, while
-  approved jobs and evaluations finish. If planning fails repeatedly, planning is retried with
-  a growing delay (up to 15 minutes) and the run records `planning_fault.json`.
-- **No Critic.** v1.0.0 also ran an advisory LLM Critic by default (`policy.critic`);
-  v1.1.0 campaigns have no Critic.
-- **Saved LLM inputs.** The exact LLM inputs are saved in the archive (v1.0.0 kept prompt
-  hashes only).
 
 **Planner and Supervisor**
 
