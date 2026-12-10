@@ -1,6 +1,5 @@
 # What's new in 1.1.0
 
-<!-- TODO(author): confirm the release date. -->
 _Released 2026-12-10._
 
 ## Highlights
@@ -24,14 +23,12 @@ _Released 2026-12-10._
 
 - **Methods.** BindCraft (v1) and BoltzGen are no longer included. These methods can be
   added back as a plugin ([adding methods](adding_methods.md)).
-  <!-- TODO(author): say whether BoltzGen is planned as a plugin or dropped for good. -->
 - **No warm start.** Campaigns no longer open with fixed seed jobs. Every design setup
   now comes from a Planner hypothesis card.
 - **New workflow.** Runs are created with `trex prepare` and launched with
   `sbatch RUN_DIR/launch.sbatch`. To change anything, prepare a new run.
-- **Configuration.** <!-- TODO(author): say whether a v1.0.0 campaign.yaml still works
-  in v1.1.0 or must be rewritten; link a migration example if one exists. --> Start from
-  `examples/publication_campaign/` ([configuration](configuration.md)).
+- **Configuration.** Start new campaigns from `examples/publication_campaign/`
+  ([configuration](configuration.md)).
 - **Requirements.** The default RFD4-Proteina install needs an NVIDIA driver for CUDA 13
   (its README describes a CUDA 12 route). PXDesign needs conda and a CUDA 12 toolkit
   (`nvcc`). Full list: [requirements](installation.md#requirements).
