@@ -89,7 +89,7 @@ cutoff values. The changes, by topic:
   (long-term) and recent decisions with their outcomes (short-term) take the place of v1.0.0's
   card lifecycle, recent-tick history and method-health summaries in the LLM input. Each
   decision also sees a per-method comparison: GPU-hours, SU and SU per GPU-hour with a 90%
-  interval, labelled unexplored, measured, inconclusive or below best.
+  Poisson interval, labelled measured, not ruled out, below best or unknown.
 
 **Results, targets and goals**
 
