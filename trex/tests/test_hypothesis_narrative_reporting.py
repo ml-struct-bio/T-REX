@@ -54,7 +54,7 @@ def test_modern_rationale_reaches_json_and_html_report_readonly(archive, tmp_pat
     assert "The current observation is inconclusive." in page
     assert "reconsider this route" in page
     assert "<script>source text" not in page and "&lt;script&gt;" in page
-    assert "Model explanation" in page
+    assert "Reason (as written by the LLM)" in page
 
 
 def test_supervisor_rows_show_mode_rank_and_action_reason_with_its_launch():
@@ -72,4 +72,4 @@ def test_supervisor_rows_show_mode_rank_and_action_reason_with_its_launch():
     with_setup = decision_view(call, {"launch_decisions.jsonl": [launch]}, [],
                                candidates={"c1": {"candidate_id": "c1", **setup[0]}})["proposals"]
     assert [row["proposed_setup"] for row in with_setup] == [setup, setup]
-    assert view._setup_label(setup) == "rfd4_proteina: num_samples=8" and view._setup_label([]) == "none recorded"
+    assert view._setup_label(setup) == "rfd4_proteina: num_samples=8" and view._setup_label([]) == "no method (control action)"

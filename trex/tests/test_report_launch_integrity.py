@@ -129,9 +129,6 @@ def test_real_view_checks_conflicts_outside_display_ticks_and_renders_unresolved
     assert row["unresolved_dispatch_records"] == [
         {"dispatch_record": dispatch, "reason": "ambiguous_launch_id"}]
     assert result["summary"]["started_by_family"] == {"rfd4_proteina": 1}
-    html = (output / "index.html").read_text()
-    assert "1 recorded dispatch record(s); launch link unresolved" in html
-    assert "ambiguous_launch_id" in html
     saved = json.loads((output / "report.json").read_text())
     saved_decision = next(d for d in saved["decision_explanations"] if d["tick_id"] == "T1")
     assert saved_decision["proposals"][0]["unresolved_dispatch_records"][0]["dispatch_record"] == dispatch
@@ -150,5 +147,4 @@ def test_render_does_not_hide_unresolved_facts_beside_a_valid_dispatch(archive, 
     assert row["dispatch_records"] == [dispatch]
     assert row["unresolved_dispatch_records"] == [
         {"dispatch_record": unresolved, "reason": "unknown_launch_id"}]
-    assert "started; 1 recorded dispatch record(s); launch link unresolved" in view.render(result)
     assert view.read_files(archive) == before

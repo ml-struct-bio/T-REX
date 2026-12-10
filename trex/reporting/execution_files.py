@@ -8,15 +8,12 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 import hashlib
-import html
 import json
 import math
-import os
 from pathlib import Path
 import re
 import stat
 from types import SimpleNamespace
-from urllib.parse import quote
 
 from ..dispatch_outcomes import is_dispatch_deferred
 from ..execution.worker_accounting import launch_key
@@ -286,51 +283,3 @@ def collect_execution_files(archive, dispatches, launches, results, calls, *, ti
                      'Result gpu_h is the recorded charge, not the receipt observation or allocated GPU time. '
                      'No per-execution SU is inferred. Inputs share the exact selection tick; this is not call-level causality. '
                      'Unassigned results cover all captured results, including outside a requested tick.'}
-
-
-def _esc(value):
-    return html.escape(('unknown' if value is None else str(value)).encode('ascii', 'backslashreplace').decode('ascii'), quote=True)
-
-
-def _file_html(ref, output_dir):
-    label = _esc(ref.get('path'))
-    path = ref.get('resolved_path')
-    if output_dir is not None and path and ref.get('status') == 'present' and ref.get('type') in {'file', 'directory'}:
-        relative = os.path.relpath(path, output_dir)
-        label = '<a href="' + html.escape(quote(relative, safe='/'), quote=True) + '">' + label + '</a>'
-    sha = ref.get('recorded_sha256')
-    return ('<div><code>' + label + '</code> — ' + _esc(ref.get('status')) + ' (' + _esc(ref.get('source')) + ')'
-            + ('<br>Recorded SHA-256: <code>' + _esc(sha) + '</code>; not rehashed' if sha else '') + '</div>')
-
-
-def render_execution_files(value, output_dir=None):
-    parts = ['<h2>Execution files</h2>', '<p>' + _esc(value.get('scope')) + '</p>',
-             '<p>File observations: ' + _esc(value.get('observed_at')) + '</p>',
-             '<table><thead><tr><th>Candidate / launch / dispatch</th><th>Recorded event and links</th>',
-             '<th>Native / worker / retained files</th><th>Exact results and recorded costs</th><th>Selection input references</th></tr></thead><tbody>']
-    for row in value.get('rows', []):
-        identity = '<br>'.join(_esc(row.get(key)) for key in ('candidate_id', 'launch_id', 'dispatch_id'))
-        state = '<br>'.join(_esc(row.get(key)) for key in ('display_event', 'launch_link', 'worker_identity_status', 'result_link'))
-        state += '<br>Receipt: ' + _esc(row['receipt']['status'])
-        files = ''.join(_file_html(ref, output_dir) for ref in row['files'] + [row['receipt']['reference']])
-        result_html = []
-        for item in row['results']:
-            result = item['result_record']
-            result_html.append('<div>Result <code>' + _esc(result.get('result_id')) + '</code>: '
-                               + _esc(result.get('exit_status')) + '; recorded GPU-h: ' + _esc(result.get('gpu_h')) + '</div>')
-            result_html.extend('<div>' + _esc(ref['role']) + ': ' + _file_html(ref, output_dir) + '</div>' for ref in item['files'])
-        inputs = []
-        for item in row['input_references']:
-            inputs.append('<div>Call: ' + _esc(item.get('call_id')) + '; snapshot: ' + _esc(item.get('snapshot_id')) + '</div>')
-            inputs.extend(_file_html(item[key], output_dir) for key in ('input_artifact', 'evidence_snapshot') if key in item)
-        parts.append('<tr>' + ''.join('<td>' + cell + '</td>' for cell in
-                     (identity, state, files, ''.join(result_html) or 'No exact result association',
-                      ''.join(inputs) or 'Unrecorded or selection unresolved')) + '</tr>')
-    parts.append('</tbody></table>')
-    parts.append('<p>Unassigned result records: ' + str(len(value.get('unassigned_results', []))) + '. Original records and reasons are retained below.</p>')
-    for item in value.get('unassigned_results', []):
-        parts.append('<p>Unassigned result <code>' + _esc(item['result_record'].get('result_id'))
-                     + '</code>: ' + _esc(item['reason']) + '</p>')
-        parts.extend(_file_html(ref, output_dir) for ref in item['files'])
-    parts.extend(_file_html(ref, output_dir) for ref in value.get('sources', {}).values())
-    return '\n'.join(parts)

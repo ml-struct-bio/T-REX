@@ -177,20 +177,6 @@ def test_analysis_trace_uses_exact_approval_and_keeps_raw_files(approved):
     assert 'why' not in row
     assert {name: (adapter.archive.root / name).read_bytes() for name in source} == source
 
-def test_report_html_labels_do_not_merge_authors_and_keep_source_bytes(archive):
-    (raw, ledger) = _linked(_current(system_reason=SYSTEM))
-    second_system = to_jsonable(LaunchDecision(launch_id='old-display', tick_id='early', candidate_id='old-candidate', status='selected', mode='rescue', system_reason=SECOND_SYSTEM))
-    rows(archive, 'launch_decisions.jsonl', [raw, second_system])
-    before = report_view.read_files(archive)
-    result = report_view.build_view(archive, tick='early')
-    result['launch_reason_details'] = [{'launch_id': raw['launch_id'], 'candidate_id': raw['candidate_id'], **_read(raw, ledger)}, {'launch_id': second_system['launch_id'], 'candidate_id': second_system['candidate_id'], **_read(second_system, {})}]
-    page = report_view.render(result)
-    for title in ('Supervisor reasoning', 'System processing reason', 'Reasoning link'):
-        assert '<th>' + title + '</th>' in page
-    assert '&lt;keep-original&gt;' in page and '<keep-original>' not in page
-    assert SYSTEM in page and SECOND_SYSTEM in page
-    assert report_view.read_files(archive) == before
-
 @pytest.mark.parametrize('mode',[None,'explore'])
 def test_current_archive_reason_read_preserves_original_bytes(tmp_path,mode):
     stored=LaunchDecision('stored-launch','stored-tick',CID,'selected',mode,SYSTEM)
@@ -222,7 +208,6 @@ def test_default_report_includes_system_launch_without_llm_call_tick(archive):
     details = {row['launch_id']: row for row in report['launch_reason_details']}
     assert details[system['launch_id']]['system_reason'] == SYSTEM
     assert details[second_system['launch_id']]['system_reason'] == SECOND_SYSTEM
-    assert SYSTEM in report_view.render(report)
     selected = report_view.build_view(archive, tick='early')
     assert [row['launch_id'] for row in selected['launch_reason_details']] == ['old-display']
     assert report_view.read_files(archive) == before

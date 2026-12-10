@@ -241,10 +241,11 @@ trex-analyze trace --archive-root "$RUN_DIR/archive" --limit 10
 tail -n 60 "$RUN_DIR"/logs/controller-*.log
 ```
 
-`trex report RUN_DIR [OUTPUT_DIR] [--tick TICK_ID]` writes `index.html` and
-`report.json` into a new directory outside the archive: recorded progress, method
-costs, the LLM decisions with their cited evidence and stated reasons, dispatches,
-outcomes and LLM usage. Rerun it to refresh; without `OUTPUT_DIR` each call writes a new directory. Copy the
+`trex report RUN_DIR [OUTPUT_DIR] [--ticks N | --tick TICK_ID]` writes `index.html` and
+`report.json` into a new directory outside the archive. The page shows progress, the
+per-method counts of `trex status` and the LLM decisions of the last N ticks (default 5)
+with their stated reasons and outcomes; `report.json` keeps the full record (cited
+evidence, LLM inputs and responses, dispatches, file links and LLM usage). Rerun it to refresh; without `OUTPUT_DIR` each call writes a new directory. Copy the
 folder to your workstation if the cluster has no browser.
 
 | What you see | What it means |

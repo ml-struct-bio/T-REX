@@ -160,7 +160,7 @@ def test_resume_refuses_another_seed_or_source_tree(tmp_path, bridge, capsys, ca
 @pytest.mark.parametrize('role', ['planner', 'supervisor'])
 def test_call_records_carry_the_attempt_and_the_report_counts_reasks(campaign, monkeypatch, structural_rules, role):
     from trex import live_tick
-    from trex.reporting.view import build_view, render
+    from trex.reporting.view import build_view
     from trex.schemas import CandidateDecision, LLMCallRecord, PlannerOutput, SupervisorOutput
     (adapter, _) = campaign
     calls = {'planner': 0, 'supervisor': 0}
@@ -189,7 +189,6 @@ def test_call_records_carry_the_attempt_and_the_report_counts_reasks(campaign, m
     accounting = view['decision_call_accounting']
     assert accounting['by_role'][role]['re_asks'] == 1 and accounting['by_role'][other]['re_asks'] == 0
     assert accounting['totals']['re_asks'] == 1 and accounting['totals']['attempt_not_recorded'] == 0
-    assert 'Re-asks, re-decisions and lookups (counted separately)' in render(view)
 
 def test_report_counts_reasks_repairs_and_lookups_separately():
     from trex.reporting.decisions import call_accounting

@@ -83,11 +83,9 @@ def test_real_report_displays_deferral_and_retains_exact_raw_link(archive, tmp_p
     proposal = report["decision_explanations"][0]["proposals"][0]
     assert proposal["dispatch_records"] == [dispatch]
     assert proposal["unresolved_dispatch_records"] == []
-    assert view._execution_label(proposal) == "dispatch_deferred"
     assert report["summary"]["dispatch_outcome"] == {"dispatch_deferred": 1}
     assert report["summary"]["dispatch_status"] == {dispatch["status"]: 1}
     assert report["summary"]["started_by_family"] == {}
-    assert "dispatch_deferred" in (output / "index.html").read_text()
     assert view.read_files(archive) == before
 
 

@@ -68,6 +68,3 @@ def test_report_captures_budget_hash_and_keeps_archive_unchanged(archive, tmp_pa
     assert not (archive / 'provider_budget.lock').exists()
     assert 'provider_budget.json' in result['source_sha256']
     assert result['provider_cost']['unresolved_attempts'] == ['pending']
-    page = (tmp_path / 'cost-report' / 'index.html').read_text()
-    assert 'Recorded provider cost and allowance' in page
-    assert 'unresolved_attempts' in page and '500' in page

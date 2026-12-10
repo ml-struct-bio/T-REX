@@ -30,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("run_dir", help="Run directory containing archive/, or archive itself")
     report.add_argument("output_dir", nargs="?", help="New report directory; defaults to run/reports/<capture-id> outside the archive")
     report.add_argument("--tick", help="Inspect an exact recorded decision tick")
+    report.add_argument("--ticks", type=int, default=5, help="Number of recent decision ticks to show (default 5)")
     report.set_defaults(command_handler=_report)
     return parser
 

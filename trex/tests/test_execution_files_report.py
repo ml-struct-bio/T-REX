@@ -3,14 +3,12 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
-import re
 from types import SimpleNamespace
-from urllib.parse import unquote
 
 import pytest
 
 from trex.execution.worker_accounting import launch_key
-from trex.reporting.execution_files import collect_execution_files, render_execution_files
+from trex.reporting.execution_files import collect_execution_files
 from trex.reporting import view
 from trex.tests.fixtures.live_campaign_view import archive, rows  # noqa: F401
 
@@ -163,23 +161,6 @@ def test_exact_selection_inputs_and_historical_snapshots(tmp_path):
     assert refs[1]['source'] == 'historical_launch'
 
 
-def test_html_escaping_and_links_relative_to_emitted_report(tmp_path):
-    case = execution(tmp_path)
-    artifact = tmp_path / 'final # <script> "Ωμ".pdb'
-    artifact.write_text('structure')
-    case[2]['artifacts']['pdb_path'] = str(artifact)
-    output = tmp_path / 'run' / 'reports' / 'capture'
-    value = collect(tmp_path, [case])
-    page = render_execution_files(value, output)
-    assert '<script>' not in page and '&lt;script&gt;' in page
-    assert 'Ωμ' not in page and '\\u03a9' in page
-    links = re.findall(r'href="([^"]+)"', page)
-    assert any((output / unquote(link)).resolve() == artifact for link in links)
-    assert all(not link.startswith(('javascript:', 'http:', 'file:')) for link in links)
-    assert 'href=' not in render_execution_files(value)
-    assert case[2]['artifacts']['pdb_path'] == str(artifact)
-
-
 def test_report_keeps_archive_bytes_and_full_raw_records(archive, tmp_path):
     case = execution(archive)
     rows(archive, 'dispatch_records.jsonl', [case[0]])
@@ -192,8 +173,6 @@ def test_report_keeps_archive_bytes_and_full_raw_records(archive, tmp_path):
     assert value['execution_files']['rows'][0]['dispatch_record'] == case[0]
     assert value['execution_files']['rows'][0]['results'][0]['result_record'] == case[2]
     assert value['source_sha256']['dispatch_records.jsonl'] == hashlib.sha256(before[archive / 'dispatch_records.jsonl']).hexdigest()
-    page = (output / 'index.html').read_text()
-    assert 'Execution files' in page and 'href=' in page and 'not transactionally' in page
     assert json.loads((output / 'report.json').read_text())['execution_files'] == value['execution_files']
 
 

@@ -149,15 +149,16 @@ checks archive consistency; it does not establish a completed molecular run.
 The trace joins recent evidence, proposals, selection and worker execution.
 A queued or approved job is not necessarily a started job.
 
-Open the generated `index.html` for canonical progress, method cost/credit,
-bottlenecks and the model's recorded reasons, input provenance and execution links.
+Open the generated `index.html` for progress, per-method counts and the recent
+LLM decisions with their stated reasons; `report.json` holds the full record, including
+input provenance and execution file links.
 Without an explicit destination, a prepared run (or its `archive/`) writes a fresh
 `<run>/reports/<capture-id>/index.html` and `report.json`. A standalone archive with
 another name uses sibling `<archive-name>-reports/`. An explicit destination must
-be fresh and outside the archive. Use `--tick` for a recorded decision. This needs
+be fresh and outside the archive. Use `--ticks N` for more recent decisions or `--tick` for one recorded decision. This needs
 no model call, GPU inference or archive changes.
 
-The report links each dispatch to its logs and outputs; links need access to the original files.
+`report.json` lists the logs and outputs of each dispatch; opening them needs access to the original files.
 
 ### Inspect optional observations
 

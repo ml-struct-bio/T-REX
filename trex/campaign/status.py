@@ -166,13 +166,14 @@ def _method_table(evidence: EvidenceSummary | None) -> dict[str, Any]:
         row = ledger_row(ledger, rid) or {}
         family, root = row.get("family"), row.get("root_family")
         root = family if root is None else root if isinstance(root, str) else "mixed"
-        parts = table.setdefault(root, {part: {"launches": 0, "gpu_h": 0.0, "strict": 0, "su": 0}
+        parts = table.setdefault(root, {part: {"launches": 0, "gpu_h": 0.0, "evaluated": 0, "strict": 0, "su": 0}
                                         for part in ("own", "proteinmpnn_redesign", "solublempnn_redesign", "total")})
         for part in {"total", "own" if family == root else family} & set(parts):
             cell = parts[part]
             cell["launches"] += sum(n for state, n in (row.get("launches") or {}).items()
                                     if state != "closed_without_finals")
             cell["gpu_h"] += float(row.get("route_gpu_h") or 0.0)
+            cell["evaluated"] += int(row.get("canonical_evaluation_admitted") or 0)
             cell["strict"] += int(row.get("strict_rows") or 0)
             cell["su"] += int(row.get("owned_su") or 0)
     return dict(sorted(table.items()))

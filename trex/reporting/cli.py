@@ -43,7 +43,7 @@ def report_command(args):
     archive = archive_from_run(args.run_dir)
     output = (Path(args.output_dir).expanduser().resolve() if args.output_dir
               else default_report_directory(args.run_dir, archive))
-    view = write_view(archive, output, tick=args.tick)
+    view = write_view(archive, output, tick=args.tick, ticks=args.ticks)
     print(f'HTML: {output / "index.html"}')
     print(f'JSON: {output / "report.json"}')
     print(f'Captured: {view["captured_at"]}; latest recorded evidence tick: {view["summary"]["latest_tick"]}')

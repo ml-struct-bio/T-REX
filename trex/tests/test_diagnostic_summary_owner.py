@@ -32,7 +32,7 @@ def test_typed_and_json_statistics_have_one_identical_nonmutating_formatter():
 def test_report_and_trace_label_recomputed_text_separately_from_recorded_input(tmp_path):
     from trex.archive import Archive
     from trex.analysis import decision_trace
-    from trex.reporting.view import build_view, render
+    from trex.reporting.view import build_view
     archive=Archive(tmp_path/'archive',target_id='t')
     source={"tick_id":"t1","target_id":"t","diagnostic_metric_stats":to_jsonable(stats())}
     path=archive.root/'evidence_summaries.jsonl'
@@ -42,8 +42,6 @@ def test_report_and_trace_label_recomputed_text_separately_from_recorded_input(t
     view=build_view(archive.root)
     assert view['computed_diagnostic_summary']==trace[0]['computed_diagnostic_summary']
     assert 'recorded_diagnosis' not in view
-    output=render(view)
-    assert 'Computed native-diagnostic summary' in output
     assert path.read_bytes()==original
 
 
