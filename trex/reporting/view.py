@@ -262,7 +262,7 @@ def write_view(root, output, tick=None, ticks=5):
     page = render(view)
     output.mkdir(parents=True)
     (output/'index.html').write_text(page, encoding='utf-8')
-    (output/'report.json').write_text(json.dumps(view, indent=2, ensure_ascii=False)+'\n')
+    (output/'report.json').write_text(json.dumps(view, indent=2, ensure_ascii=False)+'\n', encoding='utf-8')
     return view
 
 
