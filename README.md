@@ -145,7 +145,7 @@ PARTITION=YOUR_GPU_PARTITION
 GPU_TYPE=h100
 GPUS=2               # Qwen4 on GPU 0 + 1 worker; GPUS=4: 3 workers
 HOURS=2
-CONFIG="$STUDY_DIR/campaign.qwen4.yaml"   # Claude: campaign.yaml
+CONFIG="$STUDY_DIR/campaign.qwen4.yaml"   # Claude: campaign.yaml (first see "Claude instead of Qwen4" below)
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
   '.[0] * .[1] | del(.notes) | .methods_runtime = {path: $path, sha256: $sha}' \
   "$STUDY_DIR/runtime_registry.json" "$STUDY_DIR/plugin_contracts.json" \

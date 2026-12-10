@@ -69,7 +69,7 @@ PARTITION=YOUR_GPU_PARTITION
 GPU_TYPE=h100
 GPUS=2               # Qwen4 on GPU 0 + 1 worker; GPUS=4: 3 workers
 HOURS=2
-CONFIG="$STUDY_DIR/campaign.qwen4.yaml"   # Claude: campaign.yaml
+CONFIG="$STUDY_DIR/campaign.qwen4.yaml"   # Claude: campaign.yaml (first see "Claude instead of Qwen4" in the README)
 RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # written in Installation step 3
 # Runtime registry: built-in and plugin contracts plus the runtime file $RUNTIME
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
