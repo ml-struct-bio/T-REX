@@ -103,6 +103,8 @@ def build_view(root, tick=None):
             elif filename == 'launch_decisions.jsonl':
                 launch_records = records
             exact_actions[filename] = [row for row in records if row.get('tick_id') in wanted]
+        candidates = {row['candidate_id']: row for row in _read_jsonl(snap/'action_candidates.jsonl')[0]
+                      if isinstance(row, dict) and isinstance(row.get('candidate_id'), str)}
         selected = []
         selected_calls = (call for call in calls if call.get('tick_id') in wanted)
         for call, audit in zip(selected_calls, report['exact_role_input_checks'], strict=True):
@@ -153,7 +155,7 @@ def build_view(root, tick=None):
                                                 dispatch_records=dispatch_records,
                                                 full_launch_records=launch_records,
                                                 control_decisions=ledger.get('scientific_decisions', {}),
-                                                archive_id=ledger.get('archive_id'))
+                                                archive_id=ledger.get('archive_id'), candidates=candidates)
                                    for call in selected],
             evidence_history=[{k: row.get(k) for k in (
                 'tick_id', 'elapsed_wall_h', 'strict_count', 'run_su_count',
@@ -183,6 +185,13 @@ def table(headers, rows):
     return '<table><thead><tr>'+''.join(f'<th>{esc(x)}</th>' for x in headers)+\
         '</tr></thead><tbody>'+''.join('<tr>'+''.join(f'<td>{esc(x)}</td>' for x in r)+'</tr>' for r in rows)+\
         '</tbody></table>'
+
+
+def _setup_label(setups):
+    if not setups:
+        return 'none recorded'
+    return '; '.join(f"{s.get('method_family')}: " + ', '.join(f'{k}={v}' for k, v in (s.get('config_delta') or {}).items())
+                     for s in setups if isinstance(s, dict))
 
 
 def _execution_label(row):
@@ -258,15 +267,15 @@ def render(view, output_dir=None):
         parts.append(f'<h3>{esc(decision["tick_id"])} / {esc(decision["role"])} / {esc(decision["call_id"])}</h3>')
         parts.append(block('Original role response and call record', call))
         parts.append(block('Global rationale and input provenance', {k: v for k, v in decision.items() if k != 'proposals'}))
-        parts.append(table(['Proposal', 'Model explanation', 'Proposed action', 'Recorded execution', 'Dispatch attempt'], [
-            [f'{row["source_field"]}[{row["ordinal"]}]',
+        parts.append(table(['Proposal', 'Method and settings', 'Model explanation', 'Proposed action', 'Recorded execution', 'Dispatch attempt'], [
+            [f'{row["source_field"]}[{row["ordinal"]}]', _setup_label(row.get('proposed_setup')),
              row['description'] if isinstance(row.get('description'), str) else
-             row['reasoning_trace'] if isinstance(row.get('reasoning_trace'), str) else None,
+             row['reasoning_trace'] if isinstance(row.get('reasoning_trace'), str) else row.get('stated_reason'),
              row.get('proposed_action'),
              _execution_label(row), _dispatch_attempt_label(row)]
             for row in decision['proposals']]))
         for row in decision['proposals']:
-            parts.append(block(f'{row["source_field"]}[{row["ordinal"]}] — citations, execution and eventual outcome', row))
+            parts.append(block(f'{row["source_field"]}[{row["ordinal"]}] - citations, execution and eventual outcome', row))
     parts.append('<h3>Recorded reasons by owner</h3>')
     parts.append(table(['Launch', 'Supervisor reasoning', 'System processing reason',
                         'Reasoning link'], [
@@ -276,8 +285,8 @@ def render(view, output_dir=None):
     parts += [block('Exact tick-matched action records (including control-only ticks)',view['exact_action_records']),
               block('Active-work review subjects, original input and eventual completion',view.get('active_work_reviews')),
               block('Historical review attempts without tick identity (not guessed)',view.get('legacy_unjoined_review_attempts')),
-              block('Execution overview — may contain latest hypothesis revisions; original responses above are authoritative',view['selected_decision_overview']),
-              block('Eventual joined outcomes — not facts available at the earlier decision',view['selected_eventual_batches']),
+              block('Execution overview - may contain latest hypothesis revisions; original responses above are authoritative',view['selected_decision_overview']),
+              block('Eventual joined outcomes - not facts available at the earlier decision',view['selected_eventual_batches']),
               render_execution_files(view.get('execution_files') or {}, output_dir),
               block('Execution file references and original records', view.get('execution_files')),
               '<h2>5. History and integrity</h2>',

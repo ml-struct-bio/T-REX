@@ -218,7 +218,7 @@ def _outcome(batches, tick, candidate):
 
 
 def decision_view(call, action_records, batches, *, dispatch_records=None, full_launch_records=None,
-                  control_decisions=None, archive_id=None):
+                  control_decisions=None, archive_id=None, candidates=None):
     """Copy explanations verbatim and attach narrowly scoped recorded links."""
     parsed, response_source = recorded_response(call)
     result = {
@@ -249,7 +249,10 @@ def decision_view(call, action_records, batches, *, dispatch_records=None, full_
             if not isinstance(item, dict):
                 result['proposals'].append({'source_field': field, 'ordinal': index, 'status': 'malformed_entry'})
                 continue
-            candidate = item.get('candidate_id') if field == 'candidate_decisions' else None
+            subject = item.get('subject_ref') if field == 'actions' else None
+            candidate = (item.get('candidate_id') if field == 'candidate_decisions' else
+                         subject.get('local_id') if isinstance(subject, dict) and subject.get('kind') == 'candidate'
+                         else None)
             tick = call.get('tick_id')
             launches = _matching(all_launches, tick, candidate)
             unresolved_dispatches = []
@@ -264,7 +267,12 @@ def decision_view(call, action_records, batches, *, dispatch_records=None, full_
                                      item.get("reason") if field == "actions" else item.get("reasoning_trace")),
                    'global_rank': item.get('global_rank'),
                    **({'method_proposals': item['proposals']} if field == 'cards' and 'proposals' in item else {}),
-                   'proposed_action': item.get('action'),
+                   'proposed_setup': [{'method_family': p.get('method_family'), 'config_delta': p.get('config_delta')}
+                                      for p in ((item.get('proposals') if isinstance(item.get('proposals'), list) else []) if field == 'cards' else
+                                                [(candidates or {}).get(candidate)] if candidate else [])
+                                      if isinstance(p, dict)],
+                   'proposed_action': item.get('action') or (
+                       f"{item['mode']}, rank {item.get('global_rank')}" if item.get('mode') else None),
                    'citations_as_recorded': {key: item[key] for key in (
                        'evidence_refs', 'comparison_refs', 'primary_comparison_ref',
                        'execution_parent_ref', 'reason_refs', 'subject_ref') if key in item},
