@@ -9,7 +9,7 @@ are diagnostic only: designs earn SU only through the canonical AF2 evaluation
 
 ## Setup
 
-`scripts/install_default_pool.sh` (README installation step 3) already ran these steps; skip to [Check](#check).
+`trex setup` already ran these steps (`scripts/install_default_pool.sh`); skip to [Check](#check).
 
 Run from the folder that holds `T-REX` and `T-REX-assets`
 ([installation](../../README.md#installation)), on a host with internet access (no GPU
@@ -59,7 +59,7 @@ Validated 1 backend extension(s).
 ```
 
 A campaign reads the same three `TREX_BINDCRAFT2_*` paths from its installation profile;
-`scripts/install_default_pool.sh` writes them to `installation.env`. A BindCraft2-only
+`trex setup` writes them to `installation.env`. A BindCraft2-only
 campaign: [use in a campaign](DETAILS.md#use-in-a-campaign).
 
 ## Action parameters

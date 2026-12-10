@@ -3,7 +3,7 @@
 Plugin methods are separate packages under `plugins/`; install the ones you select into the
 controller environment and install their native runtime as described in each README. The
 default method pool uses four: ProteinMPNN (installed by `trex setup`) and BindCraft2,
-RFD4-Proteina and PXDesign (`scripts/install_default_pool.sh`); the
+RFD4-Proteina and PXDesign (also installed by `trex setup`); the
 [Quick Start](../README.md#quick-start) builds the runtime registry ([runtime registry for the plugins](../examples/publication_campaign/README.md#runtime-registry-for-the-plugins)).
 
 | Family | Package | README |

@@ -2,10 +2,11 @@
 # Install the default-pool plugins (BindCraft2, RFD4-Proteina, PXDesign) next to the
 # T-REX checkout, with the commands of their guides, and write the combined runtime file.
 #
-#   bash scripts/install_default_pool.sh --cuda-home <CUDA 12 toolkit>   # host with internet
+#   bash scripts/install_default_pool.sh --cuda-home <CUDA 12 toolkit>   # run by `trex setup`
 #   bash scripts/install_default_pool.sh --check                         # host that can read it
 #
-# Run from the T-REX checkout after `trex setup`. Needs conda, jq and uv. Layout, next to
+# `trex setup` runs the install as its last step (rerunning it is safe: existing files are
+# kept) and writes the BindCraft2 paths into installation.env. Needs conda, jq and uv. Layout, next to
 # the checkout: BindCraft2-d502f19a/, rfd4-proteina/, pxdesign/ and methods_runtime.json.
 # The guides in plugins/trex-{bindcraft2,rfd4-proteina,pxdesign}/README.md describe each step.
 set -euo pipefail
@@ -22,7 +23,7 @@ SERVING="$TREX/.venv-serving/bin"
 
 if [ "${1:-}" = --check ]; then
   export TREX_DISABLE_ENTRYPOINT_BACKENDS=1
-  set -a; . "$TREX/installation.env"; set +a   # the BindCraft2 paths written below
+  set -a; . "$TREX/installation.env"; set +a   # the BindCraft2 paths written by trex setup
   TREX_BACKEND_PLUGINS=trex_bindcraft2.adapter:create_adapter "$SERVING/trex-backend" validate
   for plugin in rfd4_proteina pxdesign; do
     TREX_METHODS_RUNTIME="$RUNTIME" TREX_BACKEND_PLUGINS="trex_$plugin.adapter:create_adapter" \
@@ -166,13 +167,5 @@ jq --slurpfile a "$PX/assets.json" '.methods.pxdesign.assets = $a[0]' "$PX/metho
 # Combined runtime file for the Quick Start
 jq -s '{methods: (map(.methods) | add)}' \
   "$RFD4_HOME/methods_runtime.rfd4_proteina.json" "$PX/methods_runtime.json" > "$RUNTIME"
-# Installation-profile keys for BindCraft2 and a short TMPDIR (PXDesign: at most 73
-# characters). `trex setup` regenerates installation.env; rerun this script after it.
-grep -q '^TREX_BINDCRAFT2_REPO=' "$TREX/installation.env" || cat >> "$TREX/installation.env" <<EOF
-TMPDIR=/tmp
-TREX_BINDCRAFT2_REPO=$BC2
-TREX_BINDCRAFT2_PYTHON=$BC2/.venv/bin/python
-TREX_BINDCRAFT2_AF2_PARAMS=$ASSETS/checkpoints/af2
-EOF
-echo "Installed. Runtime file: $RUNTIME; BindCraft2 paths and TMPDIR: $TREX/installation.env"
+echo "Installed. Runtime file: $RUNTIME"
 echo "Next, on a host that can read $CUDA_HOME: bash scripts/install_default_pool.sh --check"

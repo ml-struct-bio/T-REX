@@ -85,6 +85,10 @@ def test_setup_writes_a_prepare_installation_profile_and_no_env(tmp_path: Path, 
         "TREX_LEGACY_COMPLEXA_REPO": str(complexa),
         "TREX_FOLDSEEK_BIN": str(installed[1]),
         "TREX_MMSEQS_BIN": str(installed[2]),
+        "TREX_BINDCRAFT2_REPO": str(tmp_path / "BindCraft2-d502f19a"),
+        "TREX_BINDCRAFT2_PYTHON": str(tmp_path / "BindCraft2-d502f19a/.venv/bin/python"),
+        "TREX_BINDCRAFT2_AF2_PARAMS": str(tmp_path / "assets/checkpoints/af2"),
+        "TMPDIR": "/tmp",
     }
     # The run-owned key check of `trex prepare`.
     assert not [key for key in values
@@ -121,11 +125,13 @@ def test_setup_downloads_the_core_assets_and_applies_the_overlay_last(tmp_path: 
     monkeypatch.setattr(setup, "_install_tool", lambda *a: steps.append("tool"))
     monkeypatch.setattr(setup, "_configure_runtime", lambda *a: steps.append("configure"))
     monkeypatch.setattr(overlays, "apply_overlay", lambda name, checkout: steps.append(("overlay", name, checkout)) or "applied")
+    monkeypatch.setattr(setup, "_cuda_home", lambda cuda_home: tmp_path / "cuda")
+    monkeypatch.setattr(setup, "_install_default_pool", lambda root, assets, cuda: steps.append(("plugins", cuda)))
     setup.setup_installation(root=root, asset_root=tmp_path / "assets", asset_zip=None, jobs=1, with_qwen=with_qwen)
     components, asset_zip = steps[1]
     core = ["af2", "proteinmpnn", "targets", "documentation", "complexa"]
     assert components == core + ["qwen"] * with_qwen and asset_zip is None
-    assert steps[-2] == "configure" and steps[-1] == ("overlay", "proteina_complexa", complexa)
+    assert steps[-3:] == ["configure", ("overlay", "proteina_complexa", complexa), ("plugins", tmp_path / "cuda")]
 
 
 def test_setup_fetches_from_upstream_or_imports_a_mirror_zip(tmp_path: Path, monkeypatch) -> None:

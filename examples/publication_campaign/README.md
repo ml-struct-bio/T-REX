@@ -15,6 +15,7 @@ targets in the T-REX asset bundle. The step-by-step instructions are in the
 | `installation.env.example` | Backend, Foldseek, MMseqs2 and Claude paths (`trex prepare --installation-profile`) | Copy and fill in (`trex setup` writes the backend paths to `installation.env` in the checkout) |
 | `campaign.qwen4.yaml` | The same campaign with the local Qwen4 model (`qwen4_32k_nothink`) on GPU 0; the README default | Runs go to `runs/` in this folder |
 | `qwen.fields.yaml` | Fields to switch to the local Qwen3.6 model | Optional |
+| `qwen4.fields.yaml` | Fields to switch another campaign to the local Qwen4 model | Optional |
 | `plugin_contracts.json` | Execution contracts for BindCraft2, RFD4-Proteina and PXDesign | No |
 | `target_goals.fields.yaml` | Example of optional secondary goals and tools | Optional |
 | `target_panel.fields.json`, [target_panel.md](target_panel.md) | Optional same-binder comparison across target states | Optional |
@@ -33,9 +34,10 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 
 ## Change the run shape and the methods
 
-- Standard layout: `run.worker_gpus: ['0', '1', '2', '3']`, `run.max_wall_hours: 12`.
+- Standard layout: `trex prepare --gpus 5 --max-wall-h 12` (Qwen4: GPU 0 serves, 4 workers;
+  Claude: `--gpus 4`).
 - Sonnet instead of Opus: `llm.profile: sonnet55_32k_medium`.
-- Local Qwen: merge the `run` fields of [qwen.fields.yaml](qwen.fields.yaml) into your
+- Local Qwen3.6: merge the `run` fields of [qwen.fields.yaml](qwen.fields.yaml) into your
   `run` section and replace the whole `llm` section with its `llm` section. Replace the
   interpreter, weight and manifest paths and choose a free port. That file uses three
   workers plus one serving GPU (`charged_worker_gpus: 3`).
@@ -44,7 +46,7 @@ For another target, follow [configure a new target](../../docs/new_target.md).
 
 The default method pool in `campaign.yaml` (BindCraft2, RFD4-Proteina, PXDesign, the
 four built-in Complexa search modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2) needs the
-BindCraft2, RFD4-Proteina and PXDesign plugins installed (`trex setup` installs the ProteinMPNN plugin), the three
+BindCraft2, RFD4-Proteina, PXDesign and ProteinMPNN plugins (all installed by `trex setup`), the three
 `TREX_BINDCRAFT2_*` paths in the installation profile and a runtime registry that adds
 [plugin_contracts.json](plugin_contracts.json) and your native runtime file (the
 RFD4-Proteina and PXDesign entries) to `runtime_registry.json`. The

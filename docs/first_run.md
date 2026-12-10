@@ -4,8 +4,8 @@ This run designs binders against CD45, one of the benchmark targets in the asset
 bundle, with the default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four
 Proteina-Complexa search modes, ProteinMPNN and SolubleMPNN redesign and the canonical AF2 evaluation): one worker GPU (the minimum), a two-hour
 allocation and the local Qwen4 model on a second GPU. It needs the
-[installation](../README.md#installation), including `trex setup --with-qwen4`, the
-BindCraft2, RFD4-Proteina and PXDesign plugins and the combined runtime file `$RUNTIME`.
+[installation](../README.md#installation), including `trex setup --with-qwen4` (setup also
+installs the BindCraft2, RFD4-Proteina and PXDesign plugins and writes `$RUNTIME`).
 For Claude instead, see [Claude instead of Qwen4](../README.md#claude-instead-of-qwen4).
 Two hours on one worker GPU is a check of the installation.
 
@@ -38,8 +38,9 @@ cp installation.env "$STUDY_DIR/installation.env"   # written by trex setup
 ```
 
 Without `trex setup`, copy `$STUDY_DIR/installation.env.example` to
-`$STUDY_DIR/installation.env` instead of the last command and set each path to your
-installation.
+`$STUDY_DIR/installation.env` instead of the last command, set each path to your
+installation and add the three `TREX_BINDCRAFT2_*` keys
+([BindCraft2](../plugins/trex-bindcraft2/DETAILS.md#configuration)).
 
 The bundled CD45 structure has SHA256
 `ea9e068e7f44d29d51e05e639bb361015350e26b4efdf45a67f8fc62c624efaa`; the residue map
@@ -47,9 +48,8 @@ and context in the example match exactly this file.
 
 **2. Fill in the paths.**
 
-- `installation.env`: `trex setup` wrote the backend paths and
-  `scripts/install_default_pool.sh` the three `TREX_BINDCRAFT2_*` paths
-  ([BindCraft2](../plugins/trex-bindcraft2/DETAILS.md#configuration)) and `TMPDIR=/tmp`
+- `installation.env`: `trex setup` wrote the backend paths, the three `TREX_BINDCRAFT2_*`
+  paths ([BindCraft2](../plugins/trex-bindcraft2/DETAILS.md#configuration)) and `TMPDIR=/tmp`
   (any directory of at most 73 characters works). For Claude, add
   `TREX_CLAUDE_BINARY=` followed by the output of `command -v claude`. If your compute nodes reach the Claude service only
   through an environment module (for example a site HTTPS proxy module), also set
@@ -71,7 +71,7 @@ GPU_TYPE=h100
 GPUS=2               # Qwen4 on GPU 0 + 1 worker; GPUS=4: 3 workers
 HOURS=2
 CONFIG="$STUDY_DIR/campaign.qwen4.yaml"   # Claude: campaign.yaml (first see "Claude instead of Qwen4" in the README)
-RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # written in Installation step 3
+RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # plugin runtime file written by trex setup
 # Runtime registry: built-in and plugin contracts plus the runtime file $RUNTIME
 jq -s --arg path "$RUNTIME" --arg sha "$(sha256sum "$RUNTIME" | cut -d' ' -f1)" \
   '.[0] * .[1] | del(.notes) | .methods_runtime = {path: $path, sha256: $sha}' \

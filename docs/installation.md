@@ -10,11 +10,9 @@ existing installation or for troubleshooting. Software versions are recorded in
 - Linux x86_64 with NVIDIA GPUs and Slurm. Recorded validation used NVIDIA H100 80 GB.
 - Storage visible from both login and compute nodes for the checkout, environments,
   model weights and runs.
-- For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`
-  and `uv` 0.11.1.
-- `jq`, for the plugin guides and the runtime registry of a campaign.
-- For the default-pool plugins (`scripts/install_default_pool.sh`): conda and a CUDA 12
-  toolkit with `nvcc` (PXDesign).
+- For `trex setup`: `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`, `curl`, conda,
+  `uv` 0.11.1 and a CUDA 12 toolkit with `nvcc` (`--cuda-home`; PXDesign compiles its
+  kernels with it).
 - On the GPU nodes: an NVIDIA driver compatible with CUDA 12.8 (CUDA 13 for the default
   RFD4-Proteina install; [its guide](../plugins/trex-rfd4-proteina/DETAILS.md#native-environment)
   has a CUDA 12 route). Serving a local Qwen model also needs a CUDA toolkit (`nvcc`;
@@ -40,7 +38,8 @@ python3 -m venv /absolute/path/to/uv-0.11.1          # a small venv only for uv
 /absolute/path/to/uv-0.11.1/bin/python -m pip install 'uv==0.11.1'
 export PATH="/absolute/path/to/uv-0.11.1/bin:$PATH"
 uv run --locked --python 3.12.13 trex setup \
-  --asset-root /absolute/path/to/T-REX-assets
+  --asset-root /absolute/path/to/T-REX-assets \
+  --cuda-home /absolute/path/to/cuda-12
 ```
 
 `pipx install 'uv==0.11.1'` works as well. A plain `python3 -m pip install uv` can
@@ -87,9 +86,13 @@ can be rerun after an interruption:
 6. Writes Complexa's runtime configuration (including the DSSP and DAlphaBall paths
    in the BindCraft checkout) and `installation.env` in the checkout:
    the [installation profile](#installation-profile) for
-   `trex prepare` with the installed backend paths. A rerun regenerates it; setup never overwrites an
+   `trex prepare` with the installed backend paths, the BindCraft2 paths and `TMPDIR=/tmp`.
+   A rerun regenerates it; setup never overwrites an
    `installation.env` it did not write.
-7. Applies the reviewed Complexa [runtime overlay](#runtime-overlays) as its last step.
+7. Applies the reviewed Complexa [runtime overlay](#runtime-overlays).
+8. Installs the default-pool plugins BindCraft2, RFD4-Proteina and PXDesign next to the
+   checkout with [install_default_pool.sh](../scripts/install_default_pool.sh) (the steps of
+   their READMEs; existing downloads are kept) and writes `../methods_runtime.json`.
 
 Weights keep their upstream licences ([third-party tools](third_party.md)).
 To check the installation before using GPU time, see
@@ -318,11 +321,13 @@ installed:
 | `TREX_COMPLEXA_REPO`, `TREX_LEGACY_COMPLEXA_REPO` | `<checkout>/external/Proteina-Complexa` |
 | `TREX_COMPLEXA_PYTHON` | `<checkout>/external/Proteina-Complexa/.venv/bin/python` |
 | `TREX_FOLDSEEK_BIN`, `TREX_MMSEQS_BIN` | `<checkout>/external/Proteina-Complexa/.venv/bin/foldseek`, `.../mmseqs` |
+| `TREX_BINDCRAFT2_REPO`, `TREX_BINDCRAFT2_PYTHON`, `TREX_BINDCRAFT2_AF2_PARAMS` | `<checkout>/../BindCraft2-d502f19a`, its `.venv/bin/python`, `<asset-root>/checkpoints/af2` |
+| `TMPDIR` | `/tmp` |
 
 Its first line marks it as managed by `trex setup`: a rerun of setup regenerates it,
 and setup refuses to overwrite an `installation.env` without that line. Git
 ignores it, so it does not make the checkout dirty for `trex prepare`. Copy it to
-add keys, for example `TREX_CLAUDE_BINARY` and `TMPDIR`; without `trex setup`,
+add keys, for example `TREX_CLAUDE_BINARY`; without `trex setup`,
 start from
 [installation.env.example](../examples/publication_campaign/installation.env.example).
 
@@ -344,3 +349,10 @@ trex-validate --target cd45 --asset-root /absolute/path/to/T-REX-assets/targets 
 It lists each check and ends with `Preflight passed.`; `--json` prints the same
 report as JSON. `--verify-checkpoint-content` also rehashes the checkpoint files
 (slower).
+
+Then, from the checkout on a host that can read your CUDA 12 toolkit (often a GPU node),
+check the default-pool plugins; it prints one `OK` line per plugin:
+
+```bash
+bash scripts/install_default_pool.sh --check
+```

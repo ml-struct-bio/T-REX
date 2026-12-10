@@ -9,11 +9,13 @@ import platform
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 
 PYTHON = "3.12.13"
 UV_VERSION = "0.11.1"
+BINDCRAFT2_DIR = "BindCraft2-d502f19a"  # next to the checkout (scripts/install_default_pool.sh)
 MANAGED_HEADER = "# Managed by `trex setup`; rerun that command to regenerate.\n"
 
 
@@ -70,7 +72,7 @@ def _require_host_tools(uv: str) -> None:
         raise SetupError("the verified installation profile requires Linux x86_64")
     missing = [
         name
-        for name in ("git", "git-lfs", "cmake", "c++", "rustc")
+        for name in ("git", "git-lfs", "cmake", "c++", "rustc", "jq", "conda")
         if not shutil.which(name)
     ]
     if missing:
@@ -155,6 +157,25 @@ def _prepare_sources(root: Path, stack: dict) -> dict[str, Path]:
                 "BindCraft production patch did not produce the recorded diff"
             )
     return paths
+
+
+def _cuda_home(cuda_home: Path | None) -> Path:
+    """The CUDA 12 toolkit PXDesign compiles its kernels with: --cuda-home, $CUDA_HOME or nvcc on PATH."""
+    nvcc = shutil.which("nvcc")
+    candidate = cuda_home or os.environ.get("CUDA_HOME") or (Path(nvcc).resolve().parents[1] if nvcc else None)
+    if not candidate or not os.access(Path(candidate) / "bin/nvcc", os.X_OK):
+        raise SetupError("pass --cuda-home <CUDA 12 toolkit with bin/nvcc> (PXDesign compiles its kernels with it)")
+    return Path(candidate).expanduser().resolve()
+
+
+def _install_default_pool(root: Path, asset_root: Path, cuda_home: Path) -> None:
+    # Run the plugin installer outside this (uv run) environment, as its guides require.
+    own_bin = os.path.realpath(Path(sys.prefix) / "bin")
+    env = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
+    env["PATH"] = os.pathsep.join(p for p in env.get("PATH", "").split(os.pathsep)
+                                  if os.path.realpath(p) != own_bin)
+    env["ASSETS"] = str(asset_root)
+    _run(["bash", root / "scripts/install_default_pool.sh", "--cuda-home", cuda_home], cwd=root, env=env)
 
 
 def _python_version(python: Path) -> str:
@@ -365,6 +386,8 @@ def _installation_profile(
     complexa_python: Path,
     foldseek: Path,
     mmseqs: Path,
+    bindcraft2: Path,
+    af2_params: Path,
 ) -> str:
     """The installed backend paths as a ``trex prepare --installation-profile`` file.
 
@@ -377,11 +400,17 @@ def _installation_profile(
         "TREX_LEGACY_COMPLEXA_REPO": complexa,
         "TREX_FOLDSEEK_BIN": foldseek,
         "TREX_MMSEQS_BIN": mmseqs,
+        # The default-pool BindCraft2 plugin (installed by the last setup step).
+        "TREX_BINDCRAFT2_REPO": bindcraft2,
+        "TREX_BINDCRAFT2_PYTHON": bindcraft2 / ".venv/bin/python",
+        "TREX_BINDCRAFT2_AF2_PARAMS": af2_params,
+        # PXDesign hangs when $TMPDIR is longer than 73 characters; RUN_DIR/tmp often is.
+        "TMPDIR": "/tmp",
     }
     lines = [
         MANAGED_HEADER.rstrip(),
         "# Installation profile for `trex prepare --installation-profile`: the backend paths",
-        "# `trex setup` installed. To add keys (TREX_CLAUDE_BINARY, TMPDIR, plugin paths), copy this",
+        "# `trex setup` installed. To add keys (TREX_CLAUDE_BINARY, plugin paths), copy this",
         "# file and edit the copy (see examples/publication_campaign/installation.env.example).",
     ]
     lines.extend(f"{key}={shlex.quote(str(value))}" for key, value in values.items())
@@ -407,7 +436,8 @@ def _configure_runtime(
     )
     profile = root / "installation.env"
     _managed_write(
-        profile, _installation_profile(complexa, complexa_python, foldseek, mmseqs)
+        profile, _installation_profile(complexa, complexa_python, foldseek, mmseqs,
+                                       root.parent / BINDCRAFT2_DIR, asset_root / "checkpoints/af2")
     )
     print(f"Installation profile: {profile}", flush=True)
 
@@ -420,6 +450,7 @@ def setup_installation(
     jobs: int,
     with_qwen: bool = False,
     with_qwen4: bool = False,
+    cuda_home: Path | None = None,
 ) -> None:
     """Install and configure every component needed by the default campaign."""
     root = root.expanduser().resolve()
@@ -432,6 +463,7 @@ def setup_installation(
     _require_host_tools(uv)
     if jobs < 1:
         raise SetupError("--jobs must be at least 1")
+    cuda_home = _cuda_home(cuda_home)
 
     stack = json.loads(
         (root / "config/reproducibility/production_stack.json").read_text()
@@ -440,17 +472,17 @@ def setup_installation(
     # checkpoints; the Qwen snapshots only the local Qwen profiles (docs/assets.md).
     components = list(CORE_ASSET_COMPONENTS) + ["complexa"] + ["qwen"] * with_qwen + ["qwen4"] * with_qwen4
 
-    print("\n[1/7] Preparing pinned backend sources", flush=True)
+    print("\n[1/8] Preparing pinned backend sources", flush=True)
     paths = _prepare_sources(root, stack)
-    print("\n[2/7] Fetching, verifying and linking assets", flush=True)
+    print("\n[2/8] Fetching, verifying and linking assets", flush=True)
     _prepare_assets(root, asset_root, paths, components=components, asset_zip=asset_zip)
-    print("\n[3/7] Installing local LLM/controller environment", flush=True)
+    print("\n[3/8] Installing local LLM/controller environment", flush=True)
     _install_serving(root, uv)
     if with_qwen4:
         _install_serving_qwen4(root, uv)
-    print("\n[4/7] Installing Complexa/AF2/ProteinMPNN environment", flush=True)
+    print("\n[4/8] Installing Complexa/AF2/ProteinMPNN environment", flush=True)
     complexa_python = _install_complexa(root, uv, paths["proteina_complexa"])
-    print("\n[5/7] Building the recorded Foldseek and MMseqs2 revisions", flush=True)
+    print("\n[5/8] Building the recorded Foldseek and MMseqs2 revisions", flush=True)
     prefix = paths["proteina_complexa"] / ".venv"
     components = stack["components"]
     foldseek = _install_tool(
@@ -467,13 +499,15 @@ def setup_installation(
         components["mmseqs2"]["version"],
         jobs,
     )
-    print("\n[6/7] Writing runtime configuration", flush=True)
+    print("\n[6/8] Writing runtime configuration", flush=True)
     _configure_runtime(root, asset_root, paths, complexa_python, foldseek, mmseqs)
-    print("\n[7/7] Applying the reviewed Complexa runtime overlay", flush=True)
+    print("\n[7/8] Applying the reviewed Complexa runtime overlay", flush=True)
     from .runtime_overlays import apply_overlay
     # Last: it changes tracked Complexa files, which a rerun of steps 1-6 accepts only in this exact state.
     print(f"proteina_complexa overlay: {apply_overlay('proteina_complexa', paths['proteina_complexa'])}",
           flush=True)
+    print("\n[8/8] Installing the default-pool plugins (BindCraft2, RFD4-Proteina, PXDesign)", flush=True)
+    _install_default_pool(root, asset_root, cuda_home)
     print(
         "\nT-REX setup completed. Prepare a run from a checked-in campaign YAML with "
         "`trex prepare` and submit its launch.sbatch (see README).",

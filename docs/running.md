@@ -4,7 +4,7 @@ A campaign runs in four steps, all from a T-REX checkout with the controller
 environment active:
 
 ```bash
-trex campaign profile --config "$STUDY_DIR/campaign.yaml"      # check inputs, print target identity
+trex campaign profile --config "$CONFIG"   # campaign.qwen4.yaml (Qwen4) or campaign.yaml (Claude)
 trex prepare --config ... --runtime-registry ... ...           # write and verify a run directory
 sbatch "$RUN_DIR/launch.sbatch"                                # run the campaign
 trex readout --run "$RUN_DIR"                                  # final SU on CPU after the job ends

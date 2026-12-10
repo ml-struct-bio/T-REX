@@ -7,8 +7,9 @@ cutoff values. The changes, by topic:
 
 **Methods and evaluation**
 
-- **Methods and plugins.** The default pool is BindCraft2, RFD4-Proteina and PXDesign
-  (plugins under `plugins/`) with the four built-in Proteina-Complexa search modes,
+- **Methods and plugins.** The default pool changes from BindCraft, BoltzGen, the four
+  Proteina-Complexa search modes and ProteinMPNN redesign (v1.0.0) to BindCraft2,
+  RFD4-Proteina and PXDesign (plugins under `plugins/`), the four Proteina-Complexa search modes,
   ProteinMPNN and SolubleMPNN redesign (`plugins/trex-proteinmpnn`, installed by `trex setup`) and canonical AF2 evaluation; ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are optional plugins;
   `trex-backend init --package` starts a new one
   ([adding methods](adding_methods.md)).
@@ -83,10 +84,12 @@ cutoff values. The changes, by topic:
   allocated worker GPU-hour.
 - **Shared task context.** Both roles receive the same context: objective and optional goals,
   target chains and hotspots (v1.0.0 withheld target identity), method descriptions with allowed
-  settings, the action schema and remaining budget; they can look up archived details.
+  settings, the action schema and remaining budget.
 - **Explicit memory.** Per-setup tables of launches, evaluations, successes, SU and GPU-hours
   (long-term) and recent decisions with their outcomes (short-term) take the place of v1.0.0's
-  card lifecycle, recent-tick history and method-health summaries in the LLM input.
+  card lifecycle, recent-tick history and method-health summaries in the LLM input. Each
+  decision also sees a per-method comparison: GPU-hours, SU and SU per GPU-hour with a 90%
+  interval, labelled unexplored, measured, inconclusive or below best.
 
 **Results, targets and goals**
 
@@ -110,7 +113,6 @@ cutoff values. The changes, by topic:
 - **Installation.** `trex setup` downloads the assets from their upstream sources (every
   file checked by SHA256; a checkpoint folder may be a link to a copy you already have),
   installs one design environment (Complexa, AF2, ProteinMPNN) and the controller
-  environment `.venv-serving`, and writes `installation.env` for `trex prepare`;
-  `--with-qwen4` adds the Qwen4 weights and `.venv-serving-qwen4`.
-  `scripts/install_default_pool.sh` installs BindCraft2, RFD4-Proteina and PXDesign and
-  adds their paths.
+  environment `.venv-serving` and the default-pool plugins BindCraft2, RFD4-Proteina and
+  PXDesign, and writes `installation.env` for `trex prepare`; `--with-qwen4` adds the Qwen4
+  weights and `.venv-serving-qwen4`. A rerun keeps what is already installed or downloaded.

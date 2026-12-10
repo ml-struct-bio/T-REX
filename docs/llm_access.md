@@ -43,11 +43,11 @@ GPUs 1-3 are workers. `trex prepare --gpus N --max-wall-h H` overrides both; wit
 `.venv-serving`, so it has its own serving environment; the controller and the Qwen3.6
 profiles are unchanged.
 
-1. Install the weights and the environment, from the T-REX checkout, before installing
-   the default-pool plugins ([README](../README.md#installation)):
+1. Install the weights and the environment from the T-REX checkout (rerunning setup is
+   safe; [README](../README.md#installation)):
 
    ```bash
-   uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --with-qwen4
+   uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --cuda-home "$CUDA_HOME" --with-qwen4
    ```
 
    This downloads the snapshot at a fixed revision into
@@ -56,8 +56,8 @@ profiles are unchanged.
    [serving_qwen4_requirements.lock.txt](../config/trex/serving_qwen4_requirements.lock.txt):
    vLLM at commit `45efe472b59f4a474c84309c32c5d33ed7db78d4` (the vLLM commit wheel index),
    PyTorch 2.14 and CUDA 13, so the NVIDIA driver must support CUDA 13. A folder you
-   already have can be linked there instead (`ln -s /your/Qwen4-35B-A3B-FP8
-   T-REX-assets/checkpoints/`); its files are checked and nothing is written into it.
+   already have can be linked there instead (`mkdir -p "$ASSETS/checkpoints" && ln -s /your/Qwen4-35B-A3B-FP8
+   "$ASSETS/checkpoints/Qwen4-35B-A3B-FP8"`); its files are checked and nothing is written into it.
    `llm.server.model_path` can also point to any folder with these files.
 
 2. Merge [qwen4.fields.yaml](../examples/publication_campaign/qwen4.fields.yaml) into

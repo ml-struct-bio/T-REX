@@ -43,7 +43,7 @@ under GPU-hour leases, and draws one of five AlphaFold-Multimer models for each 
 
 **Requirements.** Linux x86_64 with NVIDIA GPUs (validated on H100 80 GB), Slurm, an
 NVIDIA driver for CUDA 12.8 (CUDA 13 for the default RFD4-Proteina install; its guide
-has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`,
+has a CUDA 12 route), `git`, `git-lfs`, `cmake`, a C++ compiler, `rustc`, `jq`, `curl`,
 [uv](https://docs.astral.sh/uv/) 0.11.1 (e.g. `pipx install 'uv==0.11.1'`), and conda and a
 CUDA 12 toolkit (`nvcc`) for PXDesign. For the LLM: one extra GPU for the local Qwen4
 model (default; a driver for CUDA 13) or the Claude Code CLI. Run the installation on a
@@ -51,9 +51,12 @@ host with internet access, on storage that compute nodes also see. About 130 GB 
 for the default pool and Qwen4.
 Full list: [requirements](docs/installation.md#requirements).
 
-**1. Clone and set up.** `trex setup` installs what every campaign needs (it can be
-rerun after an interruption), including the ProteinMPNN plugin; the other default-pool
-generators are plugins (step 3):
+**1. Clone and set up.** `trex setup` installs everything the example campaign needs: the
+core (Complexa, AF2, ProteinMPNN and SolubleMPNN, Foldseek, MMseqs2), the default-pool
+plugins BindCraft2, RFD4-Proteina and PXDesign next to the checkout, and `installation.env`.
+`--cuda-home` is your CUDA 12 toolkit, which PXDesign compiles its kernels with. It can be
+rerun at any time, for example after an interruption: what is already installed or
+downloaded is kept.
 
 ```bash
 mkdir -p T-REX-home && cd T-REX-home   # one folder for T-REX and everything it installs and runs
@@ -61,18 +64,19 @@ git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
 cd T-REX
 ASSETS="$(cd .. && pwd)/T-REX-assets"        # the asset folder, outside the checkout; used again below
 export UV_CACHE_DIR="$(cd .. && pwd)/uv-cache"  # uv cache on the checkout's filesystem; export again in a new shell
-uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS"
+CUDA_HOME=/usr/local/cuda-12.6                 # your CUDA 12 toolkit (with bin/nvcc)
+uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --cuda-home "$CUDA_HOME"
 ```
 
-Then add the local Qwen4-35B-A3B model used by the example campaign. It downloads about
-60 GB into `$ASSETS/checkpoints/Qwen4-35B-A3B-FP8` and can take hours. If it stops (for
-example `The read operation timed out`), run it again: verified files are kept. Run it
-before step 3, or skip it if you will use Claude. Already have the files
-(Qwen/Qwen4-35B-A3B-FP8, revision `4d35041`)? Link or copy that folder to
-`$ASSETS/checkpoints/Qwen4-35B-A3B-FP8` first; the command then checks them and downloads nothing.
+Then add the local Qwen4-35B-A3B model used by the example campaign (skip it if you will
+use Claude). It downloads about 60 GB into `$ASSETS/checkpoints/Qwen4-35B-A3B-FP8` and can
+take hours; if it stops (for example `The read operation timed out`), run it again.
+Already have the files (Qwen/Qwen4-35B-A3B-FP8, revision `4d35041`)? Link or copy that
+folder to `$ASSETS/checkpoints/Qwen4-35B-A3B-FP8` first; the command then checks them and
+downloads nothing.
 
 ```bash
-uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --with-qwen4
+uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --cuda-home "$CUDA_HOME" --with-qwen4
 ```
 
 **2. Check the installation** (no GPU, no LLM call; it ends with `Preflight passed.`):
@@ -84,22 +88,18 @@ trex-validate --target cd45 --asset-root "$ASSETS/targets" \
   --require-backends --verify-backend-revisions
 ```
 
-**3. Install the default-pool plugins.** This downloads BindCraft2, RFD4-Proteina and
-PXDesign with their weights next to the checkout, builds the CD45 alignment, writes
-`../methods_runtime.json` and adds the BindCraft2 paths and `TMPDIR=/tmp` to
-`installation.env`. Then check them on a host that can read your CUDA 12 toolkit
-(often a GPU node); the check prints one `OK` line per plugin:
+Then check the default-pool plugins on a host that can read your CUDA 12 toolkit (often a
+GPU node); it prints one `OK` line per plugin:
 
 ```bash
-bash scripts/install_default_pool.sh --cuda-home /usr/local/cuda-12.6   # your CUDA 12 toolkit
 bash scripts/install_default_pool.sh --check
 ```
 
-Each step by hand: [BindCraft2](plugins/trex-bindcraft2/README.md),
+Each plugin by hand: [BindCraft2](plugins/trex-bindcraft2/README.md),
 [RFD4-Proteina](plugins/trex-rfd4-proteina/README.md),
 [PXDesign](plugins/trex-pxdesign/README.md).
 
-**4. LLM access.** The example campaign uses the local Qwen4-35B-A3B model installed in
+**3. LLM access.** The example campaign uses the local Qwen4-35B-A3B model installed in
 step 1 (one extra GPU). For Claude through Claude Code, see
 [Claude instead of Qwen4](#claude-instead-of-qwen4) ([LLM access](docs/llm_access.md)).
 
@@ -114,7 +114,7 @@ installation. Run every command in one shell from the T-REX checkout, starting w
 ```bash
 source .venv-serving/bin/activate                # the controller environment
 ASSETS="$(cd .. && pwd)/T-REX-assets"            # as in Installation
-RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # written in Installation step 3
+RUNTIME="$(cd .. && pwd)/methods_runtime.json"   # plugin runtime file written by trex setup
 ```
 
 **1. Copy the example campaign** into a new campaign folder outside the checkout
@@ -126,7 +126,7 @@ STUDY_DIR="$(cd .. && pwd)/trex-studies/cd45"   # new campaign folder (your edit
 mkdir -p "$(dirname "$STUDY_DIR")"
 cp -a examples/publication_campaign "$STUDY_DIR"
 cp "$ASSETS/targets/bindcraft_targets/CD45.pdb" "$STUDY_DIR/"
-cp installation.env "$STUDY_DIR/"            # backend paths from Installation steps 1 and 3
+cp installation.env "$STUDY_DIR/"            # backend paths written by trex setup
 ```
 
 **2. Prepare the run.** The runtime registry combines the built-in contracts, the
@@ -177,8 +177,8 @@ LLM or methods: [customize a campaign](docs/customize.md). Your own target:
 
 ### Claude instead of Qwen4
 
-Before step 2 (prepare): set `CONFIG="$STUDY_DIR/campaign.yaml"` and `GPUS=1` (no serving
-GPU: every GPU is a worker, so `GPUS=4` gives 4 workers), log in with `claude auth login`
+In the prepare step, change two lines before running it: `CONFIG="$STUDY_DIR/campaign.yaml"`
+and `GPUS=1` (no serving GPU: every GPU is a worker, so `GPUS=4` gives 4 workers). Also log in with `claude auth login`
 and add the Claude Code path to `installation.env`:
 
 ```bash

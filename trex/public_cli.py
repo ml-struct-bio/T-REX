@@ -59,6 +59,11 @@ def add_public_parsers(subparsers: argparse._SubParsersAction) -> None:
         "environment .venv-serving-qwen4 (only for the qwen4_32k_nothink profile)",
     )
     setup.add_argument(
+        "--cuda-home",
+        type=Path,
+        help="CUDA 12 toolkit with bin/nvcc for PXDesign (default: $CUDA_HOME or nvcc on PATH)",
+    )
+    setup.add_argument(
         "--jobs",
         type=int,
         default=min(os.cpu_count() or 1, 16),
@@ -115,6 +120,7 @@ def _setup(args: argparse.Namespace) -> int:
         jobs=args.jobs,
         with_qwen=args.with_qwen,
         with_qwen4=args.with_qwen4,
+        cuda_home=args.cuda_home,
     )
     return 0
 

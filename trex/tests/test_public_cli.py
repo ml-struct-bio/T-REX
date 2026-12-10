@@ -118,6 +118,8 @@ def test_setup_command_delegates_one_shot_install(tmp_path: Path, monkeypatch) -
                 str(tmp_path / "assets.zip"),
                 "--jobs",
                 "3",
+                "--cuda-home",
+                str(tmp_path / "cuda"),
             ]
         )
         == 0
@@ -126,6 +128,7 @@ def test_setup_command_delegates_one_shot_install(tmp_path: Path, monkeypatch) -
     assert captured["asset_root"] == tmp_path / "assets"
     assert captured["asset_zip"] == tmp_path / "assets.zip"
     assert captured["jobs"] == 3
+    assert captured["cuda_home"] == tmp_path / "cuda"
 
 
 def test_design_on_an_authoring_template_points_to_prepare(tmp_path: Path, capsys) -> None:
