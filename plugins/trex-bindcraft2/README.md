@@ -9,6 +9,8 @@ are diagnostic only: designs earn SU only through the canonical AF2 evaluation
 
 ## Setup
 
+`scripts/install_default_pool.sh` (README installation step 3) already ran these steps; skip to [Check](#check).
+
 Run from the folder that holds `T-REX` and `T-REX-assets`
 ([installation](../../README.md#installation)), on a host with internet access (no GPU
 needed), with uv 0.11.1 on `PATH` and no Python or Conda environment active (`conda deactivate`

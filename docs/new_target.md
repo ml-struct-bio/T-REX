@@ -107,10 +107,12 @@ reference positions that disagree with the target context.
 
 ## Target MSAs (PXDesign and optional predictors)
 
-PXDesign (in the default method pool) and the optional Protenix or Boltz-2 observations
-need a target MSA, so a new target needs one unless you remove `pxdesign` from
-`run.enabled_families`. The [PXDesign README](../plugins/trex-pxdesign/README.md#setup)
-shows how to build it. Give one per distinct target chain in the campaign YAML; prepare checks each alignment
+PXDesign (in the default method pool) and the optional built-in Protenix or Boltz-2
+observations need a target MSA, so a new target needs one unless you remove `pxdesign` from
+`run.enabled_families` (the `protenix_v2` refilter plugin reads its own `target_msas` from
+its runtime entry instead). Build the alignment as in
+[other targets](../plugins/trex-pxdesign/DETAILS.md#other-targets) of the PXDesign
+details. Give one per distinct target chain in the campaign YAML; prepare checks each alignment
 query against the structure and freezes the files:
 
 ```yaml
@@ -129,7 +131,7 @@ evaluation do not use an MSA.
 ## Check and prepare
 
 ```bash
-trex campaign profile --config "$STUDY_DIR/campaign.yaml"
+trex campaign profile --config "$CONFIG"   # campaign.qwen4.yaml (Qwen4) or campaign.yaml (Claude)
 ```
 
 prints the target ID, the structure, constraint and context hashes, and fails with

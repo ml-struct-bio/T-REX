@@ -8,6 +8,8 @@ selected complexes independently with canonical AF2 for SU. Pinned upstream: com
 
 ## Setup
 
+`scripts/install_default_pool.sh` (README installation step 3) already ran these steps; skip to [Check](#check).
+
 Run from the T-REX checkout with the controller environment active
 (`source .venv-serving/bin/activate`), on a host with internet access (no GPU needed). You
 need conda (or mamba/micromamba) and a CUDA 12 toolkit with `nvcc` that the GPU nodes can

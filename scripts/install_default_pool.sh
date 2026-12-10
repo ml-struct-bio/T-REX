@@ -35,6 +35,8 @@ fi
 CUDA_HOME="$2"
 command -v conda >/dev/null || { echo "conda is required for PXDesign" >&2; exit 2; }
 clone() { [ -d "$2" ] || git clone "$1" "$2"; git -C "$2" checkout -q "$3"; }
+# Download once: an existing file is kept; a new one is completed as DEST.part, then renamed.
+fetch() { [ -s "$2" ] || { curl -fL --retry 5 --retry-all-errors -C - -o "$2.part" "$1" && mv "$2.part" "$2"; }; }
 
 # Adapters, in the T-REX controller environment
 for plugin in bindcraft2 rfd4-proteina pxdesign; do
@@ -58,7 +60,7 @@ clone https://github.com/RosettaCommons/RFD4-Proteina "$RFD4_HOME/RFD4-Proteina-
 (cd "$RFD4_HOME/RFD4-Proteina-bc004fe6" && bash setup.sh --skip-weights --skip-search-envs)
 REV=a06e2509c7033b010fc43614e9fd840303588502
 for f in config.json model.safetensors; do
-  curl -fL --retry 5 -o "$RFD4_HOME/weights-a06e2509/$f" "https://huggingface.co/nvidia/RFD4-Proteina/resolve/$REV/$f"
+  fetch "https://huggingface.co/nvidia/RFD4-Proteina/resolve/$REV/$f" "$RFD4_HOME/weights-a06e2509/$f"
 done
 jq -n --arg home "$RFD4_HOME" --arg rev "$REV" \
   --argjson assets "$(sha256sum "$RFD4_HOME"/weights-a06e2509/{config.json,model.safetensors} \
@@ -102,22 +104,28 @@ ln -sfn "$PX/env/lib/python3.11/site-packages/nvidia/curand/lib/libcurand.so.10"
 # PXDesign weights
 W="$PX/tool_weights"; D="$PX/data"
 mkdir -p "$W/af2" "$W/mpnn" "$D/checkpoint" "$D/ccd"
-if [ ! -f "$W/af2/LICENSE" ]; then
-  curl -fL --retry 5 --retry-all-errors -C - -o "$W/alphafold_params_2022-12-06.tar" \
-    https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
-  tar -xf "$W/alphafold_params_2022-12-06.tar" -C "$W/af2" && rm "$W/alphafold_params_2022-12-06.tar"
+AF2_MANIFEST="$TREX/config/reproducibility/af2_parameters_manifest.json"
+af2_ok() { jq -r '.files[] | "\(.sha256)  \(.path)"' "$AF2_MANIFEST" | (cd "$W/af2" && sha256sum -c --quiet -); }
+if ! af2_ok >/dev/null 2>&1; then
+  if [ -f "$ASSETS/checkpoints/af2/LICENSE" ]; then
+    # The same files as T-REX-assets/checkpoints/af2 (one manifest): hard-link, else copy
+    jq -r '.files[].path' "$AF2_MANIFEST" | while read -r f; do
+      ln -fL "$ASSETS/checkpoints/af2/$f" "$W/af2/$f" 2>/dev/null || cp -fL "$ASSETS/checkpoints/af2/$f" "$W/af2/$f"
+    done
+  else
+    fetch https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar "$W/alphafold_params_2022-12-06.tar"
+    tar -xf "$W/alphafold_params_2022-12-06.tar" -C "$W/af2" && rm "$W/alphafold_params_2022-12-06.tar"
+  fi
 fi
 clone https://github.com/dauparas/ProteinMPNN "$PX/ProteinMPNN-8907e667" 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57
 cp -r "$PX"/ProteinMPNN-8907e667/{ca_model_weights,soluble_model_weights,vanilla_model_weights} "$W/mpnn/"
 for name in pxdesign_v0.1.0 protenix_base_default_v0.5.0 protenix_mini_default_v0.5.0 protenix_mini_tmpl_v0.5.0; do
-  curl -fL --retry 5 --retry-all-errors -C - -o "$D/checkpoint/$name.pt" \
-    "https://pxdesign.tos-cn-beijing.volces.com/release_model/$name.pt"
+  fetch "https://pxdesign.tos-cn-beijing.volces.com/release_model/$name.pt" "$D/checkpoint/$name.pt"
 done
 for name in components.v20240608.cif components.v20240608.cif.rdkit_mol.pkl clusters-by-entity-40.txt; do
-  curl -fL --retry 5 --retry-all-errors -C - -o "$D/ccd/$name" "https://pxdesign.tos-cn-beijing.volces.com/release_data/$name"
+  fetch "https://pxdesign.tos-cn-beijing.volces.com/release_data/$name" "$D/ccd/$name"
 done
-jq -r '.files[] | "\(.sha256)  \(.path)"' "$TREX/config/reproducibility/af2_parameters_manifest.json" \
-  | (cd "$W/af2" && sha256sum -c --quiet -)
+af2_ok
 
 # PXDesign: CD45 MSA from the public ColabFold server, and the runtime entry
 MSA="$PX/msa/cd45"

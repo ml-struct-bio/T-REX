@@ -73,13 +73,15 @@ can be rerun after an interruption:
 2. Downloads the core assets from their pinned upstream sources: the
    Complexa checkpoints, the AF2 and ProteinMPNN (vanilla and soluble) weights and the seven benchmark target structures
    such as CD45. It verifies every file's SHA256 and links the weights into the
-   backend checkouts. `--with-qwen` also downloads the Qwen3.6-27B-FP8 snapshot from
-   Hugging Face, which only the local Qwen profiles need. `--asset-zip`
+   backend checkouts. `--with-qwen4` also downloads the Qwen4-35B-A3B-FP8 snapshot (the
+   README default LLM) and `--with-qwen` the Qwen3.6-27B-FP8 snapshot from Hugging Face; only
+   the local Qwen profiles need them. `--asset-zip`
    imports the same files from a site mirror ZIP instead. Contents, sources and
    mirrors: [assets](assets.md).
 3. Creates `.venv-serving` (Python 3.12.13, vLLM 0.19.0, T-REX itself and the
    [ProteinMPNN plugin](../plugins/trex-proteinmpnn/README.md)). This is the
-   controller environment used below.
+   controller environment used below. With `--with-qwen4` it also creates
+   `.venv-serving-qwen4`, the serving environment of Qwen4.
 4. Creates the Complexa/AF2/ProteinMPNN environment `external/Proteina-Complexa/.venv`.
 5. Builds Foldseek and MMseqs2 into that environment.
 6. Writes Complexa's runtime configuration (including the DSSP and DAlphaBall paths
@@ -265,7 +267,8 @@ creates the links):
 | AF2 parameters | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ckpts/AF2/` |
 | ProteinMPNN weights | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ProteinMPNN/vanilla_model_weights/` |
 | SolubleMPNN weights | `$TREX_LEGACY_COMPLEXA_REPO/community_models/ProteinMPNN/soluble_model_weights/` |
-| Qwen model snapshot (`--with-qwen`) | `T-REX-assets/checkpoints/Qwen3.6-27B-FP8` (referenced by `llm.server.model_path`) |
+| Qwen4 model snapshot (`--with-qwen4`) | `T-REX-assets/checkpoints/Qwen4-35B-A3B-FP8` (referenced by `llm.server.model_path`) |
+| Qwen3.6 model snapshot (`--with-qwen`) | `T-REX-assets/checkpoints/Qwen3.6-27B-FP8` (referenced by `llm.server.model_path`) |
 
 File names, sizes and SHA256 hashes are recorded in
 [af2_parameters_manifest.json](../config/reproducibility/af2_parameters_manifest.json)
@@ -285,7 +288,8 @@ Install [Foldseek](https://github.com/steineggerlab/foldseek) and
 `external/Proteina-Complexa/.venv/bin/`). Foldseek is required for SU; MMseqs2
 provides sequence clustering for export and panels. Foldseek and MMseqs2 need an AVX2 CPU.
 
-For local Qwen, `trex setup --with-qwen` downloads the
+For local Qwen4, `trex setup --with-qwen4` downloads the snapshot
+([LLM access](llm_access.md#local-qwen4-example-default)). For Qwen3.6, `trex setup --with-qwen` downloads the
 [Qwen3.6-27B-FP8 snapshot](https://huggingface.co/Qwen/Qwen3.6-27B-FP8/tree/ec4160bf26124fa57e6451d070ee0c459a36d5b7).
 To download it separately, from the serving environment:
 
@@ -298,8 +302,8 @@ hf download Qwen/Qwen3.6-27B-FP8 \
 The run starts vLLM on the serving GPU with the campaign's `llm.server` settings
 (the example uses `max_model_len` 131072 and GPU memory utilization 0.9). The first
 start compiles GPU kernels and can take several minutes; the server log is saved in
-the run archive. The local Qwen example enables multi-token prediction with
-`llm.server.mtp: true` for the pinned Qwen3.6-27B-FP8 checkpoint and vLLM 0.19.0.
+the run archive. Both local Qwen examples enable multi-token prediction with
+`llm.server.mtp: true`.
 Set `mtp: false` or omit the key for standard decoding.
 
 ## Installation profile

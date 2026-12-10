@@ -15,7 +15,8 @@ CD45 structure from the asset bundle and the installation profile from your chec
 
 | File | Content |
 |---|---|
-| `campaign.yaml` | Run shape, LLM profile, enabled methods and evaluation settings |
+| `campaign.qwen4.yaml` | The campaign used below: run shape, local Qwen4 on GPU 0, enabled methods and evaluation settings |
+| `campaign.yaml` | The same campaign with Claude instead of Qwen4 |
 | `target.constraint.json` | Target ID `05_CD45`, chain `A`, hotspot `A1` |
 | `target_residue_map.tsv` | Residue numbering of the 88-residue CD45 crop |
 | `target.context.json` | Exact target sequence, its SHA256 and the SU-only objective |
@@ -29,7 +30,7 @@ refuses a checkout with uncommitted changes, so keep your study files elsewhere.
 
 ```bash
 STUDY_DIR="$(cd .. && pwd)/trex-studies/cd45"
-ASSETS=/absolute/path/to/T-REX-assets
+ASSETS="$(cd .. && pwd)/T-REX-assets"   # campaign.qwen4.yaml expects T-REX-home/{T-REX,T-REX-assets,trex-studies}
 mkdir -p "$(dirname "$STUDY_DIR")"
 cp -a examples/publication_campaign "$STUDY_DIR"
 cp "$ASSETS/targets/bindcraft_targets/CD45.pdb" "$STUDY_DIR/CD45.pdb"
@@ -99,8 +100,8 @@ unless that plugin method is selected. `launch.sbatch` always requests
 sbatch "$RUN_DIR/launch.sbatch"
 ```
 
-The job requests the worker GPUs (plus the serving GPU for Qwen) on one node for
-`run.max_wall_hours`.
+The job requests `GPUS` GPUs (workers plus the Qwen serving GPU) on one node for
+`HOURS` hours.
 
 **5. Watch it** with `trex status "$RUN_DIR"` and `trex report "$RUN_DIR"`
 ([monitor](running.md#monitor-and-stop)). **6. After the job ends**, compute the final count

@@ -8,6 +8,8 @@ upstream: tag `v0.0.3`, commit `bc004fe61811225b83ef5a815963dfed47dd3639`.
 
 ## Setup
 
+`scripts/install_default_pool.sh` (README installation step 3) already ran these steps; skip to [Check](#check).
+
 Run from the T-REX checkout with the controller environment active
 (`source .venv-serving/bin/activate`), on a host with internet access (no GPU needed).
 About 10 GB of disk. `RFD4_HOME` is any folder the compute nodes can read.

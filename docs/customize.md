@@ -2,11 +2,13 @@
 
 Start from the campaign folder you copied in the [Quick Start](../README.md#quick-start)
 (`$STUDY_DIR`). Edit its files, then prepare a new run: a prepared run is frozen.
+`campaign.yaml` below means the campaign file you prepare (`$CONFIG`:
+`campaign.qwen4.yaml` for Qwen4, `campaign.yaml` for Claude).
 
 | To change | Edit |
 |---|---|
-| Run length | `run.max_wall_hours` in `campaign.yaml` (also the Slurm `--time`; GPU-hour budget = workers × hours) |
-| Number of GPUs | `run.worker_gpus` in `campaign.yaml`, e.g. `['0', '1', '2', '3']`; at least one CPU per worker (`--cpus-per-task`) |
+| Run length | `HOURS` in the Quick Start (`trex prepare --max-wall-h`, which overrides `run.max_wall_hours`); also the Slurm `--time`; GPU-hour budget = workers × hours |
+| Number of GPUs | `GPUS` in the Quick Start (`trex prepare --gpus`, which overrides `run.worker_gpus`; with Qwen, GPU 0 serves the model); at least one CPU per worker (`--cpus-per-task`) |
 | LLM | `llm.profile` in `campaign.yaml`; Qwen4: [campaign.qwen4.yaml](../examples/publication_campaign/campaign.qwen4.yaml), Qwen3.6: [qwen.fields.yaml](../examples/publication_campaign/qwen.fields.yaml) ([LLM access](llm_access.md)) |
 | Design methods | `run.enabled_families` in `campaign.yaml`; keep `structure_refilter` (canonical AF2) ([plugins](plugins.md)) |
 | Target | `target:` in `campaign.yaml` plus the structure, constraint, residue map and target context files ([new target](new_target.md)) |

@@ -17,7 +17,7 @@ redistributed from a T-REX server.
 | `documentation` | <0.001 GB | Guides, version records, citations, notices and the installation inputs in `setup/` | Written from the manifest |
 | `complexa` | 7.03 GB | Proteina-Complexa protein-target checkpoint and autoencoder for the Complexa search modes in the default pool | Hugging Face, fixed revision |
 | `qwen` | 30.89 GB | Qwen3.6-27B-FP8 model snapshot; only for the local Qwen profiles (`trex setup --with-qwen`) | Hugging Face, fixed revision |
-| `qwen4` | 60.20 GB | Qwen4-35B-A3B-FP8 model snapshot; only for the optional `qwen4_32k_nothink` profile (`trex setup --with-qwen4`) | Hugging Face, fixed revision |
+| `qwen4` | 60.20 GB | Qwen4-35B-A3B-FP8 model snapshot; for the `qwen4_32k_nothink` profile, the README default (`trex setup --with-qwen4`) | Hugging Face, fixed revision |
 
 `trex setup` installs the first five components, `qwen` only with
 `--with-qwen` and `qwen4` only with `--with-qwen4`.

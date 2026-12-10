@@ -36,7 +36,7 @@ compute-efficient binder design workflows.
 v1.0.0 is the version in the paper
 (`git clone --branch v1.0.0 https://github.com/ml-struct-bio/T-REX.git`). v1.1.0 keeps
 the objective and cutoffs; it changes the default method pool, lets the LLMs control jobs
-under GPU-hour leases, and draws the AF2 evaluation model from five:
+under GPU-hour leases, and draws one of five AlphaFold-Multimer models for each AF2 evaluation:
 [what's new in 1.1.0](docs/whats_new_1.1.0.md).
 
 ## Installation
@@ -60,7 +60,7 @@ mkdir -p T-REX-home && cd T-REX-home   # one folder for T-REX and everything it 
 git clone --branch v1.1.0 --depth 1 https://github.com/ml-struct-bio/T-REX.git
 cd T-REX
 ASSETS="$(cd .. && pwd)/T-REX-assets"        # the asset folder, outside the checkout; used again below
-export UV_CACHE_DIR="$(cd .. && pwd)/uv-cache"  # uv cache on the checkout's filesystem (hardlinks, not copies)
+export UV_CACHE_DIR="$(cd .. && pwd)/uv-cache"  # uv cache on the checkout's filesystem; export again in a new shell
 uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS"
 ```
 
@@ -108,7 +108,7 @@ step 1 (one extra GPU). For Claude through Claude Code, see
 A first run on CD45, one of the seven benchmark targets in the asset bundle, with the
 default method pool (BindCraft2, RFD4-Proteina, PXDesign, the four Proteina-Complexa search
 modes, ProteinMPNN and SolubleMPNN redesign and canonical AF2 evaluation): one worker GPU,
-two hours and the local Qwen4 model on a second GPU. It checks the
+two hours and the local Qwen4 model on a second GPU; this short run is a check of the
 installation. Run every command in one shell from the T-REX checkout, starting with:
 
 ```bash
@@ -155,7 +155,7 @@ trex prepare --config "$CONFIG" \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
   --account "$ACCOUNT" --partition "$PARTITION" --gpu-type "$GPU_TYPE" \
   --gpus "$GPUS" --max-wall-h "$HOURS"
-RUN_DIR="$(ls -td "$STUDY_DIR"/runs/*/ | head -1)"   # runs/cd45-first-run-<date>-<time>
+RUN_DIR="$(ls -td "$STUDY_DIR"/runs/*/ | head -1)"   # runs/cd45-first-run-<date>-<time>; only after "prepared"
 ```
 
 It prints `"status": "prepared"` when the run directory is complete. Each prepare makes a
@@ -177,8 +177,9 @@ LLM or methods: [customize a campaign](docs/customize.md). Your own target:
 
 ### Claude instead of Qwen4
 
-Set `CONFIG="$STUDY_DIR/campaign.yaml"` in step 2 (no serving GPU; `GPUS=4`: 4 workers),
-log in with `claude auth login` and add the Claude Code path to `installation.env`:
+Before step 2 (prepare): set `CONFIG="$STUDY_DIR/campaign.yaml"` and `GPUS=1` (no serving
+GPU: every GPU is a worker, so `GPUS=4` gives 4 workers), log in with `claude auth login`
+and add the Claude Code path to `installation.env`:
 
 ```bash
 echo "TREX_CLAUDE_BINARY=$(command -v claude)" >> "$STUDY_DIR/installation.env"

@@ -88,7 +88,8 @@ in the profile.
 | `TREX_BINDCRAFT2_PYTHON` | `.venv/bin/python` in that checkout; `import bindcraft` must resolve to the checkout |
 | `TREX_BINDCRAFT2_AF2_PARAMS` | The AlphaFold2 parameter directory |
 
-From the directory that holds `T-REX`, `T-REX-assets` and `BindCraft2-d502f19a`:
+`scripts/install_default_pool.sh` already writes these keys to `installation.env`. Without
+it, from the directory that holds `T-REX`, `T-REX-assets` and `BindCraft2-d502f19a`:
 
 ```bash
 cat >> "$STUDY_DIR/installation.env" <<EOF

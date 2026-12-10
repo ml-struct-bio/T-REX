@@ -10,7 +10,7 @@ API-key providers.
 | `opus5_32k_medium` | Claude Opus 5 through Claude Code | Claude subscription login; no GPU |
 | `sonnet55_32k_medium` | Claude Sonnet 5.5 through Claude Code | Claude subscription login; no GPU |
 | `qwen_32k` | Local Qwen3.6-27B-FP8, thinking on | vLLM serving environment, weights, one GPU |
-| `qwen_32k_nothink` | Local Qwen3.6-27B-FP8, thinking off (Planner temperature 0.2, Supervisor 0.0); the recommended Qwen profile | as above |
+| `qwen_32k_nothink` | Local Qwen3.6-27B-FP8, thinking off (Planner temperature 0.2, Supervisor 0.0); the recommended Qwen3.6 profile | as above |
 | `qwen4_32k_nothink` | Local Qwen4-35B-A3B-FP8 (`campaign.qwen4.yaml`, the README default), thinking off (Qwen model card sampling: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5) | its own serving environment (below), weights, one GPU |
 
 All five request at most 32,768 output tokens per call with a 600 s timeout; the
@@ -33,10 +33,9 @@ the Qwen3.6-27B-FP8 snapshot (`T-REX-assets/checkpoints/Qwen3.6-27B-FP8`, downlo
 `llm.server.model_manifest` the [model manifest](../config/trex/qwen3_6_27b_fp8_model_manifest.json),
 and `llm.base_url` a free local port (`http://127.0.0.1:PORT/v1`). The serving GPU
 is not counted in the SU per GPU-hour denominator; report it separately.
-`qwen.fields.yaml` also sets three workers, one serving GPU and 12 hours. For a
-smaller run keep the GPU indices consecutive, for example `run.worker_gpus: ['0']`,
-`run.llm_gpu: '1'`, `llm.server.gpu: '1'` and `run.charged_worker_gpus: 1`. The first
-server start needs `nvcc` ([installation](installation.md#controller-and-serving-environment)).
+`qwen.fields.yaml` also sets 12 hours and four GPUs: GPU 0 serves the model and
+GPUs 1-3 are workers. `trex prepare --gpus N --max-wall-h H` overrides both; with
+`--gpus` the serving GPU must be `'0'`. The first server start needs `nvcc` ([installation](installation.md#controller-and-serving-environment)).
 
 ## Local Qwen4 (example default)
 
@@ -44,14 +43,15 @@ server start needs `nvcc` ([installation](installation.md#controller-and-serving
 `.venv-serving`, so it has its own serving environment; the controller and the Qwen3.6
 profiles are unchanged.
 
-1. Install the weights and the environment (rerun of `trex setup` is safe):
+1. Install the weights and the environment, from the T-REX checkout, before installing
+   the default-pool plugins ([README](../README.md#installation)):
 
    ```bash
-   trex setup --with-qwen4
+   uv run --locked --python 3.12.13 trex setup --asset-root "$ASSETS" --with-qwen4
    ```
 
    This downloads the snapshot at a fixed revision into
-   `T-REX-assets/checkpoints/Qwen4-35B-A3B-FP8` (about 61 GB, every file checked by
+   `T-REX-assets/checkpoints/Qwen4-35B-A3B-FP8` (about 60 GB, every file checked by
    SHA256) and creates `.venv-serving-qwen4` from
    [serving_qwen4_requirements.lock.txt](../config/trex/serving_qwen4_requirements.lock.txt):
    vLLM at commit `45efe472b59f4a474c84309c32c5d33ed7db78d4` (the vLLM commit wheel index),

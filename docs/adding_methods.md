@@ -381,10 +381,11 @@ git commit -m "Add example_generator plugin"
 Start from a copy of the CD45 example as in the
 [first run](first_run.md) (`$STUDY_DIR` with
 `CD45.pdb` and `installation.env` filled in) and make three
-edits.
+edits. `$CONFIG` is the campaign file you prepare (`campaign.qwen4.yaml` for Qwen4, `campaign.yaml` for Claude); edit that file.
 
-**`campaign.yaml`**: add the family to `run.enabled_families`
-(`structure_refilter` stays, so every design gets the canonical AF2 evaluation):
+**`$CONFIG`**: for this test, replace `run.enabled_families` with a small pool that
+includes the new family (`structure_refilter` stays, so every design gets the
+canonical AF2 evaluation):
 
 ```yaml
 run:
@@ -418,7 +419,11 @@ the bounds of `method.json` (field meanings:
 
 **`methods_runtime`**: a registry that selects any plugin must also name a
 `methods_runtime` file with the native runtime entries of the plugins that read one
-(see each plugin README). The toy reads none, so the file is empty:
+(see each plugin README). The toy pool has no such plugin, so the file is empty. To
+add a method to the default pool instead, append it to `run.enabled_families`, add its
+contract to `runtime_registry.full.json` and merge its runtime entry into the existing
+`$RUNTIME` with `jq -s '.[0] * .[1]'` (never an empty file, which would drop
+RFD4-Proteina and PXDesign):
 
 ```bash
 echo '{"methods": {}}' > "$STUDY_DIR/methods_runtime.json"
@@ -437,7 +442,7 @@ Then check and prepare as in the [first run](first_run.md), adding `--require-me
 fails if the method is not selected:
 
 ```bash
-trex prepare --config "$STUDY_DIR/campaign.yaml" \
+trex prepare --config "$CONFIG" \
   --runtime-registry "$STUDY_DIR/runtime_registry.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
   --run-id cd45-example-generator \

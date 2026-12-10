@@ -41,7 +41,9 @@ What a campaign can set, in `campaign.yaml`:
 | Worker GPUs and wall time (the denominator) | `run.worker_gpus`, `run.max_wall_hours` |
 | Methods the LLMs may use | `run.enabled_families` |
 
-What stays fixed: strict success comes only from the canonical AF2 evaluation; SU
+What stays fixed: strict success comes only from the AF2 evaluation in
+[definitions](definitions.md#canonical-af2-evaluation) (canonical AF2, or Complexa's own AF2
+check for Complexa designs); SU
 is the number of Foldseek clusters of strict successes
 ([definition](definitions.md#structurally-unique-successes-su)); the denominator is
 the allocated worker GPU-hours ([definition](definitions.md#gpu-hour-denominator)).
@@ -209,9 +211,10 @@ with its cited evidence.
 
 Start from a copy of the CD45 example prepared as in the
 [first run](first_run.md) (`$STUDY_DIR` with
-`CD45.pdb` and `installation.env` filled in).
+`CD45.pdb` and `installation.env` filled in, and `runtime_registry.full.json` built).
+`$CONFIG` is the campaign file you prepare (`campaign.qwen4.yaml` for Qwen4, `campaign.yaml` for Claude); edit that file.
 
-**1. Write the goal list** next to `campaign.yaml`:
+**1. Write the goal list** next to `$CONFIG`:
 
 ```bash
 cat > "$STUDY_DIR/goals.json" <<'JSON'
@@ -224,7 +227,7 @@ cat > "$STUDY_DIR/goals.json" <<'JSON'
 JSON
 ```
 
-**2. Select the goal variant**: append to `campaign.yaml`
+**2. Select the goal variant**: append to `$CONFIG`
 
 ```yaml
 variant:
@@ -241,11 +244,12 @@ if you switch back to `selected: su_only`.
 **4. Check and prepare.**
 
 ```bash
-trex campaign profile --config "$STUDY_DIR/campaign.yaml"
-trex prepare --config "$STUDY_DIR/campaign.yaml" \
-  --runtime-registry "$STUDY_DIR/runtime_registry.json" \
+trex campaign profile --config "$CONFIG"
+trex prepare --config "$CONFIG" \
+  --runtime-registry "$STUDY_DIR/runtime_registry.full.json" \
   --installation-profile "$STUDY_DIR/installation.env" \
   --run-id cd45-goals \
+  --require-method bindcraft2 --require-method rfd4_proteina --require-method pxdesign \
   --provider-max-attempts 500 --cpus-per-task 8 --mem-gb 64 \
   --account YOUR_SLURM_ACCOUNT --partition YOUR_GPU_PARTITION --gpu-type h100
 ```

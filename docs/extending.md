@@ -15,8 +15,8 @@ trex-backend init --package --family my_method \
 uv pip install --python "$(command -v python)" -e plugins/trex-my-method
 trex-backend list | grep my_method
 # add my_method to run.enabled_families and its execution contract to the runtime
-# registry; the registry must also reference a methods_runtime file
-# ({"methods": {}} if your plugin reads none)
+# registry; the registry must also reference a methods_runtime file: merge your
+# plugin's entry into the existing one (adding_methods.md), never replace it
 ```
 
 **Secondary goals.** The objective stays SU per worker GPU-hour; goals such as
@@ -25,7 +25,7 @@ affinity guide the LLMs without changing SU.
 and how to inspect what the LLMs receive:
 
 ```yaml
-# campaign.yaml (goals.json: [{"id": "human_affinity", "description": "..."}])
+# $CONFIG, the campaign file you prepare (goals.json: [{"id": "human_affinity", "description": "..."}])
 variant:
   selected: target_goals          # su_only runs the same study without goals
   target_goals:

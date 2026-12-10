@@ -142,12 +142,17 @@ cat > esmfold2_design.contract.json <<'EOF'
   "output_bound_semantics": {"kind": "qualified_exact_parameter_bound",
                              "parameter": "num_designs", "default": 1}}}}}
 EOF
-# Add the contract to the registry you prepare with (it must reference methods_runtime)
-jq -s '.[0] * .[1]' runtime_registry.full.json esmfold2_design.contract.json \
-  > runtime_registry.esmfold2.json
+# Merge the ESMFold2 runtime entry into the default-pool runtime file ($RUNTIME), then
+# add the contract and the merged runtime file to the registry you prepare with
+jq -s '.[0] * .[1]' "$RUNTIME" "$ESM_ROOT/methods_runtime.json" > methods_runtime.esmfold2.json
+jq -s --arg p "$PWD/methods_runtime.esmfold2.json" \
+  --arg s "$(sha256sum methods_runtime.esmfold2.json | cut -d' ' -f1)" \
+  '.[0] * .[1] | .methods_runtime = {path: $p, sha256: $s}' \
+  runtime_registry.full.json esmfold2_design.contract.json > runtime_registry.esmfold2.json
 ```
 
-Pass `--runtime-registry "$STUDY_DIR/runtime_registry.esmfold2.json"` to `trex prepare`.
+Pass `--runtime-registry "$STUDY_DIR/runtime_registry.esmfold2.json"` and
+`--require-method esmfold2_design` to `trex prepare`.
 
 ## Action parameters
 

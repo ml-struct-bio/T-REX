@@ -90,6 +90,10 @@ paired comparison holds the model fixed. `final_su.json` counts strict results p
 
 ## Decision models
 
+Local Qwen profiles (`qwen4_32k_nothink`, the README default, and the Qwen3.6 profiles) serve
+the model on `run.llm_gpu`, which is not in the GPU-hour denominator; the run records the
+content hash of the weights (`model.content_sha256`) from the model manifest.
+
 Claude profiles (`opus5_32k_medium`, `sonnet55_32k_medium`) use no local GPU
 (`run.llm_gpu: null`): all allocated GPUs are scientific workers. Claude Code
 exposes no temperature control; repeated calls sample provider defaults. Run

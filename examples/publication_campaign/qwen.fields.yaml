@@ -3,8 +3,8 @@
 # enabled_families) and replace the whole llm section with the one below.
 # Replace the paths and choose a port that is free on the compute node.
 run:
-  worker_gpus: ['0', '1', '2']
-  llm_gpu: '3'                   # serving GPU; not a worker and not in the SU/GPU-h denominator
+  worker_gpus: ['1', '2', '3']   # trex prepare --gpus N: GPU 0 serves, GPUs 1..N-1 are workers
+  llm_gpu: '0'                   # serving GPU; not a worker and not in the SU/GPU-h denominator
   charged_worker_gpus: 3         # must equal len(worker_gpus)
   max_wall_hours: 12
 llm:
@@ -14,7 +14,7 @@ llm:
     python: /path/to/T-REX/.venv-serving/bin/python
     model_path: /path/to/T-REX-assets/checkpoints/Qwen3.6-27B-FP8
     model_manifest: /path/to/T-REX/config/trex/qwen3_6_27b_fp8_model_manifest.json
-    gpu: '3'
+    gpu: '0'                     # --gpus requires the serving GPU to be '0'
     mtp: true
     max_model_len: 131072
     gpu_memory_utilization: 0.9

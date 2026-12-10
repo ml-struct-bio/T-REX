@@ -31,7 +31,7 @@ run:
 llm:
   profile: qwen4_32k_nothink
   base_url: http://127.0.0.1:28483/v1   # a port that is free on the compute node
-  server:                            # paths relative to this folder (T-REX-home layout)
+  server:                            # relative to this folder (T-REX-home layout); edit if yours differs
     python: ../../T-REX/.venv-serving-qwen4/bin/python
     model_path: ../../T-REX-assets/checkpoints/Qwen4-35B-A3B-FP8
     model_manifest: ../../T-REX/config/trex/qwen4_35b_a3b_fp8_model_manifest.json

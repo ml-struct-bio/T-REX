@@ -17,7 +17,8 @@ can count for SU. ProteinMPNN scores are diagnostics only.
 
 ProteinMPNN runs from the Complexa checkout (`community_models/ProteinMPNN`) with the
 Complexa Python, both set up by `trex setup`, which also links the vanilla and soluble
-weights from the asset bundle. Install the adapter in the controller environment:
+weights from the asset bundle. `trex setup` also installs this adapter in the controller
+environment; reinstall it only after editing it:
 
 ```bash
 uv pip install --python "$(command -v python)" -e plugins/trex-proteinmpnn

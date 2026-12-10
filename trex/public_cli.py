@@ -55,7 +55,7 @@ def add_public_parsers(subparsers: argparse._SubParsersAction) -> None:
     setup.add_argument(
         "--with-qwen4",
         action="store_true",
-        help="also install the Qwen4-35B-A3B-FP8 snapshot (about 61 GB) and its serving "
+        help="also install the Qwen4-35B-A3B-FP8 snapshot (about 60 GB) and its serving "
         "environment .venv-serving-qwen4 (only for the qwen4_32k_nothink profile)",
     )
     setup.add_argument(
