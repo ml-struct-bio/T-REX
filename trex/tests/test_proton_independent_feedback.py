@@ -62,7 +62,7 @@ def test_canonical_L_compact_row_points_to_exact_native_diagnostics(tmp_path):
     body = to_jsonable(native)
     ref = RecordRef("6c80c717-c426-4289-9001-38eb0371b47e", "result", "native", digest(body))
     state = {"obligations": {"L": {"source_ref": ref.to_dict(), "molecule_key": digest("fixture")}}}
-    adapter = SimpleNamespace(origin=ref.archive_id, archive=archive, ledger=SimpleNamespace(read=lambda: state),
+    adapter = SimpleNamespace(origin=ref.archive_id, archive=archive, ledger=SimpleNamespace(_read_view=lambda: state),
         _verified_evaluation=lambda *args: (digest("AF2 fixture"),
             {"plddt": .92, "i_pae": .2, "binder_scrmsd_ca": 1.}))
     L = ResultRecord("L", ["evaluation"], "target", "structure_refilter",

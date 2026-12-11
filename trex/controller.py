@@ -2621,7 +2621,7 @@ class _TrancheLoop:
 
     def _iteration(self):
         tranches = self.tranches
-        state = tranches.ledger.read()
+        state = tranches.ledger._read_view()
         # A detached worker whose settlement is pending (``unsettled``, e.g. an
         # advisory observation the barrier does not hold) holds the exit like a busy one.
         if ((tranches.config["mode"] == "fixed_qualification" or state.get("scientific_stop_requested"))
@@ -2821,7 +2821,7 @@ class _TrancheLoop:
             return
         # Admitted L, evaluator canaries and committed tau-calibration repeats
         # (dispatch_order priority 0) go before planning.
-        candidates_by_id = {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate)}
+        candidates_by_id = {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)}
         ready_eval = self.tranches.canonical_priority_ids(self.pending, candidates_by_id)
         if not ready_eval:
             return
@@ -2836,7 +2836,7 @@ class _TrancheLoop:
     def _dispatch_pending(self) -> None:
         if not self.pending or all(slot.busy for slot in self.pool):
             return
-        self._dispatch(self.pending, {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate)},
+        self._dispatch(self.pending, {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)},
                        "pending")
 
     def _dispatch_queued(self) -> None:

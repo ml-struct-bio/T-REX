@@ -114,3 +114,19 @@ def test_warm_view_stat_failure_remains_retryable(tmp_path, monkeypatch):
         with pytest.raises(StorageWriteError):
             ledger.scheduler_state()
     assert ledger.scheduler_state() == expected
+
+
+def test_ca_reference_memo_returns_private_copies_and_sees_rewrites(tmp_path, monkeypatch):
+    import trex.af2_observation as obs
+    from trex import file_memo
+    from trex.tests.fixtures.export_best_n import _complex_pdb
+    monkeypatch.setattr(file_memo, 'RACY_MARGIN_S', 0.0)
+    monkeypatch.setattr(obs, '_CA_REFERENCE_MEMO', {})
+    pdb = _complex_pdb(tmp_path / 'ref.pdb', {'A': 'GSA', 'B': 'MK'})
+    first, first_map = obs.ca_reference(pdb, 'A', 'B')
+    first[0, 0], first_map[0]['aa'] = 99.0, 'Z'
+    second, second_map = obs.ca_reference(pdb, 'A', 'B')
+    assert len(obs._CA_REFERENCE_MEMO) == 1
+    assert second[0, 0] == 1.0 and second_map[0]['aa'] == 'G'
+    _complex_pdb(pdb, {'A': 'GS', 'B': 'MK'})
+    assert len(obs.ca_reference(pdb, 'A', 'B')[1]) == 4

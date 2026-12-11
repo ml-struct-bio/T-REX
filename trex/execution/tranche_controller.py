@@ -1228,7 +1228,7 @@ class TrancheController:
             from ..success_criteria import canonical_metrics_valid
             if not canonical_metrics_valid(record.metrics) or any(abs(record.metrics[k]-v) > 1e-6 for k,v in expected.items()):
                 raise ValueError("Parsed row differs from its raw AF2 receipt")
-            obligation = self.ledger.read()["obligations"][oid]
+            obligation = self.ledger._read_view()["obligations"][oid]
             primary = obligation.get("canonical_primary", True)
             bins.update(evaluation_key=key, tranche_obligation_id=oid, canonical_primary=str(primary).lower(),
                         molecule_key=obligation["molecule_key"])
@@ -1374,7 +1374,7 @@ class TrancheController:
             return self.observe_generation(candidate, cumulative_gpu_h=cumulative_gpu_h, final=final)
         if not final:
             return
-        obs = self.ledger.read()["obligations"][oid]
+        obs = self.ledger._read_view()["obligations"][oid]
         attempt_index = candidate.config_delta["attempt"] - 1
         if attempt_index < 0 or attempt_index >= len(obs["attempts"]):
             raise ValueError("No admitted attempt matches this worker")

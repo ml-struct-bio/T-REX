@@ -5,13 +5,17 @@ metric-reference poses are separate. Arrays are loaded without pickle.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import os
+import time
 from pathlib import Path
 from typing import Mapping
 
 import numpy as np
 
+from . import file_memo
 from .file_memo import sha256 as cached_file_sha256
 from .success_criteria import AF2_PAE_NORM_MAX, canonical_metrics_valid, valid_metric
 
@@ -52,8 +56,28 @@ def tree_fingerprint(value: object) -> str:
     return json_sha256(encode(value))
 
 
+_CA_REFERENCE_MEMO: dict = {}  # bounded: a full table is cleared (as in ``file_memo``)
+
+
 def ca_reference(path: Path, target_chains: str, binder_chain: str):
-    """Read an explicit residue/CA correspondence, rejecting ambiguous atoms."""
+    """Read an explicit residue/CA correspondence, rejecting ambiguous atoms.
+
+    The parse is memoized by file identity under ``file_memo``'s rules (failures and
+    racily-new files are never stored); every caller gets private copies.
+    """
+    started, sig = time.time_ns(), file_memo.signature(path)
+    key = (os.fspath(path), sig, target_chains, binder_chain)
+    hit = _CA_REFERENCE_MEMO.get(key) if sig is not None else None
+    if hit is None:
+        hit = _ca_reference(path, target_chains, binder_chain)
+        if file_memo.signature(path) == sig and file_memo.settled(sig, started):
+            if len(_CA_REFERENCE_MEMO) >= 512:
+                _CA_REFERENCE_MEMO.clear()
+            _CA_REFERENCE_MEMO[key] = hit
+    return hit[0].copy(), copy.deepcopy(hit[1])
+
+
+def _ca_reference(path: Path, target_chains: str, binder_chain: str):
     from Bio.PDB import PDBParser
     from Bio.SeqUtils import seq1
     model = PDBParser(QUIET=True).get_structure("reference", str(path))[0]
