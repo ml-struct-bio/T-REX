@@ -1,0 +1,19 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "boltzgen",
+  "role": "generator",
+  "runtime_bucket_id": "rb_boltzgen_v1",
+  "cost_class": "extended",
+  "notes": "BoltzGen full pipeline (design, inverse folding, folding, analysis, filtering) with the upstream protein-anything protocol. num_designs is the number of intermediate designs; upstream filtering then returns its quality and diversity final set of 4 designs (--budget 4). Other settings are upstream defaults. PDB targets without SEQRES records and without identical chains; hotspots become binding residues. Native scores are diagnostic; canonical AF2 follow-up is required for SU.",
+  "setup": {},
+  "parameters": {
+    "num_designs": {"type": "integer", "min": 4, "max": 1000, "default": 16}
+  },
+  "work_budget": {"parameters": ["num_designs"], "cap": 1000},
+  "execution": {"hard_ceiling_seconds": 86400, "incremental_parse_interval_seconds": 60},
+  "advisory_scores": {"design_to_target_iptm": "increase", "min_design_to_target_pae": "decrease"},
+  "source_revision": "31d9d9b9c72245b4ed6fe8742d6fbf4e1a3552a0",
+  "target_support": {"min_chains": 1, "max_chains": 3, "conditioning": "structure", "hotspots": "optional", "forbidden_surfaces": false},
+  "length_range": [10, 250],
+  "evidence_kind": "native_diagnostic"
+}

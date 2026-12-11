@@ -68,8 +68,8 @@ def test_one_method_list_is_selection_not_capability_catalog(tmp_path):
     assert 'proteinmpnn_redesign' in loaded['methods']
     assert 'proteinmpnn_redesign' not in definition.methods
     from trex.methods.spec import UnknownMethodError
-    with pytest.raises(UnknownMethodError,match="unknown method family 'boltzgen'"):
-        changed(tmp_path,families=['boltzgen','structure_refilter'])
+    with pytest.raises(UnknownMethodError,match="unknown method family 'not_a_method'"):
+        changed(tmp_path,families=['not_a_method','structure_refilter'])
 
 
 def test_invalid_binding_rejected_and_current_launch_requires_budget(tmp_path):

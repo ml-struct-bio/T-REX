@@ -1,0 +1,20 @@
+{
+  "schema": "trex.native-method.v1",
+  "family": "bindcraft",
+  "role": "generator",
+  "runtime_bucket_id": "rb_bindcraft_v1",
+  "cost_class": "extended",
+  "notes": "BindCraft (v1) AF2 hallucination, ProteinMPNN redesign, AF2 refolding and Rosetta scoring with the upstream default settings (default_4stage_multimer advanced settings, default_filters). number_of_final_designs is upstream's stop rule: the run ends after that many designs pass the BindCraft filters. Every MPNN design that BindCraft scored (passed or failed its filters) is returned. Single-chain targets; hotspots are optional author tokens. Native scores are diagnostic; canonical AF2 follow-up is required for SU.",
+  "setup": {},
+  "parameters": {
+    "number_of_final_designs": {"type": "integer", "min": 1, "max": 100, "default": 4},
+    "advanced_settings": {"type": "enum", "values": ["default_4stage_multimer", "default_4stage_multimer_mpnn_hardtarget"], "default": "default_4stage_multimer"}
+  },
+  "work_budget": {"parameters": ["number_of_final_designs"], "cap": 100},
+  "execution": {"hard_ceiling_seconds": 604800, "incremental_parse_interval_seconds": 60},
+  "advisory_scores": {"Average_i_pTM": "increase", "Average_i_pAE": "decrease"},
+  "source_revision": "b971db42ba6e091afab63ccb30ae02215150a990",
+  "target_support": {"min_chains": 1, "max_chains": 1, "conditioning": "structure", "hotspots": "optional", "forbidden_surfaces": false},
+  "length_range": [25, 250],
+  "evidence_kind": "native_diagnostic"
+}

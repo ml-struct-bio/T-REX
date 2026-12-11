@@ -113,7 +113,7 @@ def test_launch_parameters_are_required_and_bounded():
 def test_registry_integrity_target_and_candidate_scope(tmp_path, definition):
     receipt = _write(tmp_path / 'm.json', {'x': 1})
     assert ce.load_registry(_registry(tmp_path, definition, methods={'complexa_beam': receipt}), definition)['methods']['complexa_beam'] == receipt
-    for (sections, match) in [({'methods': {'complexa_beam': {**receipt, 'sha256': '0' * 64}}}, 'SHA256 mismatch'), ({'methods': {'boltzgen': receipt}}, 'not campaign candidates'), ({'methods': {'complexa_beam': {**receipt, 'path': 'm.json'}}}, 'absolute'), ({'acceptance': {'smoke': receipt}}, 'Unknown acceptance'), ({'proton': {'solver': receipt}}, 'proton registry')]:
+    for (sections, match) in [({'methods': {'complexa_beam': {**receipt, 'sha256': '0' * 64}}}, 'SHA256 mismatch'), ({'methods': {'not_a_method': receipt}}, 'not campaign candidates'), ({'methods': {'complexa_beam': {**receipt, 'path': 'm.json'}}}, 'absolute'), ({'acceptance': {'smoke': receipt}}, 'Unknown acceptance'), ({'proton': {'solver': receipt}}, 'proton registry')]:
         with pytest.raises(ce.PrepareError, match=match):
             ce.load_registry(_registry(tmp_path, definition, **sections), definition)
     path = _registry(tmp_path, definition)

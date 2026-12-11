@@ -38,8 +38,9 @@ compute-efficient binder design workflows.
 
 - New design methods: BindCraft2, RFD4-Proteina and PXDesign are now in the default
   pool, alongside Proteina-Complexa and ProteinMPNN/SolubleMPNN redesign.
-  ESMFold2-design, RFdiffusion3, GuideFlip and Protenix are available as optional
-  plugins, and you can add your own method with `trex-backend init --package`.
+  ESMFold2-design, RFdiffusion3, GuideFlip, Protenix, BindCraft (v1) and BoltzGen are
+  available as optional plugins, and you can add your own method with
+  `trex-backend init --package`.
 - The LLM can be Claude (through Claude Code) or a local Qwen model.
 - The Supervisor LLM now decides directly which design jobs to start, extend or stop.
 - New commands to prepare a run (`trex prepare`) and check on it (`trex status`,

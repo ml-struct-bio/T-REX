@@ -16,6 +16,8 @@ RFD4-Proteina and PXDesign (also installed by `trex setup`); the
 | `esmfold2_r_multichain` (observation only) | `plugins/trex-esmfold2-r` | [ESMFold2-R](../plugins/trex-esmfold2-r/README.md) |
 | `rfdiffusion3` | `plugins/trex-rfdiffusion3` | [RFdiffusion3](../plugins/trex-rfdiffusion3/README.md) |
 | `guideflip` | `plugins/trex-guideflip` | [GuideFlip](../plugins/trex-guideflip/README.md) |
+| `bindcraft` | `plugins/trex-bindcraft` | [BindCraft (v1)](../plugins/trex-bindcraft/README.md) |
+| `boltzgen` | `plugins/trex-boltzgen` | [BoltzGen](../plugins/trex-boltzgen/README.md) |
 | `protenix_v2` (refilter) | `plugins/trex-protenix` | [Protenix](../plugins/trex-protenix/README.md) |
 
 ```bash
@@ -24,8 +26,6 @@ uv pip install --python "$(command -v python)" -e plugins/trex-bindcraft2
 
 Run it with the controller environment active and uv 0.11.1 on `PATH` (as in [`trex setup`](installation.md#what-trex-setup-does));
 `.venv-serving` has no `pip`.
-
-BindCraft v1 is not included; add it as a plugin ([adding methods](adding_methods.md)).
 
 Installing a plugin registers its Python adapter only. A plugin method also needs
 an execution contract, `methods.<family>.execution_contract`, in the runtime registry;

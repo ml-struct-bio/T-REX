@@ -4,8 +4,8 @@ T-REX generator plugin for [BindCraft2](https://github.com/PacesaLab/BindCraft2)
 registered as the family `bindcraft2`, part of the default method pool. Its native scores
 are diagnostic only: designs earn SU only through the canonical AF2 evaluation
 (`structure_refilter`). Pinned upstream: tag `v1.0.4`, commit
-`d502f19a187a1bc8c05e833ca9cbab7bc1934fe7`. BindCraft v1 is not included
-([adding methods](../../docs/adding_methods.md)).
+`d502f19a187a1bc8c05e833ca9cbab7bc1934fe7`. BindCraft v1 is the optional
+plugin [trex-bindcraft](../trex-bindcraft/README.md).
 
 ## Setup
 

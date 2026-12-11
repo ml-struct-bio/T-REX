@@ -149,18 +149,3 @@ def test_pending_counts_reach_both_roles_and_exact_frozen_row(ready_current_camp
     with pytest.raises((ValueError,TypeError)):
         _reconstruct(EvidenceSummary,{**to_jsonable(restored),'diagnostic_chain_backlog':{}})
     assert 'diagnostic_chain_backlog' not in {f.name for f in fields(EvidenceSummary)}
-
-
-def test_boltzgen_is_not_an_executable_or_authored_backend():
-    from trex.capability_registry import default_registry,compute_eval_budget,eval_budget_cap
-    from trex.methods.registry import MethodRegistry
-    from trex.execution.result_processing import OutputParserRegistry
-    from trex.campaign.models import BackendPaths
-    from trex.campaign.runtime.paths import RuntimePaths
-    assert default_registry().get('boltzgen') is None
-    registry=MethodRegistry.discover()
-    assert 'boltzgen' not in registry.specs and all(card.family!='boltzgen' for card in registry.cards)
-    assert compute_eval_budget('boltzgen',{})>eval_budget_cap('boltzgen')
-    assert 'boltzgen' not in {f.name for f in fields(OutputParserRegistry)}
-    for cls in (BackendPaths,RuntimePaths):
-        assert not any(f.name.startswith('boltzgen') for f in fields(cls))
