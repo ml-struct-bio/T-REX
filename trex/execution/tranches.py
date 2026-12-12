@@ -32,6 +32,7 @@ import functools
 import hashlib
 import json
 import math
+import operator
 import os
 import re
 import time
@@ -42,7 +43,8 @@ from typing import Callable
 from ..identity import RecordRef, archive_uuid, atomic_json, digest, exclusive_lock, require_digest, storage_write
 from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
 from .ledger_store import (ALL, JOURNAL_FILE, REUSE_CHECK_ENV, TRACE_ENV, _durable_write, _encode, _file_identity,
-                           read_folded, read_only, store_for)
+                           item_terms, keys_with, read_folded, read_only, savepoint, shared_members,
+                           sorted_values, store_for)
 
 PROFILE = "sequence_evaluation_batches"
 # The evaluation obligation is per launch; it is not a
@@ -87,9 +89,28 @@ IDLE_BACKFILL = "idle_backfill"
 FULL_LAUNCH = "full_launch"
 
 
-@_reads_only
+def _attempt_tokens(record) -> tuple:
+    return tuple(a["token"] for a in record["attempts"])
+
+
 def _token_used(state, token) -> bool:
-    return any(token == a["token"] for o in state["obligations"].values() for a in o["attempts"])
+    return bool(keys_with(state, "obligations", _attempt_tokens, token))
+
+
+def _request_key(obligation) -> tuple:
+    return (obligation["request_key"],)
+
+
+# Per-item terms of the budget sums (``ledger_store.item_terms``): the same terms the scans summed, in the
+# same member order, summed by the same built-in (``sum`` for a ``sum``, ``+`` in order for a loop), so the
+# results are the same bits. None marks an item a filtered scan skipped.
+_present = functools.partial(operator.is_not, None)
+_first, _second, _third = operator.itemgetter(0), operator.itemgetter(1), operator.itemgetter(2)
+
+
+def _fold(values, start):
+    """``start + v1 + v2 + ...`` in order (a ``+=`` loop)."""
+    return functools.reduce(operator.add, values, start)
 
 
 def consumed_attempts(obligation) -> int:
@@ -175,27 +196,28 @@ def _prepare_loaded(state: dict) -> None:
     if measured_reservation(state):
         # Earlier open rounds were priced at the latest settled rate. Pin that rate
         # before the next mutation changes the sample. Closed rounds have no open slots.
-        with read_only(state):
-            open_ids = [rid for rid, round_ in state["rounds"].items()
-                        if not round_["tranche_sealed"] and "attempt_reserve_gpu_h" not in round_]
-        for rid in open_ids:
+        for rid in keys_with(state, "rounds", _round_tags, "unpinned"):
             _set_round_reserve(state, state["rounds"][rid])
     _check_budget(state)
+
+
+def _round_tags(round_) -> tuple:
+    if round_["tranche_sealed"]:
+        return ()
+    return ("open",) if "attempt_reserve_gpu_h" in round_ else ("open", "unpinned")
 
 
 def _prepare_view(state: dict) -> dict:
     """``_prepare_loaded`` for a shared view: pinned rounds are copies, the shared ones stay as they are."""
     state = dict(state)
     if measured_reservation(state):
-        rounds = None
-        for rid, round_ in state["rounds"].items():
-            if not round_["tranche_sealed"] and "attempt_reserve_gpu_h" not in round_:
-                if rounds is None:
-                    rounds = state["rounds"] = dict(state["rounds"])
-                rounds[rid] = dict(round_)
-        for round_ in (rounds or {}).values():
-            if not round_["tranche_sealed"] and "attempt_reserve_gpu_h" not in round_:
-                _set_round_reserve(state, round_)
+        unpinned = keys_with(state, "rounds", _round_tags, "unpinned")
+        if unpinned:
+            rounds = state["rounds"] = dict(state["rounds"])
+            for rid in unpinned:
+                rounds[rid] = dict(rounds[rid])
+            for rid in unpinned:
+                _set_round_reserve(state, rounds[rid])
     _check_budget(state)
     return state
 
@@ -451,9 +473,14 @@ def measured_reservation(state) -> bool:
     return state.get("L_reservation") == "measured"
 
 
+def _finished_core_costs(obligation) -> tuple:
+    if obligation.get("cost_lane", "core") != "core":
+        return ()
+    return tuple(a["charged_gpu_h"] for a in obligation["attempts"] if a.get("finish_sha256") is not None)
+
+
 def _measured_attempt_costs(state) -> list[float]:
-    return sorted(a["charged_gpu_h"] for o in state["obligations"].values() if o.get("cost_lane", "core") == "core"
-                  for a in o["attempts"] if a.get("finish_sha256") is not None)
+    return sorted_values(state, "obligations", _finished_core_costs)
 
 
 def L_attempt_reserve(state, lane="core") -> float:
@@ -487,17 +514,28 @@ def _set_round_reserve(state, round_):
 
 def unfilled_round_reserve(state, round_):
     """GPU-hours held for sequence slots that can still receive their first evaluation."""
+    return _unfilled(round_, state["L_cap_gpu_h"])
+
+
+def _unfilled(round_, cap):
     if round_["tranche_sealed"]:
         return 0.
     slots = max(0, round_["quota"] - len(round_["admitted"]))
-    return slots * MAX_ATTEMPTS * round_.get("attempt_reserve_gpu_h", state["L_cap_gpu_h"])
+    return slots * MAX_ATTEMPTS * round_.get("attempt_reserve_gpu_h", cap)
+
+
+def _native_reserve(batch):
+    return None if batch["batch_sealed"] else max(0., batch["cap_gpu_h"] - batch["charged_gpu_h"])
+
+
+def _reserved_gpu_h(record):
+    return record["reserved_gpu_h"]
 
 
 def _reserved(state):
-    native = sum(max(0., x["cap_gpu_h"] - x["charged_gpu_h"])
-                 for x in state["batches"].values() if not x["batch_sealed"])
-    unfilled = sum(unfilled_round_reserve(state, r) for r in state["rounds"].values())
-    evaluations = sum(o["reserved_gpu_h"] for o in state["obligations"].values())
+    native = sum(filter(_present, item_terms(state, "batches", _native_reserve)))
+    unfilled = sum(item_terms(state, "rounds", _unfilled, state["L_cap_gpu_h"])) if state["rounds"] else 0
+    evaluations = sum(item_terms(state, "obligations", _reserved_gpu_h))
     # An open (reserved, not yet settled) pH auxiliary job such as Stage A
     # center preparation is a commitment, like an unsealed native lease.
     auxiliary = sum(x["gpu_h"] for x in state.get("ph_auxiliary_costs", {}).values() if x.get("status") == "reserved")
@@ -544,26 +582,16 @@ def _overrun_excess(state) -> dict:
     committed, so the commitment invariant excludes it while new commitments
     are checked against the real spend (``_check_budget``)."""
     L = state["L_cap_gpu_h"]
-    gpu = ph_gpu = ph_cpu = 0.
-    for batch in state["batches"].values():
-        over = max(0., batch["charged_gpu_h"] - batch["cap_gpu_h"])
-        gpu += over
-        if 'cpu_cap_core_h' in batch:
-            ph_gpu += over
-            ph_cpu += max(0., batch.get("charged_cpu_core_h", 0.) - batch.get("cpu_cap_core_h", float("inf")))
-    ph_evaluation = 0.
-    for obs in state["obligations"].values():
-        reserve = _obligation_attempt_reserve(state, obs)
-        over = sum(max(0., a["charged_gpu_h"] - reserve) for a in obs["attempts"])
-        gpu += over
-        if obs.get("cost_lane") == "ph":
-            ph_evaluation += over
-    from ..observations.ledger import records
-    for obs in records(state).values():
-        over = sum(max(0., a["charged_gpu_h"] - obs["attempt_cap_gpu_h"]) for a in obs["attempts"])
-        gpu += over
-        if obs.get("cost_lane") == "ph":
-            ph_evaluation += over
+    batches = item_terms(state, "batches", _batch_excess)
+    gpu = _fold(map(_first, batches), 0.)
+    ph_gpu = _fold(filter(_present, map(_second, batches)), 0.)
+    ph_cpu = _fold(filter(_present, map(_third, batches)), 0.)
+    from ..observations.ledger import KEY
+    obligations = item_terms(state, "obligations", _obligation_excess, L)
+    observations = item_terms(state, KEY, _observation_excess, optional=True)
+    gpu = _fold(map(_first, observations), _fold(map(_first, obligations), gpu))
+    ph_evaluation = _fold(filter(_present, map(_second, observations)),
+                          _fold(filter(_present, map(_second, obligations)), 0.))
     # L/observation CPU is allocated per GPU-hour at the frozen L thread count (_ph_usage).
     ph_gpu += ph_evaluation
     ph_cpu += ph_evaluation * state.get("ph_L_cpu_threads", 0)
@@ -582,6 +610,34 @@ def _overrun_excess(state) -> dict:
     return {"gpu_h": gpu, "ph_gpu_h": ph_gpu, "ph_cpu_core_h": ph_cpu}
 
 
+def _batch_excess(batch):
+    over = max(0., batch["charged_gpu_h"] - batch["cap_gpu_h"])
+    if 'cpu_cap_core_h' not in batch:
+        return over, None, None
+    return over, over, max(0., batch.get("charged_cpu_core_h", 0.) - batch.get("cpu_cap_core_h", float("inf")))
+
+
+def _obligation_excess(obs, cap):
+    reserve = obs.get("attempt_reserve_gpu_h", cap)  # _obligation_attempt_reserve
+    over = sum(max(0., a["charged_gpu_h"] - reserve) for a in obs["attempts"])
+    return over, (over if obs.get("cost_lane") == "ph" else None)
+
+
+def _observation_excess(obs):
+    over = sum(max(0., a["charged_gpu_h"] - obs["attempt_cap_gpu_h"]) for a in obs["attempts"])
+    return over, (over if obs.get("cost_lane") == "ph" else None)
+
+
+def _ph_reserved(record):
+    return record["reserved_gpu_h"] if record.get("cost_lane") == "ph" else None
+
+
+def _ph_spent_plus_reserved(record):
+    if record.get("cost_lane") != "ph":
+        return None
+    return record["reserved_gpu_h"] + sum(a["charged_gpu_h"] for a in record["attempts"])
+
+
 def shared_goal_budget(limits):
     """Explicit shared campaign budget; otherwise the frozen pilot semantics (protected pH reservation) apply."""
     return (limits or {}).get("scope") == "campaign"
@@ -595,6 +651,7 @@ def _protected(state, usage=None):
     return max(0., ph["gpu_h"] - usage["gpu_h"])
 
 
+@_reads_only
 def _ph_commitment(state) -> dict:
     """pH-lane reservations not yet settled (the part a new commitment can grow)."""
     if not state.get("ph_limits"):
@@ -607,8 +664,9 @@ def _ph_commitment(state) -> dict:
                    * state["L_cap_gpu_h"] * MAX_ATTEMPTS
                    for b in state["batches"].values() if 'cpu_cap_core_h' in b
                    for rid in b["round_ids"] if not state["rounds"][rid]["tranche_sealed"])
-    evaluation = sum(o["reserved_gpu_h"] for o in state["obligations"].values() if o.get("cost_lane") == "ph")
-    evaluation += sum(o["reserved_gpu_h"] for o in _ph_observations(state))
+    from ..observations.ledger import KEY
+    evaluation = sum(filter(_present, item_terms(state, "obligations", _ph_reserved)))
+    evaluation += sum(filter(_present, item_terms(state, KEY, _ph_reserved, optional=True)))
     # Admitting a committed calibration repeat moves its amount from pending to an
     # observation reservation, so the admission is never a *new* pH commitment.
     evaluation += _calibration_pending(state)
@@ -682,19 +740,23 @@ def _readmit_administrative_retry(state, locate, *, retry_gpu_h: float, transact
     ``_mutate`` would roll back the measured charge). True: the reservation is restored on ``state``,
     together with the pH yield if one was needed. False: nothing is reserved. The charge
     stays recorded either way; ``locate(state)`` returns the record being retried.
+
+    The trial is a savepoint (``ledger_store.savepoint``): on the ledger state it changes the records in
+    place and puts back only what it touched when refused. Callers read the retried record again through
+    ``locate`` after True; after False the state, and every item object a caller holds, is as before.
     """
     settled = _budget_view(state)
-    trial = copy.deepcopy(state)
-    locate(trial)["reserved_gpu_h"] += retry_gpu_h
-    try:
-        _check_budget(trial, settled)
-    except ValueError as exc:
-        if TrancheLedger._yield_ph_to_core(trial, settled, transaction=transaction, refusal=str(exc)) is None:
-            return False
-    state.clear()
-    state.update(trial)
+    with savepoint(state) as (trial, undo):
+        locate(trial)["reserved_gpu_h"] += retry_gpu_h
+        try:
+            _check_budget(trial, settled)
+        except ValueError as exc:
+            if TrancheLedger._yield_ph_to_core(trial, settled, transaction=transaction, refusal=str(exc)) is None:
+                undo()
+                return False
     return True
 
+@_reads_only
 def _ph_usage(state):
     """Committed + spent, counting a shared L only in its original owning lane."""
     batches = [b for b in state["batches"].values() if 'cpu_cap_core_h' in b]
@@ -703,13 +765,11 @@ def _ph_usage(state):
     unfilled = sum(max(0, state["rounds"][rid]["quota"] - len(state["rounds"][rid]["admitted"]))
                    * state["L_cap_gpu_h"] * MAX_ATTEMPTS for b in batches for rid in b["round_ids"]
                    if not state["rounds"][rid]["tranche_sealed"])
-    observations = [o for o in state["obligations"].values() if o.get("cost_lane") == "ph"]
-    evaluation = sum(o["reserved_gpu_h"] + sum(a["charged_gpu_h"] for a in o["attempts"])
-                     for o in observations)
+    from ..observations.ledger import KEY
+    evaluation = sum(filter(_present, item_terms(state, "obligations", _ph_spent_plus_reserved)))
     # Advisory observations of pH-lane molecules and controller
     # calibration observations are pH-lane work: reservation + charges.
-    evaluation += sum(o["reserved_gpu_h"] + sum(a["charged_gpu_h"] for a in o["attempts"])
-                      for o in _ph_observations(state))
+    evaluation += sum(filter(_present, item_terms(state, KEY, _ph_spent_plus_reserved, optional=True)))
     cpu = sum(b.get("charged_cpu_core_h", 0.) if b["batch_sealed"]
               else max(b.get("charged_cpu_core_h", 0.), b["cpu_cap_core_h"]) for b in batches)
     # Calibration repeats committed by reserved blocks but not yet admitted;
@@ -795,6 +855,54 @@ def _violation_summary(state) -> str | None:
         return None
     store = state["lease_overruns"]
     return "lease_overrun_unacknowledged: " + "; ".join(store[k]["reason"] for k in pending[:4])
+
+
+def _obligation_tags(obligation) -> tuple:
+    status = obligation["status"]
+    tags = ("status", status),
+    if status in ACTIVE_OBLIGATION_STATUSES:
+        tags += "active",
+    elif status == "incomplete" and not obligation["quarantined"]:
+        tags += "unquarantined_incomplete",
+    return tags
+
+
+#: (batch id, tracked?) -> (tranche size, [the batch, its rounds, its obligations], evidence). Kept only for
+#: a store's state or its current view: a view never changes an object (a commit makes new ones), and the
+#: state changes one in place only in a mutation, which marks it as touched.
+_EVIDENCE = {}
+_EVIDENCE_MEMBERS = ("batches", "rounds", "obligations")
+
+
+def _evidence(state, batch_id) -> dict:
+    """``_launch_evidence_scan``, kept per launch while the objects it reads stay the same."""
+    def scan():
+        with read_only(state):
+            return TrancheLedger._launch_evidence_scan(state, batch_id)
+    if not shared_members(state, _EVIDENCE_MEMBERS):
+        return scan()
+    batches, rounds, obligations = (dict.__getitem__(state, name) for name in _EVIDENCE_MEMBERS)
+    batch = dict.__getitem__(batches, batch_id)
+    t = getattr(state, "_t", None)
+    if t is not None:
+        touched = t.touched
+        if (any(touched.get(name) is ALL or name in t.replaced or name in t.orders for name in _EVIDENCE_MEMBERS)
+                or batch_id in touched.get("batches", ())
+                or not touched.get("rounds", set()).isdisjoint(batch["round_ids"])
+                or not touched.get("obligations", set()).isdisjoint(batch["observation_ids"])):
+            return scan()
+    size = dict.get(state, "evaluation_tranche_size", TRANCHE_SIZE)
+    deps = [batch, *[dict.get(rounds, rid) for rid in batch["round_ids"]],
+            *[dict.get(obligations, oid) for oid in batch["observation_ids"]]]
+    key = (batch_id, t is not None)
+    kept = _EVIDENCE.get(key)
+    if kept is not None and kept[0] == size and len(kept[1]) == len(deps) and all(map(operator.is_, kept[1], deps)):
+        if os.environ.get(REUSE_CHECK_ENV) and scan() != kept[2]:
+            raise AssertionError("kept launch evidence differs from the full scan")
+        return kept[2]
+    evidence = scan()
+    _EVIDENCE[key] = (size, deps, evidence)
+    return evidence
 
 
 class TrancheLedger:
@@ -1778,7 +1886,8 @@ class TrancheLedger:
         if paired:
             if row.get("design_key") not in batch["paired_design_keys"]:
                 raise ValueError("Unexpected endpoint outside reserved paired block")
-            exact = [o for o in state["obligations"].values() if o["request_key"] == row["request_key"]]
+            exact = [state["obligations"][oid]
+                     for oid in keys_with(state, "obligations", _request_key, row["request_key"])]
             if exact:
                 if len(exact) != 1 or exact[0]["molecule_key"] != molecule:
                     raise ValueError("Ambiguous paired evaluation identity")
@@ -2019,7 +2128,7 @@ class TrancheLedger:
         if row is None:
             raise TailRejected("unknown_subject", "Deferred row is no longer a final of this batch")
         if (row["selection"] != "not_selected" or row["molecule_key"] in state["claims"]
-                or any(o["request_key"] == row["request_key"] for o in state["obligations"].values())):
+                or keys_with(state, "obligations", _request_key, row["request_key"])):
             return None
         rid = TrancheLedger._new_round(state, batch_id, request["request_id"], 1)
         TrancheLedger._admit(state, batch, state["rounds"][rid], row)
@@ -2514,11 +2623,13 @@ class TrancheLedger:
     @staticmethod
     def _queue_state(state, now=None):
         """Ready/running/held L. The summary is state-only; an age needs an explicit clock."""
-        ready = [o for o in state["obligations"].values() if o["status"] == "queued"]
+        obligations = state["obligations"]
+        ready = [dict.__getitem__(obligations, oid)
+                 for oid in keys_with(state, "obligations", _obligation_tags, ("status", "queued"))]
         queued = [o["queued_at"] for o in ready if o.get("queued_at") is not None]
         out = {"ready": len(ready),
-               "running": sum(o["status"] == "running" for o in state["obligations"].values()),
-               "held": sum(o["status"] == "held" for o in state["obligations"].values()),
+               "running": len(keys_with(state, "obligations", _obligation_tags, ("status", "running"))),
+               "held": len(keys_with(state, "obligations", _obligation_tags, ("status", "held"))),
                "oldest_ready_queued_at": min(queued) if queued else None,
                "ready_without_queue_time": len(ready) - len(queued)}
         if now is not None:
@@ -2545,17 +2656,16 @@ class TrancheLedger:
         but they never stop campaign-wide planning: a worker becoming free is a
         planning trigger and a launch running on another worker must not block it.
         """
-        open_rounds = [rid for rid, r in state["rounds"].items() if not r["tranche_sealed"]]
-        active = [oid for oid, o in state["obligations"].items() if o["status"] in ACTIVE_OBLIGATION_STATUSES]
-        incomplete = [oid for oid, o in state["obligations"].items()
-                      if o["status"] == "incomplete" and not o["quarantined"]]
+        open_rounds = keys_with(state, "rounds", _round_tags, "open")
+        active = keys_with(state, "obligations", _obligation_tags, "active")
+        incomplete = keys_with(state, "obligations", _obligation_tags, "unquarantined_incomplete")
         blocking = _blocking_observations(state)
         overruns = blocking_overruns(state)
         # A launch whose finals were all claimed by other launches owns no obligation: it
         # awaits nothing (and has no evidence of its own).
         awaiting = [bid for bid in state["batches"]
                     if (lambda e: not e["evidence_ready"] and e["evidence_status"] != ALL_CLAIMED)(
-                        TrancheLedger._launch_evidence(state, bid))]
+                        _evidence(state, bid))]
         return {"blocks_planning": bool(incomplete or blocking or overruns
                                          or state["evaluator_health"] != "healthy"),
                 "barrier_scope": BARRIER_SCOPE,
@@ -2570,6 +2680,12 @@ class TrancheLedger:
 
     @staticmethod
     def _launch_evidence(state, batch_id) -> dict:
+        evidence = _evidence(state, batch_id)
+        return {**evidence, "outstanding_obligation_ids": list(evidence["outstanding_obligation_ids"]),
+                "shared_outstanding_owner_batch_ids": list(evidence["shared_outstanding_owner_batch_ids"])}
+
+    @staticmethod
+    def _launch_evidence_scan(state, batch_id) -> dict:
         """One launch's evaluation obligation and whether its rows are evidence.
 
         The obligation is per launch: when a generation launch finishes on a

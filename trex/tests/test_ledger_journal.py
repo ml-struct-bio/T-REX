@@ -1,5 +1,7 @@
 """The sequence-tranche ledger as snapshot + journal (trex.execution.ledger_store): crash windows,
-other-process commits, the storage-version upgrade, rollback and the shared views."""
+other-process commits, the storage-version upgrade, rollback, the shared views, the kept per-item
+derived values and the trial savepoint."""
+import copy
 import json
 import os
 import subprocess
@@ -9,9 +11,10 @@ from pathlib import Path
 import pytest
 
 import trex
-from trex.execution.ledger_store import JOURNAL_FILE, Store, read_only
-from trex.execution.tranches import TrancheLedger, _encode, load_state
-from trex.tests.fixtures.sequence_tranches import make_ledger, reserve
+from trex.execution.ledger_store import JOURNAL_FILE, REUSE_CHECK_ENV, Store, read_only
+from trex.execution.tranches import (TrancheLedger, _budget_view, _encode, _measured_attempt_costs,
+                                     _readmit_administrative_retry, _token_used, load_state)
+from trex.tests.fixtures.sequence_tranches import complete, make_ledger, reserve, row
 
 
 def _process(ledger):
@@ -121,3 +124,58 @@ def test_a_handed_out_view_never_changes_and_unchanged_members_are_shared(tmp_pa
     assert _encode(view) == text and view["batches"]["g"]["cap_gpu_h"] == .1
     assert newer["batches"]["g"]["cap_gpu_h"] == .2 and newer["claims"] is view["claims"]
     assert newer == ledger.read()
+
+
+def _derived_results(state):
+    """What the kept per-item values feed (aggregates, indexes, barrier), as text."""
+    oid = sorted(state["obligations"])[0]
+    return repr([_budget_view(state), _measured_attempt_costs(state), TrancheLedger._barrier(state),
+                 TrancheLedger._queue_state(state), _token_used(state, f"token:{oid}"), _token_used(state, "none"),
+                 [TrancheLedger._launch_evidence(state, bid) for bid in state["batches"]]])
+
+
+def test_kept_terms_and_indexes_equal_the_full_scans(tmp_path, monkeypatch):
+    monkeypatch.delenv(REUSE_CHECK_ENV, raising=False)  # compared here against plain copies (full scans)
+    ledger = make_ledger(tmp_path)
+    reserve(ledger)
+    reserve(ledger, "h")
+    ledger.offer("g", rows=[row(ledger, n) for n in range(4)])
+    complete(ledger, sorted(ledger.read()["obligations"])[1])
+    seen = []
+
+    def inflight(state):
+        seen.append(_derived_results(state) == _derived_results(copy.deepcopy(state)))
+        oid = sorted(state["obligations"])[0]
+        state["obligations"][oid]["attempts"].append({"token": "new", "status": "claimed", "charged_gpu_h": 0.,
+                                                      "process": None})
+        state["obligations"]["0" * 64] = {**state["obligations"][oid], "obligation_id": "0" * 64,
+                                         "request_key": "1" * 64, "reserved_gpu_h": .5, "attempts": []}
+        seen.append(_derived_results(state) == _derived_results(copy.deepcopy(state)))
+        raise ValueError("rolled back")
+    with pytest.raises(ValueError, match="rolled back"):
+        ledger._mutate("bench", {}, inflight)
+    ledger.offer("h", rows=[row(ledger, n, local_id=f"h{n}") for n in range(10, 13)])
+    view = ledger._read_view()
+    assert ledger.store.entries and seen == [True, True]
+    assert _derived_results(view) == _derived_results(copy.deepcopy(view)) == _derived_results(ledger.read())
+
+
+def test_a_savepoint_trial_equals_the_deep_copy_trial(tmp_path):
+    ledger = make_ledger(tmp_path)
+    reserve(ledger)
+    ledger.offer("g", rows=[row(ledger, n) for n in range(2)])
+    oid = sorted(ledger.read()["obligations"])[0]
+    outcomes = []
+    for retry in (.01, 1e6):  # fits; refused by the ceiling
+        def trial(state, retry=retry):
+            plain, held = copy.deepcopy(state), state["obligations"][oid]
+            locate = lambda s: s["obligations"][oid]  # noqa: E731
+            fits = _readmit_administrative_retry(state, locate, retry_gpu_h=retry, transaction="t")
+            assert fits == _readmit_administrative_retry(plain, locate, retry_gpu_h=retry, transaction="t")
+            with read_only(state):
+                assert _encode(state) == _encode(plain) and state["obligations"][oid] is held
+            outcomes.append(fits)
+            raise ValueError("rolled back")
+        with pytest.raises(ValueError, match="rolled back"):
+            ledger._mutate("bench", {}, trial)
+    assert outcomes == [True, False]

@@ -14,9 +14,12 @@ Lock order: the ledger flock first, then ``Store.lock``.
 """
 from __future__ import annotations
 
+import bisect
 import copy
+import itertools
 import json
 import logging
+import math
 import os
 import tempfile
 import threading
@@ -35,9 +38,9 @@ ALL = type("All", (), {"__repr__": lambda self: "ALL"})()  # every key of a memb
 _MISSING = object()
 
 
-def _encode(value) -> str:
-    """Canonical compact JSON; sha256 of these bytes equals identity.digest(value)."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+#: Canonical compact JSON; sha256 of these bytes equals identity.digest(value). (``json.dumps`` with these
+#: arguments builds this encoder on every call.)
+_encode = json.JSONEncoder(sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode
 
 
 def _file_identity(st) -> tuple:
@@ -93,16 +96,18 @@ def _header(base: int) -> str:
 # ---------------------------------------------------------------------------
 
 class _Tracker:
-    __slots__ = ("ro", "touched", "replaced", "saved", "order", "orders", "marks")
+    __slots__ = ("ro", "touched", "replaced", "saved", "order", "orders", "marks", "store", "sp")
 
     def __init__(self):
-        self.ro = 0
+        self.ro, self.store, self.sp = 0, None, None
         self.reset()
 
     def reset(self):
         self.touched, self.replaced, self.saved, self.order, self.orders, self.marks = {}, set(), {}, None, {}, []
 
     def mark(self, name, key):
+        if self.sp is not None:
+            self.sp.save(name, key)
         keys = self.touched.get(name)
         if keys is ALL:
             return
@@ -166,10 +171,10 @@ class _Member(dict):
         return dict.pop(self, key, *default)
 
     def popitem(self):
+        if dict.__len__(self):
+            self._t.mark(self._n, next(dict.__reversed__(self)))
         self._save_order()
-        key, value = dict.popitem(self)
-        self._t.mark(self._n, key)
-        return key, value
+        return dict.popitem(self)
 
     def update(self, *args, **kwargs):
         other = dict(*args, **kwargs)
@@ -229,6 +234,8 @@ class _Root(dict):
 
     def _replace(self, name):
         t = self._t
+        if t.sp is not None:
+            t.sp.save_root(name)
         if name not in t.saved:
             if t.order is None:
                 t.order = list(dict.keys(self))
@@ -287,6 +294,103 @@ class _Root(dict):
         return out
 
 
+class _Savepoint:
+    """What a trial change of the tracked state touches, copied when first touched (``savepoint``)."""
+
+    def __init__(self, state):
+        self.state, self.items, self.roots, self.orders, self.whole = state, {}, {}, {}, set()
+        self.root_order, self.active = list(dict.keys(state)), True
+
+    def save(self, name, key):
+        value = dict.get(self.state, name, _MISSING)
+        if type(value) is not _Member:
+            if name not in self.roots:
+                self.roots[name] = value if value is _MISSING else copy.deepcopy(value)
+            return
+        if name in self.whole:
+            return
+        if name not in self.orders:
+            self.orders[name] = list(dict.keys(value))
+        for k in (dict.keys(value) if key is ALL else (key,)):
+            if (name, k) not in self.items:
+                item = dict.get(value, k, _MISSING)
+                self.items[name, k] = item if item is _MISSING else copy.deepcopy(item)
+
+    def save_root(self, name):
+        """Before ``name`` is replaced: a member is put back as the object it is (its touched items are
+        saved separately); any other value as a copy."""
+        if name not in self.roots:
+            value = dict.get(self.state, name, _MISSING)
+            self.roots[name] = value if value is _MISSING or type(value) is _Member else copy.deepcopy(value)
+            if type(value) is _Member:
+                self.whole.add(name)
+
+    def undo(self):
+        """Put back what the trial changed, in place: a dict or list item keeps its identity."""
+        if not self.active:
+            return
+        self.active = False
+        state = self.state
+        state._t.sp = None
+        for name, value in self.roots.items():
+            if value is _MISSING:
+                dict.pop(state, name, None)
+            else:
+                dict.__setitem__(state, name, value)
+        _reorder(state, self.root_order)
+        for (name, key), saved in self.items.items():
+            member = dict.get(state, name)
+            if member is None:
+                continue
+            current = dict.get(member, key, _MISSING)
+            if saved is _MISSING:
+                dict.pop(member, key, None)
+            elif type(current) is dict and type(saved) is dict:
+                current.clear()
+                current.update(saved)
+            elif type(current) is list and type(saved) is list:
+                current[:] = saved
+            else:
+                dict.__setitem__(member, key, saved)
+        for name, order in self.orders.items():
+            _reorder(dict.__getitem__(state, name), order)
+
+
+def _reorder(mapping, order):
+    if list(dict.keys(mapping)) != order:
+        items = [(key, dict.__getitem__(mapping, key)) for key in order]
+        dict.clear(mapping)
+        dict.update(mapping, items)
+
+
+@contextmanager
+def savepoint(state):
+    """A trial change of ``state``: yields ``(trial, undo)``.
+
+    For a store's tracked state, ``trial`` is ``state`` itself: what the trial touches is copied when first
+    touched, and ``undo()`` (also run when the block raises) puts it back in place, so an item object a
+    caller holds stays the state's item. For any other dict, ``trial`` is a deep copy that replaces the
+    contents of ``state`` when the block ends without ``undo()``."""
+    t = getattr(state, "_t", None)
+    if t is None:
+        trial, undone = copy.deepcopy(state), []
+        yield trial, lambda: undone.append(True)
+        if not undone:
+            state.clear()
+            state.update(trial)
+        return
+    if t.sp is not None:
+        raise RuntimeError("nested ledger savepoint")
+    sp = t.sp = _Savepoint(state)
+    try:
+        yield state, sp.undo
+    except BaseException:
+        sp.undo()
+        raise
+    finally:
+        t.sp = None
+
+
 @contextmanager
 def read_only(state):
     """Reads of a tracked state inside this block mark nothing (writes still do)."""
@@ -299,6 +403,192 @@ def read_only(state):
         yield
     finally:
         t.ro -= 1
+
+
+# ---------------------------------------------------------------------------
+# Per-item derived values: aggregate terms and indexes (results equal the full scans)
+# ---------------------------------------------------------------------------
+
+def _plain(value) -> bool:
+    """A float whose position among equal values cannot change a sort result (not -0.0)."""
+    return type(value) is float and (value != 0. or math.copysign(1., value) > 0)
+
+
+class _Derived:
+    """``fn(item, *params)`` of every item of one member of the committed state, in member order (the
+    sorted key order every committed member has, as in a parsed snapshot). ``kind`` "index" also
+    keeps value -> keys of the items whose value tuple holds it; "sorted" the sorted values of all tuples."""
+    __slots__ = ("kind", "keys", "vals", "index", "values", "special")
+
+    def __init__(self, kind, member, fn, params):
+        self.kind, self.keys = kind, list(dict.keys(member))
+        if self.keys != sorted(self.keys):
+            raise ValueError("member not in sorted key order")
+        self.vals = [fn(item, *params) for item in dict.values(member)]
+        self.index, self.values, self.special = {}, [], 0
+        for key, val in zip(self.keys, self.vals):
+            self._add(key, val, build=True)
+        if kind == "sorted":
+            self.values.sort()
+
+    def _add(self, key, val, build=False):
+        if self.kind == "index":
+            for v in set(val):
+                keys = self.index.setdefault(v, [])
+                keys.append(key) if build else bisect.insort(keys, key)
+        elif self.kind == "sorted":
+            for v in val:
+                if not _plain(v):
+                    self.special += 1
+                elif build:
+                    self.values.append(v)
+                else:
+                    bisect.insort(self.values, v)
+
+    def _remove(self, key, val):
+        if self.kind == "index":
+            for v in set(val):
+                keys = self.index[v]
+                del keys[bisect.bisect_left(keys, key)]
+                if not keys:
+                    del self.index[v]
+        elif self.kind == "sorted":
+            for v in val:
+                if _plain(v):
+                    del self.values[bisect.bisect_left(self.values, v)]
+                else:
+                    self.special -= 1
+
+    def _find(self, key):
+        i = bisect.bisect_left(self.keys, key)
+        return i, i < len(self.keys) and self.keys[i] == key
+
+    def update(self, member, key, fn, params):
+        """Follow one committed change of ``key``."""
+        i, present = self._find(key)
+        if present:
+            self._remove(key, self.vals[i])
+        if dict.__contains__(member, key):
+            val = fn(dict.__getitem__(member, key), *params)
+            if present:
+                self.vals[i] = val
+            else:
+                self.keys.insert(i, key)
+                self.vals.insert(i, val)
+            self._add(key, val)
+        elif present:
+            del self.keys[i], self.vals[i]
+
+    def overlay(self, member, touched, fn, params):
+        """The running mutation's changes: ([(position, key, value)] of touched committed items,
+        [(key, value)] of the items it added, in member order); None unless the member is the committed
+        keys plus a tail of added keys (no delete)."""
+        existing, added = [], 0
+        for key in touched:
+            i, present = self._find(key)
+            if not dict.__contains__(member, key):
+                if present:
+                    return None
+            elif present:
+                existing.append((i, key, fn(dict.__getitem__(member, key), *params)))
+            else:
+                added += 1
+        if len(member) - len(self.keys) != added:
+            return None
+        tail = list(itertools.islice(reversed(member), added))[::-1]
+        return existing, [(key, fn(dict.__getitem__(member, key), *params)) for key in tail]
+
+    def result(self, value, existing=(), new=()):
+        if self.kind == "terms":
+            vals = list(self.vals)
+            for i, _, val in existing:
+                vals[i] = val
+            vals.extend(val for _, val in new)
+            return vals
+        if self.kind == "index":
+            changed = {key for _, key, _ in existing}
+            keys = [key for key in self.index.get(value, ()) if key not in changed]
+            keys += [key for _, key, val in existing if value in val]
+            return sorted(keys) + [key for key, val in new if value in val]
+        values, special = list(self.values), self.special
+        for i, _, val in existing:
+            for v in self.vals[i]:
+                if _plain(v):
+                    del values[bisect.bisect_left(values, v)]
+                else:
+                    special -= 1
+        for val in [val for _, _, val in existing] + [val for _, val in new]:
+            for v in val:
+                if _plain(v):
+                    bisect.insort(values, v)
+                else:
+                    special += 1
+        return None if special else values
+
+
+def _derived(kind, state, name, fn, params, value, optional):
+    """The kept result for ``state`` (this process's ledger state or a member of its current view)
+    checked against the full scan in test runs, or the full scan."""
+    if optional and not dict.__contains__(state, name):
+        return None
+    member = dict.__getitem__(state, name)
+    store, got = _store_of(state, name, member), None
+    if store is not None:
+        got = store.derived(kind, state, name, member, fn, params, value)
+    if got is None or os.environ.get(REUSE_CHECK_ENV):
+        vals = [fn(item, *params) for item in dict.values(member)] if isinstance(member, dict) else None
+        if vals is None:
+            raise TypeError(f"ledger member {name} is not an object")
+        full = (vals if kind == "terms" else
+                [key for key, val in zip(dict.keys(member), vals) if value in val] if kind == "index" else
+                sorted(itertools.chain.from_iterable(vals)))
+        if got is not None and repr(got) != repr(full):
+            raise AssertionError(f"kept ledger {kind} of {name} differ from the full scan")
+        got = full
+    return got
+
+
+def item_terms(state, name, fn, *params, optional=False) -> list:
+    """``[fn(item, *params) for item in state[name].values()]``, kept per item for the ledger state.
+    ``fn`` must be a pure function of the item and ``params``. ``optional``: [] when ``name`` is absent."""
+    got = _derived("terms", state, name, fn, params, None, optional)
+    return [] if got is None else got
+
+
+def keys_with(state, name, fn, value, *params, optional=False) -> list:
+    """Keys of ``state[name]``, in member order, whose ``fn(item, *params)`` (a tuple) holds ``value``."""
+    got = _derived("index", state, name, fn, params, value, optional)
+    return [] if got is None else got
+
+
+def sorted_values(state, name, fn, *params) -> list:
+    """``sorted(v for item in state[name].values() for v in fn(item, *params))``."""
+    return _derived("sorted", state, name, fn, params, None, False)
+
+
+def shared_members(state, names) -> bool:
+    """``state`` is a store's own state, or its ``names`` members are those of a store's current view."""
+    if getattr(state, "_t", None) is not None:
+        return _store_of(state, None, None) is not None
+    members = [dict.get(state, name) for name in names]
+    with _STORES_LOCK:
+        stores = list(_STORES.values())
+    return any(store.vmembers is not None and all(member is not None and store.vmembers.get(name) is member
+                                                  for name, member in zip(names, members)) for store in stores)
+
+
+def _store_of(state, name, member):
+    t = getattr(state, "_t", None)
+    if t is not None:
+        store = t.store() if t.store is not None else None
+        return store if store is not None and store.state is state else None
+    with _STORES_LOCK:
+        stores = list(_STORES.values())
+    for store in stores:
+        view = store.vmembers
+        if view is not None and view.get(name) is member:
+            return store
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -455,8 +745,13 @@ class Store:
         self.path, self.journal = path, path.with_name(JOURNAL_FILE)
         self.lock = threading.RLock()
         self.tracker = _Tracker()
+        self.tracker.store = weakref.ref(self)
         self.lease_cache = None  # (files key, revision, {batch_id: lease view}), newest revision seen
         self.lease_lock = threading.Lock()
+        # Derived values (``item_terms``/``keys_with``/``sorted_values``) of the committed state, at
+        # revision ``drev``; ``dlock`` guards them and the view members against view readers.
+        self.dlock = threading.Lock()
+        self.entries, self.wanted, self.busy = {}, set(), False
         self.invalidate()
 
     def invalidate(self):
@@ -464,6 +759,8 @@ class Store:
         self.state = self.enc = self.info = None
         self.base = self.view = self.view_text = None
         self.dirty = ALL
+        with self.dlock:
+            self.entries, self.vmembers, self.vrev, self.drev = {}, None, None, None
 
     # -- files ---------------------------------------------------------------
 
@@ -524,6 +821,7 @@ class Store:
                 enc[name] = _encode(value)
             dict.__setitem__(root, name, value)
         self.state, self.enc, self.info = root, enc, info
+        self.dirty = {}  # validated whole; a view validates only what changes after this
 
     def _fold_tail(self, data: bytes, validate):
         end = data.rfind(b"\n") + 1
@@ -545,6 +843,7 @@ class Store:
             raise
         self.info["j_off"] += end
         self._dirty(changed)
+        self._refresh(changed)
 
     def _reindex(self, name, keys):
         """Encodings (and member wrapping) of what a fold changed."""
@@ -602,6 +901,8 @@ class Store:
                     # its commit, which this mutation would otherwise commit silently.
                     raise AssertionError("kept ledger state changed after its commit (shared reference)")
             self._check_view()
+        self._build()
+        self.busy = True
         return self.state
 
     def collect(self) -> list:
@@ -675,15 +976,19 @@ class Store:
             raise
         finally:
             t.reset()
+            self.busy = False
 
-    def finish(self):
-        """After a mutation that commits nothing: keep replaced object members tracked."""
+    def finish(self, added=()):
+        """After a mutation: keep replaced object members tracked, and every member (and the top level)
+        whose keys it added or deleted in sorted key order, as a parsed snapshot has them."""
         t = self.tracker
         for name in t.replaced:
             value = dict.get(self.state, name)
             if _itemwise(value) and type(value) is not _Member:
                 dict.__setitem__(self.state, name, _rebuilt(_Owner(t, name), dict.items(value)))
+        _sorted(self.state, set(added) | set(t.orders) | ({None} if t.order is not None else set()))
         t.reset()
+        self.busy = False
 
     def commit(self, ops, *, event: str, append_events, descriptor, trace=None) -> tuple:
         """Commit ``ops`` as the next revision; returns the files key of the commit.
@@ -783,7 +1088,7 @@ class Store:
 
     def _publish(self, ops, revision):
         """Committed: update the encodings and put fresh decodes of the changed items into the state."""
-        state, changed = self.state, {"revision": ALL}
+        state, changed, added = self.state, {"revision": ALL}, set()
         self.enc["revision"] = _encode(revision)
         for name, key, text, items in ops:
             if key is None:
@@ -791,12 +1096,9 @@ class Store:
                     dict.pop(state, name, None)
                     self.enc.pop(name, None)
                 else:
-                    current = dict.get(state, name)
-                    if items is not None and isinstance(current, dict):  # the writer's key order
-                        value = {k: json.loads(items[k]) for k in dict.keys(current)}
-                    else:
-                        value = json.loads(text)
-                    self._install(name, value, items)
+                    if name not in self.enc:
+                        added.add(None)
+                    self._install(name, json.loads(text), items)
                 changed[name] = ALL
             else:
                 member = dict.__getitem__(state, name)
@@ -806,11 +1108,14 @@ class Store:
                 if text is None:
                     self.enc[name].pop(key, None)
                 else:
+                    if key not in self.enc[name]:
+                        added.add(name)
                     dict.__setitem__(member, key, json.loads(text))
                     self.enc[name][key] = text
                 _note(changed, name, key)
-        self.finish()
+        self.finish(added)
         self._dirty(changed)
+        self._refresh(changed)
 
     def _compact(self, revision):
         text = self.committed_text()
@@ -844,7 +1149,7 @@ class Store:
         self._check_view()
         old, enc = self.base, self.enc
         if old is None or self.dirty is ALL:
-            base, changed = json.loads(self.committed_text()), None
+            base, changed = json.loads(self.committed_text()), (None if self.dirty is ALL else self.dirty)
         else:
             base, changed = {}, self.dirty
             for name in sorted(enc):
@@ -864,6 +1169,11 @@ class Store:
                     reuse = previous if keys is not ALL and isinstance(previous, dict) else {}
                     base[name] = {key: reuse[key] if key in reuse and key not in keys else json.loads(value[key])
                                   for key in sorted(value)}
+        if not self.busy:
+            self._build()
+        with self.dlock:
+            self.vmembers = {name: value for name, value in base.items() if isinstance(value, dict)}
+            self.vrev = base.get("revision")
         view = prepare(base, changed)
         self.base, self.view, self.dirty = base, view, {}
         if os.environ.get(REUSE_CHECK_ENV):
@@ -873,6 +1183,68 @@ class Store:
     def _check_view(self):
         if self.view_text is not None and _encode(self.view) != self.view_text:
             raise AssertionError("a ledger view was changed after it was handed out")
+
+    # -- derived values --------------------------------------------------------
+
+    def derived(self, kind, state, name, member, fn, params, value):
+        """The kept result of ``fn`` over ``member`` of ``state`` (this store's state, or a member of
+        its current view), or None: compute it in full (a missing entry is built at the next
+        ``begin``/``read_view``, when the state is the committed one)."""
+        spec = (kind, name, fn, params)
+        overlay = state is self.state and self.busy
+        if overlay:
+            t = self.tracker
+            touched = t.touched.get(name, ())
+            if touched is ALL or name in t.replaced or name in t.orders:
+                return None
+        with self.dlock:
+            if state is not self.state and (self.vrev is None or self.vrev != self.drev):
+                return None
+            entry = self.entries.get(spec)
+            if entry is None:
+                self.wanted.add(spec)
+                return None
+            if not overlay:
+                return entry.result(value)
+            changes = entry.overlay(member, touched, fn, params)
+            return None if changes is None else entry.result(value, *changes)
+
+    def _build(self):
+        """Build the wanted entries from the committed state (caller holds ``lock``, no mutation runs)."""
+        if not self.wanted or self.state is None:
+            return
+        with self.dlock:
+            for spec in list(self.wanted):
+                self.wanted.discard(spec)
+                kind, name, fn, params = spec
+                member = dict.get(self.state, name)
+                if _itemwise(member):
+                    try:
+                        self.entries[spec] = _Derived(kind, member, fn, params)
+                    except Exception:  # noqa: BLE001 - not kept; the full scan raises it to its caller
+                        pass
+            self.drev = dict.__getitem__(self.state, "revision")
+
+    def _refresh(self, changed):
+        """Follow committed changes (own commits and folds) in the entries."""
+        with self.dlock:
+            for spec, entry in list(self.entries.items()):
+                kind, name, fn, params = spec
+                keys = changed.get(name)
+                if keys is None:
+                    continue
+                member = dict.get(self.state, name)
+                try:
+                    # The entry was built from an itemwise member; only changed keys can break that.
+                    if keys is ALL or not isinstance(member, dict) or not all(isinstance(k, str) for k in keys):
+                        del self.entries[spec]
+                        self.entries[spec] = _Derived(kind, member, fn, params)
+                    else:
+                        for key in keys:
+                            entry.update(member, key, fn, params)
+                except Exception:  # noqa: BLE001 - not kept; the full scan raises it to its caller
+                    self.entries.pop(spec, None)
+            self.drev = dict.__getitem__(self.state, "revision")
 
     def keep_lease_views(self, key, revision: int, views: dict) -> tuple:
         """Store committed lease views unless a newer revision is already stored; return the newest."""

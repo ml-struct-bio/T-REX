@@ -161,10 +161,10 @@ def _barrier_contract(item, config):
 
 
 def _canonical(adapter, state, batch, row, item, context, decision_id):
-    from ..execution.tranches import MAX_ATTEMPTS, TrancheLedger
+    from ..execution.tranches import MAX_ATTEMPTS, TrancheLedger, _request_key, keys_with
     if item["protocol_id"] != (getattr(adapter, "observation_profile", "canonical_af2_target_aligned")):
         raise ObservationRejected("observation_unavailable", "af2_refold protocol must be the campaign canonical L profile")
-    exact = [o for o in state["obligations"].values() if o["request_key"] == row["request_key"]]
+    exact = [state["obligations"][oid] for oid in keys_with(state, "obligations", _request_key, row["request_key"])]
     if exact:
         obligation = exact[0]
         return {"mode": "existing_canonical_L", "obligation_id": obligation["obligation_id"],

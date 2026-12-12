@@ -23,8 +23,13 @@ def records(state) -> dict:
     return state.get(KEY, {})
 
 
+def _reserved(record):
+    return record["reserved_gpu_h"]
+
+
 def reserved_gpu_h(state) -> float:
-    return sum(o["reserved_gpu_h"] for o in records(state).values())
+    from ..execution.ledger_store import item_terms
+    return sum(item_terms(state, KEY, _reserved, optional=True))
 
 
 def blocking_ids(state) -> list[str]:
@@ -110,8 +115,10 @@ def claim(ledger, oid: str, *, token: str) -> int:
         # An approved observation drains like admitted L despite a lease overrun.
         if obs["execution_family"] == "observation_af2" and state["evaluator_health"] not in {"healthy", "degraded"}:
             raise ValueError("AF2 evaluator unavailable")
-        if any(token == a["token"] for o in records(state).values() for a in o["attempts"]) or any(
-                token == a["token"] for o in state["obligations"].values() for a in o["attempts"]):
+        from ..execution.ledger_store import keys_with
+        from ..execution.tranches import _attempt_tokens
+        if (keys_with(state, KEY, _attempt_tokens, token, optional=True)
+                or keys_with(state, "obligations", _attempt_tokens, token)):
             raise ValueError("Attempt token already used")
         obs["attempts"].append({"token": token, "status": "claimed", "charged_gpu_h": 0., "process": None})
         obs["status"] = "running"
