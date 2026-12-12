@@ -761,7 +761,7 @@ class TrancheController:
         existing.update(RecordRef(**e["source_ref"]).key for e in batch.get("paired_inadmissible", {}).values())
         inputs, inadmissible = [], []
         with storage_write("archive read result_records.jsonl"):  # Retried
-            records = list(self.archive.iter_records(ResultRecord, copy_records=False))
+            records = self.archive.records_with(ResultRecord, "parent_ids", candidate.candidate_id)
         for record in records:
             if record.method_family != candidate.method_family or candidate.candidate_id not in record.parent_ids:
                 continue
@@ -892,8 +892,8 @@ class TrancheController:
     def queue_evaluations(self, pending):
         # One durable ledger is the outbox. Rebuilding after a controller restart
         # produces the same candidate/launch payload; no random IDs or duplicate L.
-        existing = {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)}
-        launches = {x.candidate_id for x in self.archive.iter_records(LaunchDecision, copy_records=False)}
+        existing = self.archive.latest_by(ActionCandidate, "candidate_id")
+        launches = set(self.archive.latest_by(LaunchDecision, "candidate_id"))
         ids = []
         for candidate in self.evaluation_candidates() + self.canary_candidates() + self.observation_candidates():
             cid = candidate.candidate_id
@@ -990,7 +990,7 @@ class TrancheController:
         # The archive and the frozen inputs are controller storage; a
         # transient error is retried (a dispatch still sees an OSError), a missing file is not.
         with storage_write("archive read result_records.jsonl"):
-            sources = [r for r in self.archive.iter_records(ResultRecord, copy_records=False) if r.result_id == ref.local_id]
+            sources = self.archive.records_with(ResultRecord, "result_id", ref.local_id)
         if len(sources) != 1 or digest(to_jsonable(sources[0])) != ref.row_sha256:
             raise ValueError("Evaluation source row revision mismatch")
         from .tranches import obligation_frozen_input
@@ -1234,7 +1234,7 @@ class TrancheController:
                         molecule_key=obligation["molecule_key"])
             source_id = obligation["source_ref"]["local_id"]
             with storage_write("archive read result_records.jsonl"):
-                source = next(r for r in self.archive.iter_records(ResultRecord, copy_records=False) if r.result_id == source_id)
+                source = next(iter(self.archive.records_with(ResultRecord, "result_id", source_id)))
             if source.bins.get("inline_evaluation_status") == "complete":
                 raise ValueError("Canonical L of a design already judged by Complexa's own AF2 check")
             for field in ("proton_design_key", "comparison_group_id", "proton_lambda", "proton_solver_seed",
@@ -1322,7 +1322,7 @@ class TrancheController:
             return not any((r.bins or {}).get("molecule_key") == row["molecule_key"]
                            and (r.bins or {}).get("evaluation_source") == COMPLEXA_INLINE_SOURCE
                            and (r.bins or {}).get("canonical_primary") == "true"
-                           for r in self.archive.iter_records(ResultRecord, copy_records=False))
+                           for r in self.archive.records_with(ResultRecord, "molecule_key", row["molecule_key"]))
 
     def _settle_canary(self, slot, *, cumulative_gpu_h, final):
         if not final:
@@ -1390,8 +1390,8 @@ class TrancheController:
         try:
             key, _ = self._verified_evaluation(candidate, slot.out_dir)
             with storage_write("archive read result_records.jsonl"):
-                rows = [r for r in self.archive.iter_records(ResultRecord, copy_records=False)
-                        if candidate.candidate_id in r.parent_ids and r.bins.get("evaluation_status") == "complete"]
+                rows = [r for r in self.archive.records_with(ResultRecord, "parent_ids", candidate.candidate_id)
+                        if r.bins.get("evaluation_status") == "complete"]
             if len(rows) != 1 or rows[0].bins.get("evaluation_key") != key:
                 raise EvaluationFailure("receipt", "Missing unique complete parsed AF2 row")
             receipt = RecordRef(self.origin, "result", rows[0].result_id, digest(to_jsonable(rows[0]))).to_dict()
@@ -1509,8 +1509,8 @@ class TrancheController:
         from .tranches import IDLE_BACKFILL
         if free_slots <= 0 or self.ledger._backfill_choice(self.ledger._read_view(), frozenset()) is None:
             return []
-        strict = frozenset(r.result_id for r in self.archive.iter_records(ResultRecord, copy_records=False)
-                           if (r.bins or {}).get("canonical_evaluation_class") == "strict")
+        strict = frozenset(r.result_id for r in self.archive.records_with(
+            ResultRecord, "canonical_evaluation_class", "strict"))
         admitted, remaining = [], free_slots
         while remaining > 0:
             # One round admits up to the remaining idle workers for the chosen batch (an

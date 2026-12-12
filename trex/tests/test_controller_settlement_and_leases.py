@@ -51,7 +51,7 @@ def test_finished_output_survives_a_failed_dispatch(harness, monkeypatch):
         _occupy(slot, f"worker:done{n}")
         slot.proc, slot.out_dir = _Finished(), harness.root / f"out{n}"
     loop.pending[:] = ["tranche_L_x_a1"]
-    records = loop.archive.iter_records
+    records = loop.archive._snapshot  # every archive read (scans and id lookups)
 
     def flaky(kind, *args, **kwargs):
         if kind is ActionCandidate and not failed:
@@ -59,7 +59,7 @@ def test_finished_output_survives_a_failed_dispatch(harness, monkeypatch):
             raise OSError("fixture: transient archive read")
         return records(kind, *args, **kwargs)
 
-    monkeypatch.setattr(loop.archive, "iter_records", flaky)
+    monkeypatch.setattr(loop.archive, "_snapshot", flaky)
     with pytest.raises(OSError, match="transient"):
         loop._iteration()
     assert parsed == [] and [s.cand.candidate_id for s in loop.unsettled] == ["worker:done0", "worker:done1"]
@@ -163,14 +163,14 @@ def test_unsettled_workers_are_settled_when_the_loop_raises(harness, monkeypatch
         _occupy(slot, f"worker:done{n}")
         slot.proc, slot.out_dir = _Finished(), harness.root / f"out{n}"
     loop.pending[:] = ["tranche_L_x_a1"]
-    records = loop.archive.iter_records
+    records = loop.archive._snapshot  # every archive read (scans and id lookups)
 
     def failing(kind, *args, **kwargs):
         if kind is ActionCandidate:
             raise OSError("fixture: archive unavailable")
         return records(kind, *args, **kwargs)
 
-    monkeypatch.setattr(loop.archive, "iter_records", failing)
+    monkeypatch.setattr(loop.archive, "_snapshot", failing)
     with pytest.raises(OSError, match="unavailable"):
         loop.run()
     assert parsed == ["worker:done0", "worker:done1"] and loop.unsettled == []

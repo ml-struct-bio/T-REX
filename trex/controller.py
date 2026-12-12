@@ -606,7 +606,7 @@ def _parse_and_archive_worker_output_unchecked(
         elapsed_gpu_hours = slot.final_elapsed_gpu_h
     if slot.parent_result_id:
         with storage_write("archive read result_records.jsonl"):  # Retried, not a failure
-            for parent_result in archive.iter_records(ResultRecord, copy_records=False):
+            for parent_result in archive.records_with(ResultRecord, "result_id", slot.parent_result_id):
                 if parent_result.result_id == slot.parent_result_id:
                     parent_method_family = parent_result.method_family
                     if comparison_archive_id is not None:
@@ -615,9 +615,7 @@ def _parse_and_archive_worker_output_unchecked(
                     break
     try:
         with storage_write("archive read result_records.jsonl"):  # Retried, not an empty set
-            existing_result_ids = {
-                result.result_id for result in archive.iter_records(ResultRecord, copy_records=False)
-            }
+            existing_result_ids = set(archive.latest_by(ResultRecord, "result_id"))
     except StorageWriteError:
         raise
     except Exception:  # noqa: BLE001
@@ -819,7 +817,7 @@ def _parse_and_archive_worker_output_unchecked(
     if records and os.environ.get("TREX_REQUIRE_ESMFOLD2", "0") == "1":
         from .methods.scheduling import required_esm_candidates
         esm_rejections = []
-        for followup in required_esm_candidates(records, candidate, archive.iter_records(ActionCandidate),
+        for followup in required_esm_candidates(records, candidate, archive.iter_records(ActionCandidate, copy_records=False),
                                                 rejections=esm_rejections):
             archive.append(followup)
         for rejected in esm_rejections:
@@ -2821,7 +2819,7 @@ class _TrancheLoop:
             return
         # Admitted L, evaluator canaries and committed tau-calibration repeats
         # (dispatch_order priority 0) go before planning.
-        candidates_by_id = {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)}
+        candidates_by_id = self.archive.latest_by(ActionCandidate, "candidate_id")
         ready_eval = self.tranches.canonical_priority_ids(self.pending, candidates_by_id)
         if not ready_eval:
             return
@@ -2836,7 +2834,7 @@ class _TrancheLoop:
     def _dispatch_pending(self) -> None:
         if not self.pending or all(slot.busy for slot in self.pool):
             return
-        self._dispatch(self.pending, {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)},
+        self._dispatch(self.pending, self.archive.latest_by(ActionCandidate, "candidate_id"),
                        "pending")
 
     def _dispatch_queued(self) -> None:
@@ -3020,7 +3018,7 @@ class _TrancheLoop:
         # As planning sees it; with the detached copies awaiting settlement and the family load.
         inflight_gpu_h = _inflight_gpu_h([*self.pool, *self.unsettled], now)
         current_work = _current_work_snapshot(
-            self.pool, self.pending, {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)})
+            self.pool, self.pending, self.archive.latest_by(ActionCandidate, "candidate_id"))
         # The review may stop a pending standby launch.
         standby = self.ready_pool.subjects() if self.ready_pool else ()
 
@@ -3049,7 +3047,7 @@ class _TrancheLoop:
         if (len(gpu_pending) >= len(gpu_pool) and not eval_lookahead) or time.time() < self.retry_planning_at:
             return False
         busy = sum(slot.busy for slot in pool)
-        results = sum(1 for r in self.archive.iter_records(ResultRecord, copy_records=False) if r.target_id == self.target.target_id)
+        results = self.archive.count_with(ResultRecord, "target_id", self.target.target_id)
         if _should_pause_initial_no_evidence_prefetch(completed_children=results, busy_count=sum(s.busy for s in gpu_pool),
                                                       pool_size=len(gpu_pool)):
             return False
@@ -3085,7 +3083,7 @@ class _TrancheLoop:
         # Running workers' compute counts toward the time since the last new SU; so does a
         # detached finished worker's until it is settled.
         inflight_gpu_h = _inflight_gpu_h([*pool, *self.unsettled], now)
-        candidates = {c.candidate_id: c for c in self.archive.iter_records(ActionCandidate, copy_records=False)}
+        candidates = self.archive.latest_by(ActionCandidate, "candidate_id")
         current_work = _current_work_snapshot(pool, pending, candidates)
         remaining_h = max(0.0, min(self.args.max_wall_h - elapsed_h, (self.planning_deadline - now) / 3600))
         capacity = None
@@ -3216,7 +3214,7 @@ class _TrancheLoop:
         """Queue the launches a planning tick recorded; returns their candidate ids."""
         batches = self.tranches.ledger._read_view()["batches"] if self.ready_pool is not None else {}
         new_ids = []
-        for launch in self.archive.iter_records(LaunchDecision, copy_records=False):
+        for launch in self.archive.records_with(LaunchDecision, "tick_id", tick_id):
             if launch.tick_id != tick_id or not launch_status_is_selected(launch.status):
                 continue
             batch = batches.get(launch.candidate_id)
@@ -3244,7 +3242,7 @@ def _tranche_planning_signature(archive, target, pool, pending, tranches) -> tup
     decision."""
     state = tranches.ledger._read_view()
     barrier = tranches.ledger._barrier(state)
-    results = sum(1 for r in archive.iter_records(ResultRecord, copy_records=False) if r.target_id == target.target_id)
+    results = archive.count_with(ResultRecord, "target_id", target.target_id)
     busy = tuple(sorted(slot.cand.candidate_id for slot in pool if slot.busy and slot.cand is not None))
     batches = tuple(sorted((bid, b["dispatch_state"], b["batch_sealed"],
                             tranches.ledger._launch_evidence(state, bid)["evidence_ready"])

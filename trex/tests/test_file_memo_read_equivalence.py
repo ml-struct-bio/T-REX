@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -305,6 +306,7 @@ def _line(rid):
 
 
 def test_growth_parses_only_new_lines_and_matches_a_full_parse(tmp_path, monkeypatch):
+    monkeypatch.delenv("TREX_CHECK_LEDGER_REUSE", raising=False)  # its full-parse check also calls json.loads
     root = tmp_path / "a"
     arc, full = Archive(root), Archive(root)
     path = root / "result_records.jsonl"
@@ -364,6 +366,35 @@ def test_a_replaced_truncated_or_rewritten_file_is_parsed_whole(tmp_path):
         handle.write(_line("r2"))
     arc._read_cache.clear()
     assert _rows(arc) == _rows(Archive(root)) and "q1" in "".join(_rows(arc))
+
+
+def test_tail_read_replacement_and_first_last_index_lookups(tmp_path, monkeypatch):
+    """A grown file is read from its kept offset (only a 64 KB window before it is hashed); a replaced file
+    (new inode, same last bytes) is parsed whole; the id lookups give the first/last/all rows of a scan."""
+    monkeypatch.delenv("TREX_CHECK_LEDGER_REUSE", raising=False)
+    root = tmp_path / "t"
+    arc = Archive(root)
+    path = root / "result_records.jsonl"
+    row = lambda rid, parent, gpu: (json.dumps(to_jsonable(replace(_result(rid), parent_ids=[parent], gpu_h=gpu))) + "\n").encode()
+    path.write_bytes(b"".join(row(f"r{i}", "c0", 1.) for i in range(1200)) + row("d", "c1", 1.))
+    assert path.stat().st_size > 2 * archive_module._GUARD_BYTES and len(_rows(arc)) == 1201
+    hashed, real = [], archive_module.hashlib.blake2b
+    monkeypatch.setattr(archive_module.hashlib, "blake2b", lambda data=b"", **k: hashed.append(len(data)) or real(data, **k))
+    taken = arc.records_with(ResultRecord, "result_id", "d")
+    with path.open("ab") as handle:
+        handle.write(row("d", "c1", 2.) + row("e", "c1", 1.))
+    assert _rows(arc) == _rows(Archive(root)) and 0 < max(hashed) <= archive_module._GUARD_BYTES
+    scan = list(arc.iter_records(ResultRecord, copy_records=False))
+    assert [r.gpu_h for r in taken] == [1.]  # a lookup is a snapshot at its call
+    assert arc.records_with(ResultRecord, "result_id", "d") == [r for r in scan if r.result_id == "d"]
+    assert [r.result_id for r in arc.records_with(ResultRecord, "parent_ids", "c1")] == ["d", "d", "e"]
+    assert arc.latest_by(ResultRecord, "result_id")["d"].gpu_h == 2. and list(arc.latest_by(ResultRecord, "result_id"))[-2:] == ["d", "e"]
+    assert arc.count_with(ResultRecord, "target_id", "t") == 1203
+    replaced = path.read_bytes().replace(b'"r0"', b'"q0"', 1)
+    (root / "x").write_bytes(replaced)
+    os.replace(root / "x", path)
+    assert [r.result_id for r in arc.iter_records(ResultRecord)][:1] == ["q0"]
+    assert arc.records_with(ResultRecord, "result_id", "r0") == [] and len(arc.records_with(ResultRecord, "result_id", "q0")) == 1
 
 
 def test_yielded_records_stay_mutation_isolated_across_growth(tmp_path):

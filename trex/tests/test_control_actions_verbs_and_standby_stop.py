@@ -380,7 +380,8 @@ def test_the_controller_passes_its_standby_launches_to_a_review(monkeypatch):
     captured = {}
     monkeypatch.setattr(controller, "run_live_tick", lambda *args, **kwargs: captured.update(kwargs))
     loop = SimpleNamespace(round_id=0, planning_deadline=time.time() + 3600, pool=[], unsettled=[], pending=[],
-                           archive=SimpleNamespace(iter_records=lambda *a, **k: []), cfg=None, target=None,
+                           archive=SimpleNamespace(iter_records=lambda *a, **k: [], latest_by=lambda *a, **k: {}),
+                           cfg=None, target=None,
                            observe=lambda *a: None, runner=SimpleNamespace(start=lambda job, call: call()),
                            ready_pool=SimpleNamespace(subjects=lambda: (("tick:t", "b"),)),
                            _remember_repeat_evidence=lambda e: None)

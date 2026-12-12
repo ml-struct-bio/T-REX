@@ -27,9 +27,12 @@ from .schemas import HYPOTHESIS_RECORD_TYPES, hypothesis_matches_target
 import copy
 import fcntl
 import hashlib
+import itertools
 import json
 import os
+import threading
 import time
+from bisect import bisect_left
 from dataclasses import is_dataclass, replace
 from pathlib import Path
 from typing import Any, Iterator, get_args, get_type_hints
@@ -86,6 +89,55 @@ RECORD_FILES: dict[type, str] = {
     PanelSelection: "panel_selections.jsonl",
 }
 
+#: Kept while parsing: field -> the values a row holds there (``records_with``/``count_with``/``latest_by``).
+#: A row matches ``value`` when ``value in values(row)``, the test its callers' scans made.
+_INDEXES: dict[type, dict[str, Any]] = {
+    ResultRecord: {"result_id": lambda r: (r.result_id,), "parent_ids": lambda r: r.parent_ids,
+                   "target_id": lambda r: (r.target_id,),
+                   "molecule_key": lambda r: ((r.bins or {}).get("molecule_key"),),
+                   "canonical_evaluation_class": lambda r: ((r.bins or {}).get("canonical_evaluation_class"),)},
+    ActionCandidate: {"candidate_id": lambda r: (r.candidate_id,)},
+    LaunchDecision: {"candidate_id": lambda r: (r.candidate_id,), "tick_id": lambda r: (r.tick_id,)},
+    DispatchRecord: {"dispatch_id": lambda r: (r.dispatch_id,)},
+}
+#: Bytes before the parsed offset that must be unchanged for an incremental read.
+_GUARD_BYTES = 1 << 16
+_CHECK_ENV = "TREX_CHECK_LEDGER_REUSE"  # test runs: every incremental read and lookup equals a full one
+
+
+class _Parsed:
+    """The parsed rows of one record file, grown in place, with their field indexes.
+
+    Rows are only appended, so a reader that took ``n`` rows keeps seeing the same ``n``.
+    A field whose values are not a list/tuple of hashables in some row is not indexed
+    (``exact`` False); its lookups scan."""
+
+    def __init__(self, cls: type) -> None:
+        self.records: list = []
+        self.fields = _INDEXES.get(cls, {})
+        self.positions = {f: {} for f in self.fields}  # value -> ascending row positions
+        self.latest = {f: {} for f in self.fields}  # value -> last row (a dict comprehension's result)
+        self.exact = dict.fromkeys(self.fields, True)
+
+    def extend(self, rows: list) -> None:
+        start = len(self.records)
+        for field, values in self.fields.items():
+            if not self.exact[field]:
+                continue
+            positions, latest = self.positions[field], self.latest[field]
+            try:
+                for i, row in enumerate(rows, start):
+                    keys = values(row)
+                    if type(keys) not in (list, tuple):
+                        raise TypeError(field)
+                    for key in dict.fromkeys(keys):
+                        positions.setdefault(key, []).append(i)
+                        latest[key] = row
+            except Exception:  # noqa: BLE001 - not indexed; lookups scan and raise as the scan did
+                self.exact[field] = False
+                self.positions[field], self.latest[field] = {}, {}
+        self.records.extend(rows)
+
 
 class Archive:
     """Append-only T-REX archive.
@@ -105,10 +157,13 @@ class Archive:
         self._seen_result_offset = 0
         self._seen_result_file_id: tuple[int, int] | None = None
         self._read_skip_counts: dict[str, int] = {}
-        self._read_cache: dict[type, tuple[tuple[int, ...], tuple[Any, ...]]] = {}
+        # stat key -> (parsed rows, their count, rows of an unterminated last line) of the last read.
+        self._read_cache: dict[type, tuple] = {}
         # The parsed newline-terminated prefix of each record file, kept across appends (which
         # drop ``_read_cache``) so a grown file parses only its new lines (``iter_records``).
         self._read_prefix: dict[type, dict[str, Any]] = {}
+        # Parsed rows grow in place; the decision thread reads the same archive as the loop.
+        self._read_locks = {cls: threading.RLock() for cls in RECORD_FILES}
 
     @property
     def hypothesis_target_id(self) -> str | None:
@@ -302,6 +357,24 @@ class Archive:
         ``copy_records=False`` is for read-only consumers. Construct a separate
         view when decorating facts; mutating consumers retain the default.
         """
+        snapshot = self._snapshot(cls)
+        if snapshot is None:
+            return
+        parsed, n, tail = snapshot
+        # The cache owns parsed rows. Default readers get private mutable rows (live
+        # clustering/parser code adds transient bins); audited read-only consumers borrow.
+        for rec in itertools.chain(itertools.islice(parsed.records, n), tail):
+            yield copy.deepcopy(rec) if copy_records else rec
+
+    def _snapshot(self, cls: type):
+        """The rows of ``cls`` as a full parse at this call gives them: (parsed rows, their count, rows
+        of an unterminated last line), or None for a missing file.
+
+        Incremental read: when the same file (inode) has grown and the 64 KB before the previously parsed
+        newline-terminated prefix are unchanged, the kept rows stay and only the bytes after it are read
+        and parsed. Rows, their order, the errors and the skip counters are those of a full parse; a
+        partial last line is read again next time. A file with an operator-interruption overlay is
+        always parsed in full."""
         if cls in HYPOTHESIS_RECORD_TYPES:
             cls = HypothesisCard
         fname = RECORD_FILES.get(cls)
@@ -311,39 +384,64 @@ class Archive:
         try:
             st = path.stat()
         except FileNotFoundError:
-            return
+            return None
         interruptions, overlay_key = (
             self._operator_interruption_overrides() if cls is ResultRecord else ({}, (0, 0))
         )
         cache_key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, *overlay_key)
-        cached = self._read_cache.get(cls)
-        if cached is not None and cached[0] == cache_key:
-            for rec in cached[1]:
-                # Return a fresh object so live clustering/parser code can add
-                # transient bins without mutating the cache snapshot.
-                yield copy.deepcopy(rec) if copy_records else rec
-            return
+        with self._read_locks[cls]:
+            cached = self._read_cache.get(cls)
+            if cached is not None and cached[0] == cache_key:
+                return cached[1:]
+            with path.open("rb") as f:
+                file_stat = os.fstat(f.fileno())
+                file_id = (file_stat.st_dev, file_stat.st_ino)
+                prefix = self._read_prefix.get(cls)
+                guard = None
+                if (prefix is not None and overlay_key == (0, 0) and not interruptions
+                        and prefix["file_id"] == file_id and file_stat.st_size >= prefix["offset"]):
+                    f.seek(max(0, prefix["offset"] - _GUARD_BYTES))
+                    guard = f.read(prefix["offset"] - f.tell())
+                    if hashlib.blake2b(guard).digest() != prefix["guard"]:
+                        guard = None
+                if guard is None:
+                    f.seek(0)
+                    base, parsed, skips, line_number, guard = 0, _Parsed(cls), 0, 0, b""
+                else:
+                    base, parsed, skips, line_number = (prefix["offset"], prefix["parsed"],
+                                                        prefix["skips"], prefix["lines"])
+                    for _ in range(skips):
+                        self._record_read_skip(cls, "json_decode")
+                data = f.read()
+                rows, (consumed, count, new_skips, line_number) = self._parse_lines(
+                    cls, data, path, line_number, interruptions)
+                if interruptions:
+                    raise ValueError(f"Operator interruption IDs missing from archive: {sorted(interruptions)}")
+                parsed.extend(rows[:count])
+                n, tail = len(parsed.records), tuple(rows[count:])
+                if overlay_key == (0, 0):
+                    window = data[max(0, consumed - _GUARD_BYTES):consumed]
+                    if len(window) < _GUARD_BYTES:
+                        window = (guard + window)[-_GUARD_BYTES:]
+                    self._read_prefix[cls] = {
+                        "file_id": file_id, "offset": base + consumed, "guard": hashlib.blake2b(window).digest(),
+                        "parsed": parsed, "skips": skips + new_skips, "lines": line_number}
+                else:
+                    self._read_prefix.pop(cls, None)
+                if base and os.environ.get(_CHECK_ENV):
+                    f.seek(0)
+                    full, _ = self._parse_lines(cls, f.read(base + len(data)), path, 0, {}, count_skips=False)
+                    if repr(full) != repr([*itertools.islice(parsed.records, n), *tail]):
+                        raise AssertionError(f"incremental read of {fname} differs from a full parse")
+            self._read_cache[cls] = (cache_key, parsed, n, tail)
+            return parsed, n, tail
 
-        with path.open("rb") as f:
-            file_stat = os.fstat(f.fileno())
-            data = f.read()
-        # Incremental read: when the same file has grown and the bytes of the previously parsed
-        # newline-terminated prefix are unchanged (digest), its records are reused and only the
-        # new lines are parsed. Records, their order, the errors and the skip counters are those
-        # of a full parse. A file with an operator-interruption overlay is always parsed in full.
-        prefix = self._read_prefix.get(cls)
-        start, records, skips, line_number = 0, [], 0, 0
-        if (prefix is not None and overlay_key == (0, 0) and not interruptions
-                and prefix["file_id"] == (file_stat.st_dev, file_stat.st_ino)
-                and len(data) >= prefix["offset"]
-                and hashlib.blake2b(data[:prefix["offset"]]).digest() == prefix["digest"]):
-            start, records, skips, line_number = (prefix["offset"], list(prefix["records"]),
-                                                  prefix["skips"], prefix["lines"])
-            for _ in range(skips):
-                self._record_read_skip(cls, "json_decode")
-        consumed = start
-        terminated = (start, len(records), skips, line_number)
-        for raw in _lines(data, start):
+    def _parse_lines(self, cls: type, data: bytes, path: Path, line_number: int, interruptions: dict,
+                     *, count_skips: bool = True):
+        """Rows of the lines of ``data`` and (bytes, rows, skipped lines, line number) up to its last newline."""
+        rows, skips, consumed = [], 0, 0
+        terminated = (0, 0, 0, line_number)
+        for raw in _lines(data, 0):
             line_number += 1
             consumed += len(raw)
             line = raw.strip()
@@ -353,29 +451,76 @@ class Archive:
                     decoded = True
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     # partial / corrupt line — skip rather than crash
-                    self._record_read_skip(cls, "json_decode")
+                    if count_skips:
+                        self._record_read_skip(cls, "json_decode")
                     skips += 1
                     decoded = False
                 if decoded:
-                    records.append(self._parsed_record(cls, d, path, line_number, interruptions))
+                    rows.append(self._parsed_record(cls, d, path, line_number, interruptions))
             if raw.endswith(b"\n"):
                 # Only complete lines join the reusable prefix; a partial last line is read again.
-                terminated = (consumed, len(records), skips, line_number)
-        if interruptions:
-            raise ValueError(f"Operator interruption IDs missing from archive: {sorted(interruptions)}")
-        if overlay_key == (0, 0):
-            offset, count, prefix_skips, prefix_lines = terminated
-            self._read_prefix[cls] = {
-                "file_id": (file_stat.st_dev, file_stat.st_ino), "offset": offset,
-                "digest": hashlib.blake2b(data[:offset]).digest(), "records": tuple(records[:count]),
-                "skips": prefix_skips, "lines": prefix_lines}
+                terminated = (consumed, len(rows), skips, line_number)
+        return rows, terminated
+
+    def _lookup(self, cls: type, field: str):
+        """(parsed, n, tail, index positions or None when the field must be scanned) at this call."""
+        snapshot = self._snapshot(cls)
+        if snapshot is None:
+            return None
+        parsed, n, tail = snapshot
+        return parsed, n, tail, (parsed.positions[field] if parsed.exact[field] else None)
+
+    def records_with(self, cls: type, field: str, value: Any) -> list:
+        """Borrowed rows of ``cls`` that hold ``value`` in the indexed ``field``, in archive order:
+        ``[r for r in iter_records(cls, copy_records=False) if value in values(r)]`` at this call."""
+        values = _INDEXES[cls][field]
+        found = self._lookup(cls, field)
+        if found is None:
+            return []
+        parsed, n, tail, index = found
+        if index is None:
+            rows = [r for r in itertools.islice(parsed.records, n) if value in values(r)]
         else:
-            self._read_prefix.pop(cls, None)
-        # The cache owns parsed rows. Default readers get private mutable rows;
-        # audited read-only consumers can borrow without copying the archive.
-        self._read_cache[cls] = (cache_key, tuple(records))
-        for rec in records:
-            yield copy.deepcopy(rec) if copy_records else rec
+            positions = index.get(value, ())
+            rows = [parsed.records[i] for i in positions[:bisect_left(positions, n)]]
+        rows += [r for r in tail if value in values(r)]
+        if os.environ.get(_CHECK_ENV):
+            scan = [r for r in self.iter_records(cls, copy_records=False) if value in values(r)]
+            if [id(r) for r in scan] != [id(r) for r in rows]:
+                raise AssertionError(f"{cls.__name__}.{field} index differs from a scan")
+        return rows
+
+    def count_with(self, cls: type, field: str, value: Any) -> int:
+        """``len(records_with(cls, field, value))``."""
+        found = self._lookup(cls, field)
+        if found is None or found[3] is None:
+            return len(self.records_with(cls, field, value))
+        parsed, n, tail, index = found
+        values = _INDEXES[cls][field]
+        count = bisect_left(index.get(value, ()), n) + sum(1 for r in tail if value in values(r))
+        if os.environ.get(_CHECK_ENV) and count != len(self.records_with(cls, field, value)):
+            raise AssertionError(f"{cls.__name__}.{field} count differs from a scan")
+        return count
+
+    def latest_by(self, cls: type, field: str) -> dict:
+        """A new dict of the last borrowed row per value of the single-valued ``field``:
+        ``{r.<field>: r for r in iter_records(cls, copy_records=False)}`` at this call."""
+        with self._read_locks[cls]:
+            found = self._lookup(cls, field)
+            if found is None:
+                return {}
+            parsed, n, tail, index = found
+            if index is None:
+                rows = {getattr(r, field): r for r in itertools.islice(parsed.records, n)}
+            else:
+                rows = dict(parsed.latest[field])
+        for r in tail:
+            rows[getattr(r, field)] = r
+        if os.environ.get(_CHECK_ENV):
+            scan = {getattr(r, field): r for r in self.iter_records(cls, copy_records=False)}
+            if [(k, id(r)) for k, r in scan.items()] != [(k, id(r)) for k, r in rows.items()]:
+                raise AssertionError(f"{cls.__name__}.{field} latest rows differ from a scan")
+        return rows
 
     def _parsed_record(self, cls: type, d: Any, path: Path, line_number: int, interruptions: dict) -> Any:
         """One decoded line as a record (the reconstruction and overlay rules of ``iter_records``)."""
