@@ -23,6 +23,7 @@ import pytest
 
 from trex import controller, final_su
 from trex.af2_observation import file_sha256
+from trex.execution import ledger_store
 from trex.execution import tranches as tranches_module
 from trex.execution.worker_supervision import supervise_worker_slots
 from trex.identity import StorageWriteError
@@ -155,18 +156,18 @@ def test_an_unreadable_prepared_pin_is_unknown_not_a_legacy_run(tmp_path, monkey
 # ---------------------------------------------------------------- landed claims
 
 def _fault_after_replace(monkeypatch, ledger, predicate):
-    """_durable_write replaces the ledger, then the directory fsync fails once (EIO) when predicate(state)."""
-    real = tranches_module._durable_write
+    """A commit's journal line is appended, then its fsync fails once (EIO) when predicate(state)."""
+    real = ledger_store._append_journal
     disk = {"on": True, "hits": 0}
 
-    def write(path, text):
-        identity = real(path, text)
-        if disk["on"] and Path(path) == ledger.path and predicate(json.loads(text)):
+    def write(path, data, *args):
+        identity = real(path, data, *args)
+        if disk["on"] and predicate(tranches_module.load_state(ledger.root)):
             disk["on"] = False
             disk["hits"] += 1
             raise OSError(*EIO)
         return identity
-    monkeypatch.setattr(tranches_module, "_durable_write", write)
+    monkeypatch.setattr(ledger_store, "_append_journal", write)
     return disk
 
 
@@ -202,13 +203,9 @@ def test_a_landed_generation_claim_stands_and_its_launch_proceeds(bridge, monkey
 
 def test_a_commit_whose_replace_did_not_land_still_raises(bridge, monkeypatch):
     adapter, candidate, pdb = bridge
-    real = tranches_module._durable_write
-
-    def write(path, text):
-        if Path(path) == adapter.ledger.path:
-            raise OSError(*EIO)  # before os.replace: nothing landed
-        return real(path, text)
-    monkeypatch.setattr(tranches_module, "_durable_write", write)
+    def write(path, data, *args):
+        raise OSError(*EIO)  # before the append: nothing landed
+    monkeypatch.setattr(ledger_store, "_append_journal", write)
     revision = adapter.ledger.read()["revision"]
     with pytest.raises(StorageWriteError):
         adapter.guarded_dispatch(candidate, lambda: 1)

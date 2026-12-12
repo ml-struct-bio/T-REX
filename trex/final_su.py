@@ -156,14 +156,14 @@ def _ledger_state(run: Path) -> tuple[dict | None, bool, dict]:
     quarantined (``observations.ledger.auto_quarantine``) and ``incomplete`` is terminal for it.
 
     Read through the ledger's own load and normalisation without its shared lock, which would
-    create or open the lock file for writing: writers replace the file atomically, and a frozen run
-    directory may be read-only."""
+    create or open the lock file for writing: writers replace the snapshot atomically and only append
+    to the journal, and a frozen run directory may be read-only."""
     if not (run / "archive" / "sequence_tranches.json").is_file():
         return None, False, {"admitted_L_unevaluated": {}, "advisory_observations_unevaluated": {}}
-    from .execution.tranches import TrancheLedger, drain_complete
+    from .execution.tranches import TrancheLedger, _prepare_loaded, drain_complete, load_state
     from .observations.ledger import records
-    ledger = TrancheLedger(run / "archive")
-    state = ledger._read()
+    state = load_state(run / "archive")
+    _prepare_loaded(state)
     view = {"obligations": {oid: o.get("status") for oid, o in state.get("obligations", {}).items()},
             "batches": {bid: b.get("batch_sealed") for bid, b in state.get("batches", {}).items()}}
 
@@ -176,7 +176,7 @@ def _ledger_state(run: Path) -> tuple[dict | None, bool, dict]:
         return counts
     unevaluated = {"admitted_L_unevaluated": closed(state.get("obligations", {}), quarantined=True),
                    "advisory_observations_unevaluated": closed(records(state), quarantined=False)}
-    return view, not drain_complete(ledger._barrier(state)), unevaluated
+    return view, not drain_complete(TrancheLedger._barrier(state)), unevaluated
 
 
 def _unreadable_rows(root: Path, skips: dict) -> list[dict]:

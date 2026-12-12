@@ -17,6 +17,7 @@ from trex import controller
 from trex.archive import Archive
 from trex.campaign.runtime import WorkerSlot
 from trex.execution import tranche_controller as tranche_controller_module
+from trex.execution import ledger_store
 from trex.execution import tranches as tranches_module
 from trex.execution.worker_accounting import SettlementPending
 from trex.execution.worker_receipts import observe_worker
@@ -65,8 +66,8 @@ def test_ledger_write_failure_while_sealing_is_pending_and_settles_once(bridge, 
     adapter, candidate, pdb = bridge
     adapter.archive._sequence_tranche_controller = adapter
     monkeypatch.setattr(fake_generator_plugin, 'parse_records', lambda *a: [_native(candidate, "r1", pdb, 0)])
-    disk = _switch(monkeypatch, tranches_module, "_durable_write",
-                   lambda path, text: path == adapter.ledger.path and '"batch_sealed":true' in text)
+    disk = _switch(monkeypatch, ledger_store, "_append_journal",
+                   lambda path, data, *_: '"batch_sealed":true' in data.decode())
     slot = _finished(candidate, tmp_path / "out")
     with pytest.raises(SettlementPending):
         _parse(slot, adapter, .01)

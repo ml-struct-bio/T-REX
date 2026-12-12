@@ -1,6 +1,4 @@
 """Existing read-only outcome joins, shared by report entry points."""
-import hashlib
-import json
 from trex.analysis import _read_jsonl
 from trex.identity import digest
 
@@ -9,8 +7,8 @@ def execution_outcomes(root):
     path=root/'sequence_tranches.json'
     if not path.exists():
         return {'status':'unavailable','source':str(path)}
-    raw=path.read_bytes()
-    state=json.loads(raw)
+    from trex.execution.tranches import load_state
+    state=load_state(root)
     results, errors=_read_jsonl(root/'result_records.jsonl')
     by_id={}
     for row in results:
@@ -42,7 +40,7 @@ def execution_outcomes(root):
             'dispatch_state':batch.get('dispatch_state'),
             'batch_sealed':batch['batch_sealed'],
             'charged_gpu_h':batch['charged_gpu_h'],'observations':observations})
-    return {'status':'read','source':str(path),'sha256':hashlib.sha256(raw).hexdigest(),
+    return {'status':'read','source':str(path),'sha256':digest(state),
             'ledger_revision':state['revision'],'result_parse_errors':errors,'batches':batches,
             'scope':'Eventual ledger outcomes at audit time, NOT facts available at an earlier decision. '
                     'Join to decisions by exact candidate_id; no inferred launch SU or reconstructed past context.'}

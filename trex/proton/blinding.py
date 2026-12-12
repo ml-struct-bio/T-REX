@@ -314,11 +314,13 @@ def withheld(current: dict, record) -> bool:
 
 
 def read_state(archive_root) -> dict | None:
-    """Read-only ledger state (no lock file is created; atomic replace makes it consistent)."""
+    """Read-only ledger state (no lock file is created; the committed snapshot + journal are read
+    lock-free and folded)."""
     path = Path(archive_root) / "sequence_tranches.json"
     if not path.is_file():
         return None
-    return json.loads(path.read_text())
+    from ..execution.ledger_store import read_folded
+    return read_folded(path)[0]
 
 
 def visible_results(archive, results, *, state=None):

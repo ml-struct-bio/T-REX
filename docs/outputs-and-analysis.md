@@ -33,6 +33,7 @@ selected record fields.
 | `complexa_artifacts/` | Checksummed preserved Complexa structures; result records retain native-source paths |
 | `llm_inputs/` | Exact saved role messages referenced by hash from call records, including supplied context and dependency re-decision rounds |
 | `sequence_tranches.json` | Latest canonical evaluation obligations and `advisory_observations` (queued/running/held/pending_cpu_receipt/complete/incomplete), attempts and receipt paths |
+| `sequence_tranches.journal.jsonl` | The changes committed since `sequence_tranches.json` was last written; read the ledger with `trex.execution.tranches.load_state(archive)`, which applies them |
 | `provider_budget.json` | Reported provider costs, spending allowance and reserved/unresolved attempts; local serving has a separate GPU cost |
 
 JSONL streams append records without overwriting earlier lines. Checkpoints and

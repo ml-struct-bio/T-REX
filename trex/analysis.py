@@ -755,7 +755,8 @@ def decision_trace(root: Path, *, limit: int = 10, tick_ids: Iterable[str] | Non
     dispatches = _records(root, "dispatch_records.jsonl")
     from .reporting.decisions import launch_reasons
     try:
-        approval_ledger = json.loads((root / "sequence_tranches.json").read_text())
+        from .execution.tranches import load_state
+        approval_ledger = load_state(root)
     except (OSError, ValueError):
         approval_ledger = {}
 

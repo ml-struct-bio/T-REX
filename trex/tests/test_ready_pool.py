@@ -7,6 +7,7 @@ import pytest
 from trex import decision_rule_profiles
 from trex.execution import campaign_runtime as runtime
 from trex.execution import control_actions as ca
+from trex.execution import ledger_store
 from trex.execution.ready_pool import ReadyPool
 from trex.identity import digest
 from trex.schemas import ActionCandidate, CandidateDecision, HypothesisCard
@@ -179,7 +180,7 @@ def test_interruption_between_offer_preparation_and_publication(obs, monkeypatch
         with monkeypatch.context() as scoped:
             def fail_write(*args):
                 raise OSError("injected crash between preparing the offers and writing the ledger")
-            scoped.setattr(tranches, "_durable_write", fail_write)
+            scoped.setattr(ledger_store, "_append_journal", fail_write)
             with pytest.raises(OSError, match="injected crash"):
                 commit()
     else:

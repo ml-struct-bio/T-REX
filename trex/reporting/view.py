@@ -41,7 +41,13 @@ def read_files(root):
     names = set(FILES)
     names.update(p.name for pattern in ('llm_auth_stop_*.json', 'llm_context_stop_*.json')
                  for p in root.glob(pattern))
-    return {name: (root/name).read_bytes() for name in sorted(names) if (root/name).is_file()}
+    data = {name: (root/name).read_bytes() for name in sorted(names) if (root/name).is_file()}
+    from ..execution.ledger_store import JOURNAL_FILE, _encode
+    if 'sequence_tranches.json' in data and (root/JOURNAL_FILE).is_file():
+        # The committed ledger is the snapshot plus its journal: capture its folded encoding.
+        from ..execution.tranches import load_state
+        data['sequence_tranches.json'] = _encode(load_state(root)).encode()
+    return data
 
 
 def capture(root, attempts=3):

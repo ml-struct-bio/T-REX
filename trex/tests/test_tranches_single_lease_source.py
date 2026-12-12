@@ -25,13 +25,20 @@ from trex.execution import campaign_runtime as runtime
 from trex.execution import resource_watch
 from trex.execution import tranches as ledger_module
 from trex.execution.control_actions import apply_actions
-from trex.execution.tranches import TrancheLedger, _file_identity
+from trex.execution.ledger_store import Store
+from trex.execution.tranches import TrancheLedger
 from trex.identity import exclusive_lock
 from trex.tests.fixtures.campaign_control import action, built, campaign, launch  # noqa: F401 - pytest fixture
 from trex.tests.fixtures.sequence_tranches import make_ledger, reserve
 from trex.tests.fixtures.tranche_controller import bridge  # noqa: F401 - pytest fixture (campaign uses it)
 
 EIO = (5, "Input/output error")
+
+
+def _process(ledger):
+    """``ledger`` as another process holds it: its own committed state and lease views."""
+    ledger.store = Store(ledger.path)
+    return ledger
 OLDER_READER = "older-reader"
 
 
@@ -79,7 +86,7 @@ def _older_read_finishing_late(tmp_path, monkeypatch, *, writer_process, update)
     setup = make_ledger(tmp_path)
     reserve(setup, "g", native_cap_gpu_h=3 / 3600)
     reserve(setup, "h")
-    reader = TrancheLedger(tmp_path)  # one process's shared reader, at its first reads
+    reader = _process(TrancheLedger(tmp_path))  # one process's shared reader, at its first reads
     writer = reader if writer_process == "same" else setup
     ledger_open = _LedgerOpen(monkeypatch, reader.path)
     errors = []
@@ -185,7 +192,7 @@ def test_the_ledger_is_parsed_once_per_committed_change_for_every_reader(tmp_pat
     ledger = make_ledger(tmp_path)
     reserve(ledger)
     reserve(ledger, "h")
-    reader = TrancheLedger(tmp_path)
+    reader = _process(TrancheLedger(tmp_path))
     parses = []
     real = json.loads
     def parsed_ledger(raw, *a, **k):
@@ -208,7 +215,7 @@ def test_the_ledger_is_parsed_once_per_committed_change_for_every_reader(tmp_pat
 def test_a_failed_read_keeps_the_last_good_view(tmp_path, monkeypatch):
     ledger = make_ledger(tmp_path)
     reserve(ledger, native_cap_gpu_h=.1)
-    reader = TrancheLedger(tmp_path)
+    reader = _process(TrancheLedger(tmp_path))
     assert reader.lease("g")["cap_gpu_h"] == .1  # a good view
     ledger._mutate("extend", {}, lambda s: s["batches"]["g"].update(cap_gpu_h=.2, lease_revision=2))
     real = Path.open
@@ -318,15 +325,20 @@ def test_a_commit_of_this_process_costs_its_readers_no_parse(tmp_path, monkeypat
     another process's commit (an operator command) is parsed, once."""
     ledger = make_ledger(tmp_path)
     reserve(ledger)
-    other = TrancheLedger(tmp_path)
+    other = _process(TrancheLedger(tmp_path))
     ledger._mutate("extend", {}, lambda s: s["batches"]["g"].update(cap_gpu_h=.2, lease_revision=2))
-    assert ledger._lease_cache[0] == _file_identity(os.stat(ledger.path))
+    assert ledger.store.lease_cache[0] == ledger.store.files_key()
     parses, real = [], json.loads
-    monkeypatch.setattr(ledger_module.json, "loads", lambda raw, *a, **k: parses.append(1) or real(raw, *a, **k))
+    def parsed_ledger(raw, *a, **k):
+        value = real(raw, *a, **k)
+        if isinstance(value, dict) and value.get("schema") == ledger_module.LEDGER_SCHEMA:
+            parses.append(1)
+        return value
+    monkeypatch.setattr(ledger_module.json, "loads", parsed_ledger)
     assert ledger.lease("g")["cap_gpu_h"] == .2 and parses == []
     monkeypatch.undo()
     other._mutate("stop", {}, lambda s: s["batches"]["g"].update(stop_requested=True))
-    monkeypatch.setattr(ledger_module.json, "loads", lambda raw, *a, **k: parses.append(1) or real(raw, *a, **k))
+    monkeypatch.setattr(ledger_module.json, "loads", parsed_ledger)
     assert ledger.lease("g")["stop_requested"] and ledger.lease("g")["cap_gpu_h"] == .2
     assert len(parses) == 1
 

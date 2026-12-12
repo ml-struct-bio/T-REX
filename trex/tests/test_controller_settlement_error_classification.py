@@ -16,6 +16,7 @@ import pytest
 from trex import controller
 from trex.archive import Archive
 from trex.campaign.runtime import WorkerSlot
+from trex.execution import ledger_store
 from trex.execution import tranches as tranches_module
 from trex.execution.worker_accounting import SettlementPending, launch_key
 from trex.execution.worker_receipts import observe_worker
@@ -258,25 +259,24 @@ def test_a_ledger_lock_error_is_pending_not_a_parse_failure(bridge, tmp_path, mo
 
 @pytest.mark.parametrize("landed", ["first_commit", "seal_commit", "not_landed"])
 def test_a_ledger_error_around_the_replace_settles_exactly_once(bridge, tmp_path, monkeypatch, landed, fake_generator):
-    """The ledger is replaced, then _durable_write's directory fsync fails (EIO) -- after the
-    settlement's first commit or after the seal commit. A replace that landed is the commit (a claim
-    cannot be replayed), so the settlement completes at once; an error before the replace keeps it
-    pending and the retry settles once."""
+    """The ledger journal line is appended, then its fsync fails (EIO) -- after the settlement's first
+    commit or after the seal commit. An append that landed is the commit (a claim cannot be replayed),
+    so the settlement completes at once; an error before the append keeps it pending and the retry
+    settles once."""
     adapter, candidate, pdb = bridge
     adapter.archive._sequence_tranche_controller = adapter
     monkeypatch.setattr(fake_generator, 'parse_records', lambda *a: [_native(candidate, "r1", pdb, 0)])
-    real = tranches_module._durable_write
+    real = ledger_store._append_journal
     disk = {"on": True}
 
-    def write(path, text):
-        if disk["on"] and Path(path) == adapter.ledger.path and landed == "not_landed":
-            raise OSError(*EIO)  # before os.replace: nothing landed
-        identity = real(path, text)
-        if disk["on"] and Path(path) == adapter.ledger.path and (
-                landed == "first_commit" or json.loads(text)["batches"]["g"]["batch_sealed"]):
+    def write(path, data, *args):
+        if disk["on"] and landed == "not_landed":
+            raise OSError(*EIO)  # before the append: nothing landed
+        identity = real(path, data, *args)
+        if disk["on"] and (landed == "first_commit" or '"batch_sealed":true' in data.decode()):
             raise OSError(*EIO)
         return identity
-    monkeypatch.setattr(tranches_module, "_durable_write", write)
+    monkeypatch.setattr(ledger_store, "_append_journal", write)
     slot = _finished(candidate, tmp_path / "out")
     _supervise(slot, adapter, 136.0)
     assert _rows(adapter.archive) == ["r1"]
@@ -568,8 +568,8 @@ def test_a_storage_error_in_the_terminal_row_branch_is_pending(bridge, tmp_path,
     slot.tick_id = "tick001"
     observe_worker(slot, now=136.0, return_code=0)
     _dispatch(adapter.archive, slot)
-    disk = _switch(monkeypatch, tranches_module, "_durable_write",
-                   lambda path, text: path == adapter.ledger.path and '"batch_sealed":true' in text)
+    disk = _switch(monkeypatch, ledger_store, "_append_journal",
+                   lambda path, data, *_: '"batch_sealed":true' in data.decode())
     with pytest.raises(SettlementPending):
         _parse(slot, adapter, .01)  # the completion row is archived; the seal fails
     with pytest.raises(RuntimeError, match=r"Cannot resume: settlement of previous workers \['d1'\] is pending"):

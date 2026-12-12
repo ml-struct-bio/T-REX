@@ -11,6 +11,7 @@ from .dispatch_outcomes import (is_dispatch_deferred,
     unambiguous_launch_index as _unambiguous_launch_index,
     resolve_dispatch_launch as _resolve_dispatch_launch)
 
+import copy
 import hashlib
 import json
 import os
@@ -739,7 +740,7 @@ def run_live_tick(
         from .execution.tranche_controller import active as active_recent_adapter
         from .execution.allocation_accounting import recent_gpu_h
         recent_adapter = active_recent_adapter(archive)
-        recent_cost = recent_gpu_h(recent_adapter.ledger.read(),recent_window) if recent_adapter is not None else {'worker':None,'allocated':None}
+        recent_cost = recent_gpu_h(recent_adapter.ledger._read_view(),recent_window) if recent_adapter is not None else {'worker':None,'allocated':None}
         recent_allocated_worker_gpu_h = recent_cost['worker']
     timing.mark('window_and_coverage')
     clustering_phase = cluster_evidence_results(
@@ -799,8 +800,9 @@ def run_live_tick(
     if (archive.root / "sequence_tranches.json").is_file():
         from .execution.tranches import TrancheLedger
         _ledger = TrancheLedger(archive.root)
-        summary_state = _ledger.read()
-        tranche_summary = _ledger.summary(state=summary_state)
+        summary_state = _ledger._read_view()
+        # The summary embeds members of the shared view; the evidence owns a copy.
+        tranche_summary = copy.deepcopy(_ledger.summary(state=summary_state))
         # Whole-archive invalid finals by label and by family, so a family whose
         # draws are mostly rejected cannot keep looking cheap per design.
         invalid_final_health = _ledger.invalid_final_health(state=summary_state)
@@ -1132,7 +1134,7 @@ def run_live_tick(
         context = current.task_context
         skip_empty = (not skip_llm and not supervision_hypotheses and not selector_pool
                       and waiting_for_first_results(context, now=time.time())
-                      and adapter.ledger.read()["revision"] == context["ledger_revision"])
+                      and adapter.ledger._read_view()["revision"] == context["ledger_revision"])
         phase = run_supervision_phase(replace(supervision_request, evidence=current), dependencies,
             skip_empty=skip_empty,
             **({"source_hypotheses": supervision_hypotheses}

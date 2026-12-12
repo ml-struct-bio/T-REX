@@ -744,7 +744,7 @@ class TrancheController:
         observed finals use content-hash order (explicit import compatibility
         ordering), never native score or accepted/rejected preference.
         """
-        state = self.ledger.read()
+        state = self.ledger._read_view()
         batch = state["batches"][candidate.candidate_id]
         cpu_charge = {}
         if 'cpu_cap_core_h' in batch:
@@ -1084,7 +1084,7 @@ class TrancheController:
             released = self.ledger.release_undispatchable().get(candidate.candidate_id)
             if released:
                 raise PermanentDispatchSkip("released_unstarted: " + released)
-            closed = self.ledger.read()["batches"].get(candidate.candidate_id)
+            closed = self.ledger._read_view()["batches"].get(candidate.candidate_id)
             if closed is not None and closed["batch_sealed"]:
                 raise PermanentDispatchSkip("generation batch closed: " + closed["dispatch_state"])
             try:
@@ -1094,7 +1094,7 @@ class TrancheController:
                         raise ValueError("Proton registered authority changed before dispatch")
                 if self.adaptive:
                     from .campaign_runtime import validate_parent
-                    batch = self.ledger.read()["batches"][candidate.candidate_id]
+                    batch = self.ledger._read_view()["batches"][candidate.candidate_id]
                     if batch.get("approved_candidate") != to_jsonable(candidate):
                         raise ValueError("Candidate changed after resource approval")
                     validate_parent(self, candidate)
@@ -1314,7 +1314,7 @@ class TrancheController:
         launch are annotated before the launch's finals are admitted).
         """
         from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
-        state = self.ledger.read()
+        state = self.ledger._read_view()
         claim = state["claims"].get(row["molecule_key"])
         if claim is not None:
             return claim == digest([state["archive_id"], row["request_key"]])
@@ -1412,7 +1412,7 @@ class TrancheController:
         """reserved_wave_l_priority_v1: ready L sorts first; no idle worker is held back."""
         if candidate.config_delta.get("tranche_obligation_id") or candidate.config_delta.get("evaluator_canary_id"):
             return None
-        state = self.ledger.read()
+        state = self.ledger._read_view()
         if candidate.config_delta.get("observation_id"):
             # Approved observations drain like admitted L despite a lease overrun.
             if candidate.method_family == "observation_af2" and state["evaluator_health"] not in {"healthy", "degraded"}:
@@ -1462,7 +1462,7 @@ class TrancheController:
         queued/running/held, and no committed tau-calibration repeat is outstanding.
         Approved but never-started generation is not drained: it stays reserved for a
         resume and its lease rules apply."""
-        state = self.ledger.read()
+        state = self.ledger._read_view()
         return (not busy and not self.ledger._barrier(state)["active_obligation_ids"]
                 and not self.calibration_outstanding(state))
 
@@ -1507,7 +1507,7 @@ class TrancheController:
         round by the tail rule or the budget (ReservationRejected/TailRejected, both
         ValueError), admits nothing more in this call; a refusal never raises into the loop."""
         from .tranches import IDLE_BACKFILL
-        if free_slots <= 0 or self.ledger._backfill_choice(self.ledger.read(), frozenset()) is None:
+        if free_slots <= 0 or self.ledger._backfill_choice(self.ledger._read_view(), frozenset()) is None:
             return []
         strict = frozenset(r.result_id for r in self.archive.iter_records(ResultRecord, copy_records=False)
                            if (r.bins or {}).get("canonical_evaluation_class") == "strict")
@@ -1543,7 +1543,7 @@ class TrancheController:
     def idle_backfill_running(self) -> set[str]:
         """Admitted canonical L not yet terminal that an idle-worker backfill admitted."""
         from .tranches import ACTIVE_OBLIGATION_STATUSES, IDLE_BACKFILL
-        state = self.ledger.read()
+        state = self.ledger._read_view()
         return {oid for oid, o in state["obligations"].items() if o["status"] in ACTIVE_OBLIGATION_STATUSES
                 and str((state["rounds"].get(o.get("round_id")) or {}).get("request_id", "")).startswith(
                     IDLE_BACKFILL + ":")}
@@ -1566,7 +1566,7 @@ class TrancheController:
     def calibration_outstanding(self, state=None) -> list[str]:
         """Admitted tau-calibration repeats not yet terminal (the stop/drain exit waits for them)."""
         from ..proton.tau_calibration import outstanding
-        return outstanding(state if state is not None else self.ledger.read())
+        return outstanding(state if state is not None else self.ledger._read_view())
 
     def service_evaluator_canary(self, now: float | None = None):
         """Request a canary when the evaluator-outage rule degraded the evaluator and no admitted L can restore it."""
@@ -1603,7 +1603,7 @@ class TrancheController:
         if busy or pending:
             return None
         from .tranches import drain_complete
-        state = self.ledger.read()
+        state = self.ledger._read_view()
         barrier = self.ledger._barrier(state)
         # With nothing busy and nothing queued, outstanding committed L is a
         # genuine stall an operator resolves (held attempt, unstarted round), so the

@@ -23,16 +23,20 @@ def enabled(config):
 
 
 def inputs(root):
+    """Content hashes of the inputs; the ledger's is the digest of its committed state (snapshot +
+    journal), which equals the file's own SHA256 for a snapshot-only ledger."""
     from ..af2_observation import file_sha256
+    from .tranches import load_state
     root = Path(root)
-    return {name: file_sha256(root / name) if (root / name).is_file() else None for name in INPUTS}
+    return {name: (digest(load_state(root)) if name == "sequence_tranches.json" else file_sha256(root / name))
+            if (root / name).is_file() else None for name in INPUTS}
 
 
 def drained(adapter, state=None, unresolved_decision=None):
     """Whether all admitted work and decision writers have settled."""
     if unresolved_decision is not None:
         return False
-    state = adapter.ledger.read() if state is None else state
+    state = adapter.ledger._read_view() if state is None else state
     if any(not batch["batch_sealed"] or batch["dispatch_state"] == "claimed"
            for batch in state["batches"].values()):
         return False

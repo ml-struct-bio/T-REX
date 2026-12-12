@@ -28,6 +28,7 @@ def fresh(harness, monkeypatch, request):
     state = {**loop.tranches.ledger.read(), "evaluator_health": "healthy",
              "scientific_decisions": {}}
     monkeypatch.setattr(loop.tranches.ledger, "read", lambda: state)
+    monkeypatch.setattr(loop.tranches.ledger, "_read_view", lambda: state)
     monkeypatch.setattr(loop.tranches.ledger, "_barrier",
                         lambda state: loop.tranches.ledger.barrier(), raising=False)
     monkeypatch.setattr(controller, "_tranche_planning_signature", real_signature)

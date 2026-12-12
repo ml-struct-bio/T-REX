@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from trex.decision_rule_profiles import a5x_decision_rules
+from trex.execution import tranches as T
 from trex.execution.tranches import L_RESERVE_MIN_ATTEMPTS, L_attempt_reserve, TrancheLedger
 from trex.identity import digest
 from trex.tests.fixtures.sequence_tranches import complete, drain, make_ledger, reserve, row
@@ -84,7 +85,7 @@ def test_settlement_cannot_reprice_an_existing_open_round(tmp_path, stored_rate)
     rid = ledger.read()["batches"]["open"]["round_ids"][0]
     if not stored_rate:
         # State written before open rounds recorded their committed price.
-        state = json.loads(ledger.path.read_text())
+        state = T.load_state(tmp_path)
         del state["rounds"][rid]["attempt_reserve_gpu_h"]
         ledger.path.write_text(json.dumps(state))
     ledger = TrancheLedger(tmp_path)

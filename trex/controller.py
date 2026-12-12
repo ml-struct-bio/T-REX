@@ -2564,7 +2564,7 @@ class _TrancheLoop:
             _record_controller_error(self.archive, tick_id=f"tick{self.round_id:03d}_loop",
                 phase="auxiliary_at_cutoff", error=RuntimeError(str(auxiliary["errors"])))
         from .execution import allocation_accounting
-        allocation = allocation_accounting.summary(self.tranches.ledger.read())
+        allocation = allocation_accounting.summary(self.tranches.ledger._read_view())
         elapsed = (allocation["elapsed_wall_h"] if allocation is not None else
             self.elapsed_offset_h + (time.monotonic() - self.started_monotonic) / 3600.0)
         _write_stop_checkpoint(self.archive, target_id=self.target.target_id, round_id=self.round_id,
@@ -2632,7 +2632,7 @@ class _TrancheLoop:
             # This exit means "admitted L drained", not "planning may run".
             # Tau-calibration repeats are committed with their block and drain like L.
             from .execution import cutoff
-            if cutoff.drained(tranches, tranches.ledger.read()):
+            if cutoff.drained(tranches, tranches.ledger._read_view()):
                 print("[sequence_tranche] fixed qualification wave and admitted L drained", flush=True)
                 return "stop"
         _check_llm_health(self, tranches)
@@ -3242,7 +3242,7 @@ def _tranche_planning_signature(archive, target, pool, pending, tranches) -> tup
     per-batch evidence readiness is part of the signature; without it a
     zero-approval backoff could outlive the evidence that would change the next
     decision."""
-    state = tranches.ledger.read()
+    state = tranches.ledger._read_view()
     barrier = tranches.ledger._barrier(state)
     results = sum(1 for r in archive.iter_records(ResultRecord, copy_records=False) if r.target_id == target.target_id)
     busy = tuple(sorted(slot.cand.candidate_id for slot in pool if slot.busy and slot.cand is not None))

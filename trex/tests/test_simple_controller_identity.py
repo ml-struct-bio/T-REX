@@ -4,6 +4,7 @@ import uuid
 import pytest
 
 from trex.identity import RecordRef, atomic_json
+from trex.execution.ledger_store import JOURNAL_FILE, Store
 from trex.execution.tranches import TrancheLedger
 from trex.tests.fixtures.tranche_controller import bridge
 
@@ -50,11 +51,13 @@ def test_foreign_ledger_never_replaces_a_verified_lease(bridge):
     wrong["revision"] += 1
     wrong["batches"]["g"]["lease_expires_at"] += 10000
     atomic_json(adapter.ledger.path, wrong)
+    (adapter.ledger.root / JOURNAL_FILE).unlink()  # the whole committed ledger is foreign
     with pytest.raises(ValueError, match="origin mismatch"):
         adapter.ledger.read()
     # An unreadable state keeps only the previous verified cap/expiry.
     assert adapter.ledger.lease("g") == before
-    # A reader without a verified view cannot grant any lease.
+    # A reader without a verified view (another process) cannot grant any lease.
     fresh = TrancheLedger(adapter.ledger.root)
+    fresh.store = Store(fresh.path)
     with pytest.raises(ValueError, match="origin mismatch"):
         fresh.lease("g")

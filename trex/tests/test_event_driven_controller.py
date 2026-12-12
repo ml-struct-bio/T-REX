@@ -508,6 +508,7 @@ def test_simple_controller_idle_planning_waits_for_state_or_timer(harness, monke
     loop.tranches.config['zero_approval_replan_after_s'] = 60.0
     state = {**loop.tranches.ledger.read(), 'evaluator_health': 'healthy'}
     monkeypatch.setattr(loop.tranches.ledger, 'read', lambda : state)
+    monkeypatch.setattr(loop.tranches.ledger, '_read_view', lambda : state)
     monkeypatch.setattr(loop.tranches.ledger, '_barrier', lambda state: loop.tranches.ledger.barrier(), raising=False)
     monkeypatch.setattr(controller, '_tranche_planning_signature', _tranche_planning_signature)
     now = [controller.time.time()]

@@ -20,6 +20,7 @@ from trex import controller
 from trex.archive import Archive
 from trex.campaign.runtime import WorkerSlot
 from trex.execution import tranche_controller as tranche_controller_module
+from trex.execution import ledger_store
 from trex.execution import tranches as tranches_module
 from trex.execution.resource_watch import marker_path
 from trex.execution.worker_accounting import SettlementPending, launch_key
@@ -291,6 +292,7 @@ def test_an_L_row_is_not_archived_incomplete_on_a_storage_read_error(bridge, tmp
     adapter, action, _, out = _claimed_L(bridge, tmp_path)
     row = ResultRecord("L1", [action.candidate_id], "target_frame_test", action.method_family,  {},
                         .001, "ok", {"evaluation_status": "complete"}, {})
+    adapter.ledger.path.write_text(adapter.ledger.path.read_text() + "\n")  # not this process's commit: read the files
     _fail_text_reads(monkeypatch, adapter.ledger.path)
     # Not archived as incomplete, which would finish the attempt as a "receipt" failure.
     with pytest.raises(StorageWriteError):
@@ -378,8 +380,8 @@ def test_a_settlement_retry_after_a_nonzero_exit_adds_no_second_terminal_row(bri
     adapter, candidate, pdb = bridge
     adapter.archive._sequence_tranche_controller = adapter
     monkeypatch.setattr(fake_generator_plugin, 'parse_records', lambda *a: [_native(candidate, "r1", pdb, 0)])
-    disk = _switch(monkeypatch, tranches_module, "_durable_write",
-                   lambda path, text: path == adapter.ledger.path and '"batch_sealed":true' in text)
+    disk = _switch(monkeypatch, ledger_store, "_append_journal",
+                   lambda path, data, *_: '"batch_sealed":true' in data.decode())
     slot = _finished(candidate, tmp_path / "out")
     call = lambda elapsed: controller._parse_and_archive_worker_output(slot, return_code=1, archive=adapter.archive,
         target=adapter.target, auto_chain_sequence=[0], elapsed_gpu_hours=elapsed)
@@ -408,8 +410,8 @@ def test_restart_settles_an_archived_terminal_row_at_the_measured_interval(bridg
     observe_worker(slot, now=136.0, return_code=0)
     _dispatch(adapter.archive, slot)
     monkeypatch.setattr(fake_generator_plugin, 'parse_records', lambda *a: [])
-    disk = _switch(monkeypatch, tranches_module, "_durable_write",
-                   lambda path, text: path == adapter.ledger.path and '"batch_sealed":true' in text)
+    disk = _switch(monkeypatch, ledger_store, "_append_journal",
+                   lambda path, data, *_: '"batch_sealed":true' in data.decode())
     with pytest.raises(SettlementPending):  # the terminal row is archived; the seal fails
         _parse(slot, adapter, .01)
     assert _rows(adapter.archive) == ["completion"]
@@ -506,7 +508,7 @@ def test_a_ledger_load_error_inside_a_mutation_is_pending_not_a_parse_failure(br
     from contextlib import contextmanager
     adapter, action, oid, out = _claimed_L(bridge, tmp_path)
     held, disk = {"on": False}, {"on": True}
-    real_lock, real_load = tranches_module.exclusive_lock, tranches_module.TrancheLedger._load
+    real_lock, real_load = tranches_module.exclusive_lock, tranches_module.TrancheLedger._sync
     @contextmanager
     def exclusive_lock(path):
         with real_lock(path):
@@ -515,15 +517,12 @@ def test_a_ledger_load_error_inside_a_mutation_is_pending_not_a_parse_failure(br
                 yield
             finally:
                 held["on"] = False
-    def load(self):
+    def load(self, **kwargs):
         if held["on"] and disk["on"]:
             raise OSError(*EIO)  # only the load inside _mutate (finish_evaluation here)
-        return real_load(self)
+        return real_load(self, **kwargs)
     monkeypatch.setattr(tranches_module, "exclusive_lock", exclusive_lock)
-    monkeypatch.setattr(tranches_module.TrancheLedger, "_load", load)
-    # The next mutation would reuse this process's last committed state; drop it so the
-    # finish_evaluation loads the ledger from disk, where the error is injected.
-    adapter.ledger._mutation_state = None
+    monkeypatch.setattr(tranches_module.TrancheLedger, "_sync", load)
     slot = _finished(action, out)
     with pytest.raises(SettlementPending):
         _parse(slot, adapter, .01)

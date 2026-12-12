@@ -122,7 +122,7 @@ def test_events_are_append_only_and_no_change_writes_nothing(tmp_path):
     reserve(ledger)
     ledger.offer('g', rows=[row(ledger, n) for n in range(3)])
     state = ledger.read()
-    raw = ledger.path.read_text()
+    raw = ledger.store.committed_text()  # the snapshot + journal, folded
     assert 'events' not in state and '\n' not in raw
     assert hashlib.sha256(raw.encode()).hexdigest() == digest(state)
     events = ledger.events()
@@ -138,7 +138,6 @@ def test_events_are_append_only_and_no_change_writes_nothing(tmp_path):
     assert committed['revision'] == state['revision'] + 1
     # Each member of the committed state is encoded once; the whole state is not encoded again.
     assert encode.call_args_list.count(call(committed)) == 0
-    assert encode.call_args_list.count(call(committed['obligations'])) == 1
     mutate = inspect.getsource(TrancheLedger._mutate)
     assert mutate.count('_encode(state)') <= 3 and 'digest(state)' not in mutate and ('atomic_json' not in mutate)
 

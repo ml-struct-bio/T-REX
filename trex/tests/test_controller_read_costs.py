@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from trex.execution.ledger_store import JOURNAL_FILE
 from trex.execution.tranches import TrancheLedger
 from trex.identity import StorageWriteError
 from trex.tests.fixtures.sequence_tranches import make_ledger, reserve, row
@@ -29,7 +30,7 @@ def test_read_views_reuse_one_parse_but_transactions_stay_fresh(tmp_path, monkey
         assert barrier == ledger._barrier(state)
         assert queue['ready'] == 1
         assert ledger.queue_state()['ready'] == 1
-    assert len(calls) == 1
+    assert calls == []  # the views are built from the process's committed state, not by loading the file
     oid = next(iter(state['obligations']))
     other = TrancheLedger(tmp_path)
     other.claim_evaluation(oid, token='other-writer')
@@ -43,13 +44,14 @@ def test_read_views_reuse_one_parse_but_transactions_stay_fresh(tmp_path, monkey
 def test_read_view_invalidates_same_size_mtime_replacement_and_damage(tmp_path):
     ledger = make_ledger(tmp_path)
     assert ledger.barrier()['evaluator_health'] == 'healthy'
-    stat = ledger.path.stat()
-    changed = ledger.path.read_bytes().replace(b'"healthy"', b'"damaged"')
+    journal = tmp_path / JOURNAL_FILE  # the committed health is in the journal line of the qualification
+    stat = journal.stat()
+    changed = journal.read_bytes().replace(b'"healthy"', b'"damaged"')
     assert len(changed) == stat.st_size
     replacement = tmp_path / 'replacement'
     replacement.write_bytes(changed)
     os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    replacement.replace(ledger.path)
+    replacement.replace(journal)
     assert ledger.barrier()['evaluator_health'] == 'damaged'
     ledger.path.write_text('{bad json')
     with pytest.raises(ValueError):

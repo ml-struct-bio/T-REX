@@ -20,7 +20,7 @@ from trex.observation_binding import verify_completed_binding
 from trex.backends.af2 import canonical_l_model, canonical_l_seed, frozen_campaign_seed
 from trex.af2_models import CANDIDATE_HASH_MODEL_RULE, DEFAULT_MODEL, model_rule
 from trex.campaign_profiles import COMPLEXA_INLINE_SOURCE
-from trex.execution.tranches import drain_complete, resolved_obligation, evaluation_tranche_size
+from trex.execution.tranches import drain_complete, evaluation_tranche_size, load_state, resolved_obligation
 
 
 def audit_target_scope(spec, config, result):
@@ -59,7 +59,7 @@ def main():
     for rel, sha in spec["source_hashes"].items():
         assert file_sha256(Path(spec["source_root"]) / rel) == sha, rel
     assert result["native_family"] == spec["native_family"]
-    ledger = json.loads((root / "archive/sequence_tranches.json").read_text())
+    ledger = load_state(root / "archive")
     batches = result["ledger"]["batches"]
     assert len(batches) == 1 and drain_complete(result["ledger"]["barrier"])
     batch = next(iter(batches.values()))

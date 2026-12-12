@@ -403,7 +403,7 @@ def test_v2_ledger_event_log_feeds_the_freeze_derivation(tmp_path, monkeypatch):
     parent = e2e.admit_parent(c)
     e2e.run_block(c, parent)
     state = c.controller.ledger.read()
-    assert "events" not in state and state["storage"]["version"] == 2
+    assert "events" not in state and state["storage"]["version"] == T.STORAGE_VERSION
     events = T.committed_events(c.root, state)
     assert events == c.controller.ledger.events()
     found = _event_exposures(state, state["revision"] + 1, events)
