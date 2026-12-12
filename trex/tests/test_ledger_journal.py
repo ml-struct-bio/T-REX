@@ -109,9 +109,38 @@ def test_a_failed_mutation_leaves_no_trace_and_keeps_the_key_order(tmp_path):
     with pytest.raises(ValueError, match="refused"):
         ledger._mutate("bench", {}, partial_then_refused)
     assert list(store.state["batches"]) == order and list(store.state) == root_order
+
+    def added_then_deleted_then_refused(state):  # the saved order holds a key the undo removes
+        state["batches"]["new"] = {}
+        del state["batches"]["g"]
+        raise ValueError("refused after an add and a delete")
+    with pytest.raises(ValueError, match="an add and a delete"):
+        ledger._mutate("bench", {}, added_then_deleted_then_refused)
+    assert list(store.state["batches"]) == order and list(store.state) == root_order
     with read_only(store.state):
         assert _encode(store.state) == text == store.committed_text()
     assert json.loads((tmp_path / "sequence_tranches.events.jsonl").read_text().splitlines()[-1])["event"] != "bench"
+
+
+def test_a_landed_commit_stands_when_its_file_identity_cannot_be_read(tmp_path, monkeypatch):
+    from trex.execution import ledger_store
+    ledger = make_ledger(tmp_path)
+    reserve(ledger)
+    store, append = ledger.store, ledger_store._append_journal
+
+    def landed_then_failed(*args, **kwargs):
+        append(*args, **kwargs)
+        raise OSError("the append landed, then a later step failed")
+
+    class Unreadable(type(store.journal)):
+        def stat(self, *args, **kwargs):
+            raise OSError("stat failed")
+    monkeypatch.setattr(ledger_store, "_append_journal", landed_then_failed)
+    monkeypatch.setattr(store, "journal", Unreadable(store.journal))
+    reserve(ledger, "h")  # no rollback, no error: the commit stands without its identity
+    monkeypatch.undo()
+    assert store.state is None  # dropped; the next access loads the files
+    assert sorted(ledger.read()["batches"]) == sorted(load_state(tmp_path)["batches"]) == ["g", "h"]
 
 
 def test_a_handed_out_view_never_changes_and_unchanged_members_are_shared(tmp_path):

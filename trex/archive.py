@@ -464,11 +464,12 @@ class Archive:
 
     def _lookup(self, cls: type, field: str):
         """(parsed, n, tail, index positions or None when the field must be scanned) at this call."""
-        snapshot = self._snapshot(cls)
-        if snapshot is None:
-            return None
-        parsed, n, tail = snapshot
-        return parsed, n, tail, (parsed.positions[field] if parsed.exact[field] else None)
+        with self._read_locks[cls]:  # ``extend`` may switch a field to scans
+            snapshot = self._snapshot(cls)
+            if snapshot is None:
+                return None
+            parsed, n, tail = snapshot
+            return parsed, n, tail, (parsed.positions[field] if parsed.exact[field] else None)
 
     def records_with(self, cls: type, field: str, value: Any) -> list:
         """Borrowed rows of ``cls`` that hold ``value`` in the indexed ``field``, in archive order:

@@ -39,9 +39,9 @@ def runtime_bucket_for(candidate, *, binding=None, archive_root=None, output_dir
         if config.get("observation_id"):
             from .observations.dispatch import payload
             from .observations.ledger import records
-            from .execution.tranches import TrancheLedger
+            from .execution.tranches import load_state
             if (root / "sequence_tranches.json").is_file():
-                record = records(TrancheLedger(root)._read_view()).get(config["observation_id"])
+                record = records(load_state(root)).get(config["observation_id"])
                 if (record is not None and record.get("execution_family") == family
                         and payload(record, config.get("attempt")) == config):
                     return _bucket(record["execution_family"])

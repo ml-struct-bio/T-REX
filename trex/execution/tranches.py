@@ -42,7 +42,7 @@ from typing import Callable
 
 from ..identity import RecordRef, archive_uuid, atomic_json, digest, exclusive_lock, require_digest, storage_write
 from ..campaign_profiles import COMPLEXA_INLINE_SOURCE
-from .ledger_store import (ALL, JOURNAL_FILE, REUSE_CHECK_ENV, TRACE_ENV, _durable_write, _encode, _file_identity,
+from .ledger_store import (ALL, JOURNAL_FILE, REUSE_CHECK_ENV, _durable_write, _encode, _file_identity,
                            item_terms, keys_with, read_folded, read_only, savepoint, shared_members,
                            sorted_values, store_for)
 
@@ -867,10 +867,9 @@ def _obligation_tags(obligation) -> tuple:
     return tags
 
 
-#: (batch id, tracked?) -> (tranche size, [the batch, its rounds, its obligations], evidence). Kept only for
-#: a store's state or its current view: a view never changes an object (a commit makes new ones), and the
-#: state changes one in place only in a mutation, which marks it as touched.
-_EVIDENCE = {}
+#: Store.evidence: (batch id, tracked?) -> (tranche size, [the batch, its rounds, its obligations], evidence).
+#: Kept only for a store's state or its current view: a view never changes an object (a commit makes new
+#: ones), and the state changes one in place only in a mutation, which marks it as touched.
 _EVIDENCE_MEMBERS = ("batches", "rounds", "obligations")
 
 
@@ -879,7 +878,8 @@ def _evidence(state, batch_id) -> dict:
     def scan():
         with read_only(state):
             return TrancheLedger._launch_evidence_scan(state, batch_id)
-    if not shared_members(state, _EVIDENCE_MEMBERS):
+    store = shared_members(state, _EVIDENCE_MEMBERS)
+    if store is None:
         return scan()
     batches, rounds, obligations = (dict.__getitem__(state, name) for name in _EVIDENCE_MEMBERS)
     batch = dict.__getitem__(batches, batch_id)
@@ -895,13 +895,14 @@ def _evidence(state, batch_id) -> dict:
     deps = [batch, *[dict.get(rounds, rid) for rid in batch["round_ids"]],
             *[dict.get(obligations, oid) for oid in batch["observation_ids"]]]
     key = (batch_id, t is not None)
-    kept = _EVIDENCE.get(key)
+    memo = store.evidence
+    kept = memo.get(key)
     if kept is not None and kept[0] == size and len(kept[1]) == len(deps) and all(map(operator.is_, kept[1], deps)):
         if os.environ.get(REUSE_CHECK_ENV) and scan() != kept[2]:
             raise AssertionError("kept launch evidence differs from the full scan")
         return kept[2]
     evidence = scan()
-    _EVIDENCE[key] = (size, deps, evidence)
+    memo[key] = (size, deps, evidence)  # replaces the entry of an older batch object
     return evidence
 
 
@@ -1139,7 +1140,7 @@ class TrancheLedger:
                 return self._detach_result(result)
             with storage_write("tranche ledger commit"):
                 key = store.commit(
-                    ops, event=event, descriptor=self._storage_descriptor(), trace=os.environ.get(TRACE_ENV),
+                    ops, event=event, descriptor=self._storage_descriptor(),
                     append_events=lambda revision: self._append_events(
                         [{"revision": revision, "event": event, "time": time.time(), "payload": payload}]))
             if key is not None:

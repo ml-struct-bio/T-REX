@@ -23,7 +23,6 @@ import math
 import os
 import tempfile
 import threading
-import traceback
 import weakref
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,8 +31,6 @@ JOURNAL_FILE = "sequence_tranches.journal.jsonl"
 COMPACT_MIN_BYTES = 1 << 20
 #: Set (by the test suite) to check every commit against a full encoding (see ``Store.begin``).
 REUSE_CHECK_ENV = "TREX_CHECK_LEDGER_REUSE"
-#: A path: each commit appends what it touched and which whole members it marked (scan sites).
-TRACE_ENV = "TREX_LEDGER_TRACE"
 ALL = type("All", (), {"__repr__": lambda self: "ALL"})()  # every key of a member
 _MISSING = object()
 
@@ -95,15 +92,19 @@ def _header(base: int) -> str:
 # Change tracking (the authoritative state only; views and copies are plain dicts)
 # ---------------------------------------------------------------------------
 
+class _Unconfirmed(OSError):
+    """A commit's bytes landed but their file identity could not be read: the commit stands."""
+
+
 class _Tracker:
-    __slots__ = ("ro", "touched", "replaced", "saved", "order", "orders", "marks", "store", "sp")
+    __slots__ = ("ro", "touched", "replaced", "saved", "order", "orders", "store", "sp")
 
     def __init__(self):
         self.ro, self.store, self.sp = 0, None, None
         self.reset()
 
     def reset(self):
-        self.touched, self.replaced, self.saved, self.order, self.orders, self.marks = {}, set(), {}, None, {}, []
+        self.touched, self.replaced, self.saved, self.order, self.orders = {}, set(), {}, None, {}
 
     def mark(self, name, key):
         if self.sp is not None:
@@ -119,11 +120,7 @@ class _Tracker:
             keys.add(key)
 
     def mark_all(self, name):
-        """A whole member (a scan); recorded with its call site when tracing."""
-        if self.touched.get(name) is not ALL and os.environ.get(TRACE_ENV):
-            frames = traceback.extract_stack(limit=9)[:-3]
-            self.marks.append([name, " < ".join(f"{Path(f.filename).name}:{f.lineno}:{f.name}"
-                                                for f in reversed(frames))])
+        """A whole member (a scan)."""
         self.mark(name, ALL)
 
 
@@ -566,15 +563,20 @@ def sorted_values(state, name, fn, *params) -> list:
     return _derived("sorted", state, name, fn, params, None, False)
 
 
-def shared_members(state, names) -> bool:
-    """``state`` is a store's own state, or its ``names`` members are those of a store's current view."""
+def shared_members(state, names):
+    """The store whose own state ``state`` is, or whose current view holds ``state``'s ``names`` members; else None."""
     if getattr(state, "_t", None) is not None:
-        return _store_of(state, None, None) is not None
+        return _store_of(state, None, None)
     members = [dict.get(state, name) for name in names]
     with _STORES_LOCK:
         stores = list(_STORES.values())
-    return any(store.vmembers is not None and all(member is not None and store.vmembers.get(name) is member
-                                                  for name, member in zip(names, members)) for store in stores)
+    for store in stores:
+        with store.dlock:
+            view = store.vmembers
+            if view is not None and all(member is not None and view.get(name) is member
+                                        for name, member in zip(names, members)):
+                return store
+    return None
 
 
 def _store_of(state, name, member):
@@ -602,6 +604,16 @@ def _split_journal(data: bytes):
     if not lines:
         return None, [], 0
     return json.loads(lines[0])["base_revision"], [json.loads(line) for line in lines[1:]], end
+
+
+def _journal_base(handle):
+    """The base revision of the journal header (None without a complete header line); seeks."""
+    handle.seek(0)
+    head = handle.readline()
+    try:
+        return json.loads(head)["base_revision"] if head.endswith(b"\n") else None
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _entries_after(base, entries, revision):
@@ -718,7 +730,7 @@ def read_folded(path: Path):
             _fold(state, entry, {}, added)
         info = {"sid": sid, "format": version, "snapshot_bytes": len(text), "snapshot_revision": snapshot_revision,
                 "j_ino": jst.st_ino if jst else None, "j_off": end, "j_base": base,
-                "key": (sid, jst.st_ino if jst else None, jst.st_size if jst else 0)}
+                "key": (sid, jst.st_ino if jst else None, jst.st_size if jst else 0, base)}
         return _sorted(state, added), info
     raise ValueError("ledger snapshot kept changing during a read")
 
@@ -752,6 +764,7 @@ class Store:
         # revision ``drev``; ``dlock`` guards them and the view members against view readers.
         self.dlock = threading.Lock()
         self.entries, self.wanted, self.busy = {}, set(), False
+        self.evidence = {}  # tranches._evidence: kept launch evidence of this store's state and views
         self.invalidate()
 
     def invalidate(self):
@@ -759,22 +772,30 @@ class Store:
         self.state = self.enc = self.info = None
         self.base = self.view = self.view_text = None
         self.dirty = ALL
+        self.evidence = {}
         with self.dlock:
             self.entries, self.vmembers, self.vrev, self.drev = {}, None, None, None
 
     # -- files ---------------------------------------------------------------
 
     def files_key(self):
-        """(snapshot identity, journal inode, journal size) by stat; what lease views are cached under."""
-        jst = _stat(self.journal)
-        return _file_identity(self.path.stat()), jst.st_ino if jst else None, jst.st_size if jst else 0
+        """(snapshot identity, journal inode, size, header base); what lease views are cached under. The
+        base tells apart a recovered journal that reuses the inode and reaches the same size."""
+        try:
+            handle = self.journal.open("rb")
+        except FileNotFoundError:
+            return _file_identity(self.path.stat()), None, 0, None
+        with handle:
+            jst = os.fstat(handle.fileno())
+            return _file_identity(self.path.stat()), jst.st_ino, jst.st_size, _journal_base(handle)
 
     def stale(self) -> bool:
-        if self.state is None:
+        state, info = self.state, self.info  # another thread may invalidate() meanwhile
+        if state is None or info is None:
             return True
         key = self.files_key()
-        info = self.info
-        return key[0] != info["sid"] or (info["format"] == 3 and key[1:] != (info["j_ino"], info["j_off"]))
+        return key[0] != info["sid"] or (info["format"] == 3
+                                         and key[1:] != (info["j_ino"], info["j_off"], info["j_base"]))
 
     def sync(self, validate, *, writer=False):
         """Bring the state up to the committed files. Caller holds ``lock`` (and, to write, the
@@ -793,7 +814,8 @@ class Store:
             else:
                 with handle:
                     jst = os.fstat(handle.fileno())
-                    if jst.st_ino != info["j_ino"] or jst.st_size < info["j_off"]:
+                    if (jst.st_ino != info["j_ino"] or jst.st_size < info["j_off"]
+                            or _journal_base(handle) != info["j_base"]):
                         handle.close()
                         self._load(validate)
                     elif jst.st_size > info["j_off"]:
@@ -968,7 +990,8 @@ class Store:
                         else:
                             dict.pop(member, key, None)
                     if name in t.orders:
-                        ordered = [(key, dict.__getitem__(member, key)) for key in t.orders[name]]
+                        ordered = [(key, dict.__getitem__(member, key)) for key in t.orders[name]
+                                   if dict.__contains__(member, key)]  # not a key this mutation added
                         dict.clear(member)
                         dict.update(member, ordered)
         except BaseException:
@@ -990,7 +1013,7 @@ class Store:
         t.reset()
         self.busy = False
 
-    def commit(self, ops, *, event: str, append_events, descriptor, trace=None) -> tuple:
+    def commit(self, ops, *, event: str, append_events, descriptor) -> tuple:
         """Commit ``ops`` as the next revision; returns the files key of the commit.
 
         Order: the events log line (fsync), then the journal line (fsync). The commit stands once its
@@ -1015,13 +1038,17 @@ class Store:
                 self._write_snapshot(text, revision)
             else:
                 self._append(line, revision - 1)
+        except _Unconfirmed:
+            logging.getLogger(__name__).exception("ledger commit %s landed without its file identity", revision)
+            self.tracker.reset()
+            self.busy = False
+            self.invalidate()  # the commit stands; the next access loads the files
+            return None
         except BaseException:
             dict.__setitem__(state, "revision", revision - 1)
             self.rollback()
             raise
         try:
-            if trace:
-                self._trace(trace, event, ops, line)
             self._publish(ops, revision)
             if upgrade:
                 info["format"] = 3
@@ -1039,7 +1066,12 @@ class Store:
         except BaseException:
             self.invalidate()
             raise
-        return self.files_key()
+        try:
+            return self.files_key()
+        except OSError:
+            logging.getLogger(__name__).exception("ledger files of commit %s could not be read", revision)
+            self.invalidate()  # the commit stands; the next access loads the files
+            return None
 
     def _write_snapshot(self, text: str, revision: int):
         try:
@@ -1053,7 +1085,10 @@ class Store:
                 landed = False
             if not landed:
                 raise
-            sid = _file_identity(self.path.stat())
+            try:
+                sid = _file_identity(self.path.stat())
+            except OSError as exc:
+                raise _Unconfirmed("ledger snapshot landed; its identity is unknown") from exc
         self.info.update(sid=sid, snapshot_bytes=len(text), snapshot_revision=revision)
 
     def _append(self, line: bytes, base: int):
@@ -1073,7 +1108,10 @@ class Store:
                     except OSError:
                         pass
                 raise
-            ino = self.journal.stat().st_ino
+            try:
+                ino = self.journal.stat().st_ino
+            except OSError as exc:
+                raise _Unconfirmed("ledger journal line landed; its identity is unknown") from exc
         if created:
             info.update(j_ino=ino, j_base=base, snapshot_revision=base)
         info["j_off"] = offset + len(data)
@@ -1129,15 +1167,6 @@ class Store:
             text = full
         self._write_snapshot(text, revision)
         self._new_journal(revision)
-
-    def _trace(self, path, event, ops, line):
-        t = self.tracker
-        touched = sum((len(v) if isinstance(v := dict.get(self.state, n), dict) else 1) if k is ALL else len(k)
-                      for n, k in t.touched.items())
-        with open(path, "a") as handle:
-            handle.write(json.dumps({"event": event, "touched_items": touched,
-                                     "encoded_bytes": len(line) if line else None, "ops": len(ops),
-                                     "whole_member_marks": t.marks}) + "\n")
 
     # -- views ---------------------------------------------------------------
 
@@ -1198,7 +1227,9 @@ class Store:
             if touched is ALL or name in t.replaced or name in t.orders:
                 return None
         with self.dlock:
-            if state is not self.state and (self.vrev is None or self.vrev != self.drev):
+            # A view member is used only while it is still this store's current view, at the entries' revision.
+            if state is not self.state and (self.vrev is None or self.vrev != self.drev or self.vmembers is None
+                                            or self.vmembers.get(name) is not member):
                 return None
             entry = self.entries.get(spec)
             if entry is None:

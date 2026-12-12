@@ -163,6 +163,7 @@ def _ledger_state(run: Path) -> tuple[dict | None, bool, dict]:
     from .execution.tranches import TrancheLedger, _prepare_loaded, drain_complete, load_state
     from .observations.ledger import records
     state = load_state(run / "archive")
+    TrancheLedger(run / "archive")._validate_identity(state)  # the archive origin, as a ledger read checks
     _prepare_loaded(state)
     view = {"obligations": {oid: o.get("status") for oid, o in state.get("obligations", {}).items()},
             "batches": {bid: b.get("batch_sealed") for bid, b in state.get("batches", {}).items()}}
