@@ -59,6 +59,13 @@ def test_retired_tm_alias_or_auxiliary_owner_is_rejected_not_reconstructed(key):
     with pytest.raises(ValueError, match="Unexpected EvidenceSummary fields"):
         _reconstruct(EvidenceSummary, {**raw, key: 999})
 
+def test_a_row_written_before_the_all_scored_pass_was_removed_still_loads():
+    raw = to_jsonable(_empty_evidence())
+    old = {**raw, "duplicate_fraction": .4, "top_bin_share": .6, "top_bin_sample_count": 5,
+           "foldseek_archive_status": "ok", "foldseek_archive_coverage": 1., "foldseek_archive_result_scope": "w",
+           "whole_archive_structure_dedup_scope": "binder_chain", "whole_archive_structure_dedup_fallback_count": 0}
+    assert to_jsonable(_reconstruct(EvidenceSummary, old)) == raw
+
 # --- collapse signal -----------------------------------------------------------
 
 @pytest.mark.parametrize("role", ["planner", "supervisor"])

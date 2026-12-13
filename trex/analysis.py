@@ -689,7 +689,7 @@ def validate_archive(root: Path) -> dict[str, Any]:
         scope = latest.get("structure_dedup_scope")
         if scope not in (None, "binder_chain", "no_strict"):
             warnings.append(
-                f"latest structure dedup scope is {scope!r}, not 'binder_chain'"
+                f"latest structure dedup scope is {scope!r}, not 'binder_chain' or 'no_strict'"
             )
     return {
         "schema": VALIDATION_SCHEMA,

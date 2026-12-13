@@ -11,6 +11,12 @@ from dataclasses import fields, is_dataclass
 from functools import lru_cache
 from typing import Any
 
+#: Removed fields that rows written by earlier versions still carry; reading drops them.
+RETIRED_FIELDS = {"EvidenceSummary": frozenset({
+    "duplicate_fraction", "top_bin_share", "top_bin_sample_count", "foldseek_archive_status",
+    "foldseek_archive_coverage", "foldseek_archive_result_scope", "whole_archive_structure_dedup_scope",
+    "whole_archive_structure_dedup_fallback_count"})}
+
 
 def _inner_dataclass(ftype_str: str) -> type | None:
     """Resolve nested schema dataclasses from string annotations.
@@ -101,6 +107,9 @@ def _reconstruct(cls: type, value: Any) -> Any:
         return RecordRef.from_json(value)
     if cls is HypothesisCard:
         cls = hypothesis_record_type(value)
+    retired = RETIRED_FIELDS.get(cls.__name__)
+    if retired and not retired.isdisjoint(value):
+        value = {key: item for key, item in value.items() if key not in retired}
     unknown = set(value) - {item.name for item in fields(cls)}
     if unknown:
         raise ValueError(f"Unexpected {cls.__name__} fields: {sorted(unknown)}")
