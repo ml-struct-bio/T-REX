@@ -213,8 +213,6 @@ def _prompt_audit_snapshot(
         "run_su_per_allocated_worker_gpu_h_total": getattr(evidence, "run_su_per_allocated_worker_gpu_h_total", None),
         "gpu_h_since_last_su": getattr(evidence, "gpu_h_since_last_su", None),
         "near_miss_count": evidence.near_miss_count,
-        "duplicate_fraction": evidence.duplicate_fraction,
-        "top_bin_share": evidence.top_bin_share,
     }
     memory_audit = cross_campaign_memory_prompt_audit()
     if memory_audit is not None:
@@ -748,10 +746,8 @@ def run_live_tick(
             results=all_results,
             target=target,
             spawning_actions=spawning,
-            window_size=window_size,
             foldseek_config=cfg.foldseek,
             sequence_config=cfg.sequence_dedup,
-            recent_result_ids=frozenset(r.result_id for r in selected_recent) if recent_window is not None else None,
         )
     )
 

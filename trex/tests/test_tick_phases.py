@@ -116,7 +116,7 @@ def test_evidence_phases_keep_unclustered_strict_result_out_of_official_su() -> 
                                   'canonical_primary': 'true', 'canonical_evaluation_class': 'strict',
                                   'refilter_role': 'canonical_score_conversion'})
     target = TargetConstraint(target_id='target-1', target_class='test')
-    clustering = cluster_evidence_results(ResultClusteringRequest(results=[strict_result], target=target, spawning_actions={}, window_size=60, foldseek_config=FoldseekConfig(enabled=False), sequence_config=SequenceDedupConfig(enabled=False)))
+    clustering = cluster_evidence_results(ResultClusteringRequest(results=[strict_result], target=target, spawning_actions={}, foldseek_config=FoldseekConfig(enabled=False), sequence_config=SequenceDedupConfig(enabled=False)))
     evidence = assemble_tick_evidence(EvidenceAssemblyRequest(target=target, tick_id='tick-1', tick_id_int=1, elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, inflight_gpu_h=0.0, results=[strict_result], hypotheses=[], spawning_actions={}, prior_evidence=[], clustering=clustering, window_size=60, worker_wall_gpu_count=3,  enable_exemplars=False, charged_gpu_count=None, charged_gpu_h_total=None, charged_gpu_h_recent=None, charged_gpu_h_scope='unavailable', recent_ticks_history=[],     execution_realization={}))
     assert clustering.strict_result_ids == frozenset({'strict-result'})
     assert clustering.foldseek_su_status == 'disabled'
@@ -126,7 +126,7 @@ def test_evidence_phases_keep_unclustered_strict_result_out_of_official_su() -> 
     assert evidence.evidence.run_su_count == 0
 
 def test_summary_phase_preserves_monitoring_and_full_tick_contracts() -> None:
-    evidence = SimpleNamespace(state_label='stalled', elapsed_wall_h=2.0, remaining_wall_h=46.0, allocated_worker_gpu_h_total=6.0, run_su_per_allocated_worker_gpu_h_total=0.5, run_su_count=3, run_su_count_delta=1, gpu_h_since_last_su=0.0, top_bin_share=0.4, duplicate_fraction=0.2, near_miss_count=2, axis_stats={})
+    evidence = SimpleNamespace(state_label='stalled', elapsed_wall_h=2.0, remaining_wall_h=46.0, allocated_worker_gpu_h_total=6.0, run_su_per_allocated_worker_gpu_h_total=0.5, run_su_count=3, run_su_count_delta=1, gpu_h_since_last_su=0.0, near_miss_count=2, axis_stats={})
     evidence_only = build_evidence_only_summary(tick_id='tick-2', target_id='target-1', evidence=evidence, all_result_count=8, window_result_count=4, strict_total=3, strict_window=1)
     candidate = _candidate('candidate-1')
     planner_output = PlannerOutput(valid=True, abstain=False,  fail_reason=None, cards=[_hypothesis()], rationale='test', raw_text='{}', usage={})

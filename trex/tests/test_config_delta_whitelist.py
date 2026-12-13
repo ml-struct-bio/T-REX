@@ -5,7 +5,7 @@ from trex.capability_registry import Capability, CapabilityRegistry, default_reg
 from trex.schemas import AxisStat, EvidenceSummary, HypothesisCard
 
 def _evidence(state: str='productive', *, axis_stats=None, diagnostic_metric_stats=None) -> EvidenceSummary:
-    return EvidenceSummary(tick_id='t1', target_id='t', target_class='c', elapsed_wall_h=1, remaining_wall_h=10, completed_children=0, pending_children=0, recorded_gpu_h_total=1, recent_allocated_worker_gpu_h=1, strict_count=0,  run_su_count=0, run_su_count_delta=0, su_per_gpu_h_recent=None, duplicate_fraction=None, top_bin_share=None, axis_stats=axis_stats or {}, diagnostic_metric_stats=diagnostic_metric_stats or {}, joint_patterns=[], near_miss_count=0,      state_label=state, design_examples=[])
+    return EvidenceSummary(tick_id='t1', target_id='t', target_class='c', elapsed_wall_h=1, remaining_wall_h=10, completed_children=0, pending_children=0, recorded_gpu_h_total=1, recent_allocated_worker_gpu_h=1, strict_count=0,  run_su_count=0, run_su_count_delta=0, su_per_gpu_h_recent=None, axis_stats=axis_stats or {}, diagnostic_metric_stats=diagnostic_metric_stats or {}, joint_patterns=[], near_miss_count=0,      state_label=state, design_examples=[])
 
 def _hyp(suggestions: dict | None=None, *, family: str='complexa_beam') -> HypothesisCard:
     return HypothesisCard(hypothesis_id='h1', tick_created=1, evidence_refs=['e1'], description='x', proposals=[{'method_family': family, 'config_delta': (suggestions or {}).get(family, {})} for family in [family]])

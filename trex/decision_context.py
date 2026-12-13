@@ -93,9 +93,6 @@ def bounded_text(value, limit=None):
 #: The archived EvidenceSummary keeps the original field names.
 RECENT_WINDOW_RENAMES = (
     ("near_miss_count", "near_miss_clusters_{w}"),
-    ("duplicate_fraction", "structure_duplicate_fraction_{w}"),
-    ("top_bin_share", "structure_top_cluster_share_{w}"),
-    ("top_bin_sample_count", "structure_clustered_records_{w}"),
     ("strict_su_sample_count", "strict_su_clustered_records_{w}"),
     ("run_su_count_delta", "new_su_clusters_{w}"),
     ("su_per_gpu_h_recent", "new_su_per_gpu_h_{w}"),
@@ -201,8 +198,7 @@ def evidence_view(evidence):
     raw = to_jsonable(evidence) if is_dataclass(evidence) else deepcopy(to_jsonable(evidence))
     scalar = ("tick_id", "target_id", "elapsed_wall_h", "remaining_wall_h", "state_label",
         "strict_count", "run_su_count", "run_su_count_delta",
-        "su_per_gpu_h_recent", "duplicate_fraction", "top_bin_share", "top_bin_sample_count",
-        "strict_su_sample_count", "near_miss_count",
+        "su_per_gpu_h_recent", "strict_su_sample_count", "near_miss_count",
         "recent_allocated_worker_gpu_h", "foldseek_su_status", "foldseek_su_coverage",
         "structural_diversity_profile",
         "gpu_h_since_last_su")

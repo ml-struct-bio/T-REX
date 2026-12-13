@@ -687,7 +687,7 @@ def validate_archive(root: Path) -> dict[str, Any]:
                 f"latest Foldseek SU coverage is {coverage:.3f}, below 0.999"
             )
         scope = latest.get("structure_dedup_scope")
-        if scope not in (None, "binder_chain"):
+        if scope not in (None, "binder_chain", "no_strict"):
             warnings.append(
                 f"latest structure dedup scope is {scope!r}, not 'binder_chain'"
             )

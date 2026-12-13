@@ -192,25 +192,6 @@ def assemble_tick_evidence(
     strict_window = sum(1 for result in window_results if is_strict(result))
     strict_total = sum(1 for result in results if is_strict(result))
 
-    structure_bin_counts: dict[str, int] = {}
-    for result in window_results:
-        structure_bin = result.bins.get("foldseek") if result.bins else None
-        if structure_bin:
-            structure_bin_counts[structure_bin] = (
-                structure_bin_counts.get(structure_bin, 0) + 1
-            )
-    binned_result_count = sum(structure_bin_counts.values())
-    duplicate_fraction = (
-        1.0 - len(structure_bin_counts) / max(1, binned_result_count)
-        if structure_bin_counts
-        else None
-    )
-    top_bin_share = (
-        max(structure_bin_counts.values()) / max(1, binned_result_count)
-        if structure_bin_counts
-        else None
-    )
-
     tm06 = tm06_only()
 
     def near_miss_key(result: ResultRecord) -> str:
@@ -220,7 +201,6 @@ def assemble_tick_evidence(
             return near_miss_pool_key(result, clustering.near_miss_cluster_by_result_id)
         return (
             bins.get("foldseek_near_miss")
-            or bins.get("foldseek")
             or bins.get("refilter_source")
             or result.result_id
         )
@@ -459,9 +439,7 @@ def assemble_tick_evidence(
         window_results=window_results,
         run_su_count=run_su_count,
         run_su_count_delta=run_su_count_delta,
-        duplicate_fraction=duplicate_fraction,
         near_miss_count=near_miss_count,
-        top_bin_share=top_bin_share,
 
         spawning_actions=request.spawning_actions,
         enable_exemplars=request.enable_exemplars,
@@ -471,15 +449,6 @@ def assemble_tick_evidence(
         clustering_receipts=clustering.clustering_receipts,
         structure_dedup_scope=clustering.structure_dedup_scope,
         structure_dedup_fallback_count=clustering.structure_dedup_fallback_count,
-        foldseek_archive_status=clustering.foldseek_archive_status,
-        foldseek_archive_coverage=clustering.foldseek_archive_coverage,
-        foldseek_archive_result_scope=clustering.foldseek_archive_result_scope,
-        whole_archive_structure_dedup_scope=(
-            clustering.whole_archive_structure_dedup_scope
-        ),
-        whole_archive_structure_dedup_fallback_count=(
-            clustering.whole_archive_structure_dedup_fallback_count
-        ),
         sequence_dedup_status=clustering.sequence_dedup_status,
         sequence_dedup_coverage=clustering.sequence_dedup_coverage,
         near_miss_dedup_status=clustering.near_miss_dedup_status,

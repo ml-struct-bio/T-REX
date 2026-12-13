@@ -179,6 +179,6 @@ def test_reducer_preserves_observations_without_running_a_numeric_state_classifi
     evidence=reducer.reduce_evidence(tick_id="unassessed",target_id="target",target_class="test",
         elapsed_wall_h=0.,remaining_wall_h=12.,pending_children=1,recorded_gpu_h_total=0.,
         all_results=[],window_results=[],run_su_count=0,run_su_count_delta=0,
-        duplicate_fraction=None,near_miss_count=0,top_bin_share=None,enable_exemplars=False)
+        near_miss_count=0,enable_exemplars=False)
     assert evidence.state_label is None
     assert evidence.pending_children==1 and evidence.run_su_count==0

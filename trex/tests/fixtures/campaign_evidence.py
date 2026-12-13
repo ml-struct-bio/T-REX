@@ -53,8 +53,6 @@ def case_stalled() -> tuple[str, EvidenceSummary]:
         run_su_count=0,
         run_su_count_delta=0,
         su_per_gpu_h_recent=0.0,
-        duplicate_fraction=0.65,
-        top_bin_share=0.80,
         axis_stats={
             "pLDDT": _axis("pLDDT", p=4, np=4, f=14, md=8.0),
             "iPAE": _axis("iPAE", p=4, np=4, f=14, md=0.30),

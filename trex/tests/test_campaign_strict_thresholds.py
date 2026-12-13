@@ -232,7 +232,7 @@ def test_evidence_reducer_counts_axes_and_strict_under_the_selected_policy(monke
     ev = reduce_evidence(tick_id='t1', target_id='target', target_class='receptor',
         elapsed_wall_h=1., remaining_wall_h=1., pending_children=0, recorded_gpu_h_total=.01,
         all_results=[r], window_results=[r], run_su_count=0, run_su_count_delta=0,
-        duplicate_fraction=None, near_miss_count=1, top_bin_share=None,
+        near_miss_count=1,
            policy=selected)
     assert ev.strict_count == 0
     assert ev.axis_stats['pLDDT'].fail_count == 0 and ev.axis_stats['pLDDT'].near_pass_count == 1

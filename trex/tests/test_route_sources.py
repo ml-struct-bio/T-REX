@@ -34,7 +34,7 @@ def test_actual_reducer_passes_one_source_context_without_storing_it(monkeypatch
     output = reducer.reduce_evidence(tick_id="1", target_id="t", target_class="protein",
         elapsed_wall_h=1., remaining_wall_h=9., pending_children=0, recorded_gpu_h_total=.8,
         all_results=records, window_results=records[1:], run_su_count=2, run_su_count_delta=1,
-        duplicate_fraction=0., near_miss_count=0, top_bin_share=.5, spawning_actions=spawning)
+        near_miss_count=0, spawning_actions=spawning)
     assert len(captured) == 2 and isinstance(captured[0], RouteSources)
     assert all(item is captured[0] for item in captured)
 

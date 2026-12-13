@@ -80,7 +80,7 @@ def create_archive(output_root: Path) -> Path:
         completed_children=1, pending_children=0, recorded_gpu_h_total=0.0,
         recent_allocated_worker_gpu_h=0.0, strict_count=1,
         run_su_count=0, run_su_count_delta=0, su_per_gpu_h_recent=None,
-        duplicate_fraction=None, top_bin_share=None, axis_stats={}, joint_patterns=[],
+        axis_stats={}, joint_patterns=[],
         near_miss_count=0,
 
 

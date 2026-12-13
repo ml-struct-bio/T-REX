@@ -108,12 +108,12 @@ def test_label_axis_rejects_nonfinite():
 def test_foldseek_decouples_collapse_from_su_objective():
     # The live SU objective uses TM 0.60 (easy-cluster
     # --tmscore-threshold 0.6 on binder chains); the collapse / near-miss diversity
-    # T-REX live control keeps strict-SU, recent collapse, and near-miss dedup
+    # T-REX live control keeps strict-SU and near-miss dedup
     # on the same TM0.60 structural novelty threshold. TM0.5/TM0.8 are
     # post-hoc reporting or explicit ablation thresholds.
     cfg = FoldseekConfig()
     assert cfg.min_tm_score == 0.60          # live strict-SU objective
-    assert cfg.collapse_tm_score == 0.60     # duplicate_fraction / top_bin_share
+    assert cfg.collapse_tm_score == 0.60
     assert cfg.min_tm_score == cfg.collapse_tm_score
 
 @pytest.mark.usefixtures('fake_generator')

@@ -20,7 +20,7 @@ SOURCES = {
         "task_context.geometry_reviews",
         "evidence.advisory_prediction_designs", "task_context.input_rows"),
     "novelty_lineage": (
-        "evidence.novelty_credit", "evidence.novelty_designs", "evidence.duplicate_fraction",
+        "evidence.novelty_credit", "evidence.novelty_designs",
         "evidence.strict_count", "evidence.run_su_count", "task_context.input_rows"),
     "conditional_goals": (
         "evidence.advisory_mouse_designs", "task_context.ph_tau"),

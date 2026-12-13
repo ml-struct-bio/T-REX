@@ -128,8 +128,8 @@ def main() -> int:
             tick_id="qualification", target_id=target.target_id, target_class="protein",
             elapsed_wall_h=hours, remaining_wall_h=1, pending_children=0,
             recorded_gpu_h_total=hours, all_results=after, window_results=after,
-            run_su_count=0, run_su_count_delta=0, duplicate_fraction=None,
-            near_miss_count=0, top_bin_share=None)
+            run_su_count=0, run_su_count_delta=0,
+            near_miss_count=0)
         if evidence.independent_evaluations != feedback:
             raise RuntimeError("EvidenceSummary lost or changed the archived critic evidence")
         write_json(args.output / "evidence.json", evidence.independent_evaluations)

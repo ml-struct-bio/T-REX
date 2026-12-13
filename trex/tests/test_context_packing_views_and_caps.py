@@ -134,7 +134,7 @@ def test_renamed_recent_window_keys_of_a_campaign_view_are_w(modern, window_h, s
     evidence = replace(growth.evidence(context), recent_window_h=window_h, recent_window_size=60, recent_window_records=60, near_miss_rows_recent=3, near_miss_rows_total=9, near_miss_clusters_total=4)
     keys = set(json.loads(planner.build_user_prompt(evidence, growth.active_cards(10), []))['evidence'])
     windowed = {key for key in keys if key.endswith('_' + suffix)}
-    assert windowed == {f'{name}_{suffix}' for name in ('near_miss_clusters', 'structure_duplicate_fraction', 'structure_top_cluster_share', 'structure_clustered_records', 'strict_su_clustered_records', 'new_su_clusters', 'new_su_per_gpu_h', 'allocated_worker_gpu_h', 'near_miss_rows', 'records_in')}
+    assert windowed == {f'{name}_{suffix}' for name in ('near_miss_clusters', 'strict_su_clustered_records', 'new_su_clusters', 'new_su_per_gpu_h', 'allocated_worker_gpu_h', 'near_miss_rows', 'records_in')}
     assert {cb.block_of('evidence.' + key) for key in windowed} == {'W'}
     assert cb.block_of('evidence.near_miss_rows_cumulative') == cb.block_of('evidence.route_ledger') == 'L'
 

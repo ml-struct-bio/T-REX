@@ -48,8 +48,8 @@ def _evidence(rows):
     evidence = reduce_evidence(_family_signals_out=signals,
         tick_id="tick010", target_id="target", target_class="test", elapsed_wall_h=2.0, remaining_wall_h=20.0,
         pending_children=0, recorded_gpu_h_total=sum(r.gpu_h for r in rows), all_results=rows,
-        window_results=rows, run_su_count=1, run_su_count_delta=1, duplicate_fraction=0.0,
-        near_miss_count=3, top_bin_share=None,
+        window_results=rows, run_su_count=1, run_su_count_delta=1,
+        near_miss_count=3,
          foldseek_su_status="ok", foldseek_su_coverage=1.0,
         near_miss_dedup_status="ok", near_miss_dedup_coverage=1.0,
         near_miss_cluster_by_result_id={r.result_id: r.bins["foldseek_near_miss"] for r in rows

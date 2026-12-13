@@ -44,10 +44,8 @@ def _r(
         method_family="structure_refilter" if canonical else "complexa_beam",
          metrics=m,
          gpu_h=0.4, exit_status=exit_status,  # type: ignore[arg-type]
-        # foldseek = whole-archive bin (duplicate_fraction); foldseek_su =
-        # strict-only bin (SU). Production sets both on strict records; here
-        # they're equal since the test pre-clusters directly.
-        bins={"foldseek": fb, "foldseek_su": fb, **(extra_bins or {})},
+        # foldseek_su = strict-only bin (SU); the test pre-clusters directly.
+        bins={"foldseek_su": fb, **(extra_bins or {})},
     )
 
 
@@ -65,35 +63,6 @@ def _stub_sup():
         mode_mixture={"exploit": 0.5, "rescue": 0.4, "explore": 0.1},
         candidate_decisions=[], rationale="y", raw_text='{}', usage={},
     )
-
-
-@pytest.mark.usefixtures("structural_campaign_profile")
-def test_duplicate_fraction_computed_from_foldseek_bins(tmp_path: Path):
-    """5 results, 3 in same bin → high duplicate_fraction."""
-    arc = Archive(tmp_path / "a")
-    for i in range(3):
-        arc.append(_r(f"r{i}", fb="FS_A", canonical=True))
-    arc.append(_r("r3", fb="FS_B", canonical=True))
-    arc.append(_r("r4", fb="FS_C", canonical=True))
-    target = TargetConstraint(target_id="t1", target_class="c")
-    from trex.tests.fixtures.provided_clusters import provided_clustering
-    with patch("trex.live_tick.cluster_evidence_results", side_effect=provided_clustering), patch("trex.live_tick.call_planner", return_value=_stub_planner()),\
-         patch("trex.live_tick.call_supervisor", return_value=_stub_sup()):
-        summary = run_live_tick(
-            arc, target, tick_id="t1", tick_id_int=1,
-            elapsed_wall_h=0, remaining_wall_h=48,
-            cfg=LiveTickConfig(),
-        )
-    # Verify by re-reading the persisted EvidenceSummary
-    from trex.schemas import EvidenceSummary
-    ev = list(arc.iter_records(EvidenceSummary))[-1]
-    # duplicate_fraction is 1 - unique_bins/scored = 1 - 3/5 = 2/5.
-    # top_bin_share below is the single-bin collapse signal.
-    assert ev.duplicate_fraction == 2 / 5
-    # top_bin_share: FS_A 3/5
-    assert ev.top_bin_share == 3 / 5
-    assert ev.top_bin_sample_count == 5
-    assert ev.strict_su_sample_count == 5
 
 
 def test_near_miss_count_computed(tmp_path: Path):

@@ -66,7 +66,7 @@ def test_reduce_evidence_records_only_artifact_backed_parent_ids(tmp_path):
     with_artifact = dataclasses.replace(_rec('with_artifact', 'complexa_beam', STRICT), artifacts={'pdb_path': str(pdb)})
     missing_artifact = dataclasses.replace(_rec('missing_artifact', 'complexa_beam', STRICT), artifacts={'pdb_path': str(tmp_path / 'gone.pdb')})
     no_artifact = _rec('no_artifact', 'complexa_beam', STRICT)
-    ev = reduce_evidence(tick_id='t1', target_id='t1', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=10.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=[with_artifact, missing_artifact, no_artifact], window_results=[with_artifact, missing_artifact, no_artifact], run_su_count=1, run_su_count_delta=1, duplicate_fraction=None, near_miss_count=0, top_bin_share=None)
+    ev = reduce_evidence(tick_id='t1', target_id='t1', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=10.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=[with_artifact, missing_artifact, no_artifact], window_results=[with_artifact, missing_artifact, no_artifact], run_su_count=1, run_su_count_delta=1, near_miss_count=0)
     assert ev.parent_artifact_result_ids == ['with_artifact']
 
 
@@ -113,7 +113,7 @@ def test_exemplars_fallback_provenance_without_spawning_action():
 def test_exemplars_toggle_off_yields_empty():
     from trex.evidence_reducer import reduce_evidence
     recs = [_rec('s', 'complexa_beam', STRICT, bins={'foldseek': 'A'})]
-    common = dict(tick_id='t1', target_id='t1', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=10.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=recs, window_results=recs, run_su_count=1, run_su_count_delta=1, duplicate_fraction=None, near_miss_count=0, top_bin_share=None)
+    common = dict(tick_id='t1', target_id='t1', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=10.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=recs, window_results=recs, run_su_count=1, run_su_count_delta=1, near_miss_count=0)
     assert len(lifetime_designs(reduce_evidence(**common, enable_exemplars=True).design_examples)) >= 1
     assert lifetime_designs(reduce_evidence(**common, enable_exemplars=False).design_examples) == []
 

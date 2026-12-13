@@ -22,7 +22,6 @@ def test_overlapping_facets_preserve_values_status_scope_and_unknown_goals():
     refresh(body)
     facets = {f['facet']: f for f in body['diagnostics']['facets']}
     assert len(facets) == 8
-    assert 'input:evidence.duplicate_fraction' in facets['novelty_lineage']['fact_refs']
     for facet in ('structural_confidence', 'novelty_lineage', 'pose_interface'):
         assert 'input:task_context.input_rows' in facets[facet]['fact_refs']
     assert 'input:evidence.structural_label_conflicts' in facets['information_consistency']['fact_refs']

@@ -20,7 +20,7 @@ def _complexa(rid: str, *, iptm: float, strict: bool, su_bin: str, min_ipae: flo
 
 
 def _reduce(recs):
-    return reduce_evidence(tick_id='t1', target_id='t1', target_class='test', elapsed_wall_h=12.0, remaining_wall_h=36.0, pending_children=0, recorded_gpu_h_total=10.0, all_results=recs, window_results=recs, run_su_count=5, run_su_count_delta=2, duplicate_fraction=0.1, near_miss_count=3, top_bin_share=0.4,    near_miss_cluster_by_result_id={})
+    return reduce_evidence(tick_id='t1', target_id='t1', target_class='test', elapsed_wall_h=12.0, remaining_wall_h=36.0, pending_children=0, recorded_gpu_h_total=10.0, all_results=recs, window_results=recs, run_su_count=5, run_su_count_delta=2, near_miss_count=3, near_miss_cluster_by_result_id={})
 
 
 def _prepared_diagnostics(campaign, records, tick, evidence=None):

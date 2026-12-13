@@ -16,7 +16,7 @@ TICK = 'tick_000007'
 
 
 def _evidence():
-    return EvidenceSummary(tick_id=TICK, target_id=TARGET, target_class='protein', elapsed_wall_h=1.25, remaining_wall_h=10.75, completed_children=1, pending_children=0, recorded_gpu_h_total=0.75, recent_allocated_worker_gpu_h=0.75, strict_count=1,  run_su_count=1, run_su_count_delta=1, su_per_gpu_h_recent=1 / 0.75, duplicate_fraction=0.0, top_bin_share=1.0, axis_stats={}, joint_patterns=[], near_miss_count=0,      state_label='productive', design_examples=[])
+    return EvidenceSummary(tick_id=TICK, target_id=TARGET, target_class='protein', elapsed_wall_h=1.25, remaining_wall_h=10.75, completed_children=1, pending_children=0, recorded_gpu_h_total=0.75, recent_allocated_worker_gpu_h=0.75, strict_count=1,  run_su_count=1, run_su_count_delta=1, su_per_gpu_h_recent=1 / 0.75, axis_stats={}, joint_patterns=[], near_miss_count=0,      state_label='productive', design_examples=[])
 
 def _rows():
     hypothesis = HypothesisCard('H1', 7, 'Compare a lower-noise redesign with its parent.', ['R0'], proposals=[{'method_family': 'proteinmpnn', 'config_delta': {'temperature': 0.1}}])

@@ -227,7 +227,7 @@ def test_protenix_evidence_reaches_both_roles_and_builds_a_concrete_parent_job(n
     rows = [parent, evaluation, failure]
     for row in rows:
         archive.append(row)
-    evidence = reduce_evidence(tick_id='t1', target_id='toy', target_class='protein', elapsed_wall_h=1, remaining_wall_h=4, pending_children=0, recorded_gpu_h_total=0.4, all_results=rows, window_results=rows, run_su_count=0, run_su_count_delta=0, duplicate_fraction=None, near_miss_count=0, top_bin_share=None)
+    evidence = reduce_evidence(tick_id='t1', target_id='toy', target_class='protein', elapsed_wall_h=1, remaining_wall_h=4, pending_children=0, recorded_gpu_h_total=0.4, all_results=rows, window_results=rows, run_su_count=0, run_su_count_delta=0, near_miss_count=0)
     evidence = replace(evidence, parent_artifact_result_ids=['parent1'])
     evidence = runtime.project_evidence(adapter, evidence, actions=[], classified_results=[],
         spawning_actions={}, slots=1)

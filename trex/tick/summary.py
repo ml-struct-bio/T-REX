@@ -45,8 +45,6 @@ def build_evidence_only_summary(
             "run_su_count": evidence.run_su_count,
             "run_su_count_delta": evidence.run_su_count_delta,
             "gpu_h_since_last_su": evidence.gpu_h_since_last_su,
-            "top_bin_share": evidence.top_bin_share,
-            "duplicate_fraction": evidence.duplicate_fraction,
             "near_miss_count": evidence.near_miss_count,
         },
         "evidence_only": True,

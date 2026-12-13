@@ -71,8 +71,6 @@ def case_productive() -> tuple[str, EvidenceSummary]:
         run_su_count=6,
         run_su_count_delta=2,
         su_per_gpu_h_recent=0.17,
-        duplicate_fraction=0.30,
-        top_bin_share=0.40,
         axis_stats={
             "pLDDT": _axis("pLDDT", p=20, np=4, f=2, md=1.0),
             "iPAE": _axis("iPAE", p=18, np=4, f=4, md=0.05),
@@ -114,8 +112,6 @@ def case_rescue_rich() -> tuple[str, EvidenceSummary]:
         run_su_count=2,
         run_su_count_delta=0,
         su_per_gpu_h_recent=0.0,
-        duplicate_fraction=0.45,
-        top_bin_share=0.50,
         axis_stats={
             "pLDDT": _axis("pLDDT", p=20, np=5, f=5, md=0.5),  # passes mostly
             "iPAE": _axis("iPAE", p=4, np=15, f=11, md=0.25),   # dominant fail
@@ -157,8 +153,6 @@ def case_stalled() -> tuple[str, EvidenceSummary]:
         run_su_count=0,
         run_su_count_delta=0,
         su_per_gpu_h_recent=0.0,
-        duplicate_fraction=0.65,
-        top_bin_share=0.80,
         axis_stats={
             "pLDDT": _axis("pLDDT", p=4, np=4, f=14, md=8.0),
             "iPAE": _axis("iPAE", p=4, np=4, f=14, md=0.30),
@@ -203,8 +197,6 @@ def case_ambiguous() -> tuple[str, EvidenceSummary]:
         run_su_count=0,
         run_su_count_delta=0,
         su_per_gpu_h_recent=0.0,
-        duplicate_fraction=None,
-        top_bin_share=None,
         axis_stats={
             "pLDDT": _axis("pLDDT", p=0, np=0, f=0, md=None),
             "iPAE": _axis("iPAE", p=0, np=0, f=0, md=None),
@@ -239,8 +231,6 @@ def case_diversity_short() -> tuple[str, EvidenceSummary]:
         run_su_count=4,
         run_su_count_delta=1,
         su_per_gpu_h_recent=0.08,
-        duplicate_fraction=0.55,
-        top_bin_share=0.78,  # single Foldseek bin dominates
         axis_stats={
             "pLDDT": _axis("pLDDT", p=24, np=3, f=2, md=0.5),
             "iPAE": _axis("iPAE", p=20, np=5, f=4, md=0.05),
@@ -258,7 +248,7 @@ def case_diversity_short() -> tuple[str, EvidenceSummary]:
 
 
 
-        state_label="stalled",  # top_bin_share dominates
+        state_label="stalled",
         # Productive evidence but mode-collapsed in Foldseek space:
         # strict-passing example (pLDDT>=90, iPAE<=0.226) but all in one cluster
         design_examples=[_example("r_pdl_080", "complexa_beam", pLDDT=91.0, iPAE=0.20)],
@@ -286,8 +276,6 @@ def case_stress_max_context() -> tuple[str, EvidenceSummary]:
         run_su_count=8,
         run_su_count_delta=1,
         su_per_gpu_h_recent=0.055,
-        duplicate_fraction=0.42,
-        top_bin_share=0.55,
         axis_stats={
             "pLDDT": _axis("pLDDT", p=50, np=12, f=20, md=2.5),
             "iPAE": _axis("iPAE", p=40, np=15, f=27, md=0.12),

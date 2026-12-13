@@ -175,17 +175,11 @@ def evidence_tldr(ev: EvidenceSummary) -> str:
         p.append(f"strict_per_SU_total={ratio:.3g}")
     # Report observed concentration with its actual denominator. A scheduling
     # threshold is not evidence that a small population has scientifically collapsed.
-    _tbs = getattr(ev, "top_bin_share", None)
     _sstbs = getattr(ev, "strict_su_top_bin_share", None)
-    if _tbs is not None or _sstbs is not None:
-        _bp: list[str] = []
-        if _tbs is not None:
-            _n = getattr(ev, "top_bin_sample_count", None)
-            _bp.append(f"top_bin_share(live,all)={_tbs:.2f}(n={_n if _n is not None else 'unknown'} binned records)")
-        if _sstbs is not None:
-            _n = getattr(ev, "strict_su_sample_count", None)
-            _bp.append(f"strict_su_top_bin_share(live,strict_records)={_sstbs:.2f}(n={_n if _n is not None else 'unknown'} binned strict records)")
-        p.append("basin=" + " ".join(_bp) + "; observed concentration only; small/unknown n cannot establish collapse; records may share job/lineage")
+    if _sstbs is not None:
+        _n = getattr(ev, "strict_su_sample_count", None)
+        p.append(f"basin=strict_su_top_bin_share(live,strict_records)={_sstbs:.2f}(n={_n if _n is not None else 'unknown'} binned strict records)"
+                 "; observed concentration only; small/unknown n cannot establish collapse; records may share job/lineage")
     # Headline = the LIVE OBJECTIVE: SU per worker-wall GPU-h. Completed
     # worker-GPU windows remain route-attribution feedback; charged is audit-only
     # and intentionally not surfaced in the TL;DR.
@@ -463,8 +457,7 @@ def _allowed_evidence_refs(
         refs.add("task_context")
     refs.update(route_evidence_refs_for_validation(evidence))
     # Keep the validator synchronized with the exact top-level evidence payload
-    # shown to the LLM. This includes scalar fields such as duplicate_fraction,
-    # top_bin_share, su_per_gpu_h_recent, recent_allocated_worker_gpu_h, and dedup_trust
+    # shown to the LLM. This includes scalar fields such as su_per_gpu_h_recent, recent_allocated_worker_gpu_h, and dedup_trust
     # after build_evidence_for_prompt's compaction/renaming.
     refs.update(str(k) for k in build_evidence_for_prompt(evidence).keys())
     for h in active_hypotheses or []:

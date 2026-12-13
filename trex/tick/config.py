@@ -20,7 +20,7 @@ class FoldseekConfig:
     """Foldseek structural-clustering configuration.
 
     Official live SU uses strict-only Foldseek clusters at ``min_tm_score``.
-    Whole-archive collapse and near-miss signals use ``collapse_tm_score``.
+    The legacy (non-single-threshold) near-miss pool uses ``collapse_tm_score``.
     """
 
     enabled: bool = True
@@ -28,7 +28,6 @@ class FoldseekConfig:
     min_tm_score: float = 0.60
     collapse_tm_score: float = 0.60
     timeout_seconds: int = 600
-    whole_archive_window: int = 400
     near_miss_refresh_every_ticks: int = 5
 
 

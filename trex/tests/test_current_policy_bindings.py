@@ -167,7 +167,7 @@ def test_standalone_unbound_native_reducer_preserves_original_near_miss_feedback
     summary = reduce_evidence(_family_signals_out=signals, tick_id='T-unbound', target_id='target', target_class='generic',
         elapsed_wall_h=1., remaining_wall_h=11., pending_children=0, recorded_gpu_h_total=.5,
         all_results=[row], window_results=[row], run_su_count=0, run_su_count_delta=0,
-        duplicate_fraction=0., near_miss_count=1, top_bin_share=0.)
+        near_miss_count=1)
     assert summary.near_miss_count == 1
     assert signals['complexa_beam'].near_miss_yield == 1
     assert summary.resolved_evaluation_policy is None

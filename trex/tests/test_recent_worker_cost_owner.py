@@ -16,7 +16,7 @@ def test_reducer_preserves_compute_rate_without_inventing_allocation(allocation,
         elapsed_wall_h=.5, remaining_wall_h=11.5, pending_children=0,
         recorded_gpu_h_total=root.gpu_h+result.gpu_h, all_results=[root,result],
         window_results=[result], run_su_count=1, run_su_count_delta=1,
-        duplicate_fraction=0., near_miss_count=0, top_bin_share=1.,
+        near_miss_count=0,
         spawning_actions={root.result_id:action}, recent_allocated_worker_gpu_h=allocation)
     assert evidence.recent_allocated_worker_gpu_h == allocation
     expected = 1/result.gpu_h if allocation is None else 1/allocation if allocation>0 else None

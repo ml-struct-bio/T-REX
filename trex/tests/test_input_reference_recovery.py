@@ -49,7 +49,6 @@ def test_compact_route_list_requires_real_index_not_family_selector():
             {"evidence_refs": [existing]}, json.dumps(payload), {"evidence"})
         assert not invalid and not repairs
 from trex.llm.base import LLMResponse
-from trex.planner import evidence_tldr, build_evidence_for_prompt
 from trex.supervisor import call_supervisor
 from trex.tests.fixtures.campaign_evidence import case_stalled
 from trex.tests.fixtures.campaign_control import bridge, campaign  # noqa: F401 - fixture graph
@@ -158,18 +157,3 @@ def test_supervisor_call_recovers_only_input_backed_path(monkeypatch, exists, ca
         assert output.fail_reason == "schema_fail:no_valid_candidate_decisions:no_resolvable_evidence_refs"
         [rejected] = output.usage["decision_citation_rejections"]
         assert rejected["reasons"] == [{"ref": ref, "code": "unresolved_input_path"}]
-
-
-@pytest.mark.parametrize("n", [1, 2, None])
-def test_small_or_unknown_sample_concentration_is_not_called_collapse(n, monkeypatch):
-    # Donor TL;DR/view: explicit task_portfolio opt-in.
-    monkeypatch.setenv("TREX_POLICY_MODE", "task_portfolio")
-    _, ev = case_stalled()
-    ev = replace(ev, top_bin_share=1.0, top_bin_sample_count=n,
-                 strict_su_top_bin_share=None)
-    text = evidence_tldr(ev)
-    assert f"n={n if n is not None else 'unknown'} binned records" in text
-    assert "COLLAPSE>=0.5" not in text
-    assert "cannot establish collapse" in text
-    view = build_evidence_for_prompt(ev)
-    assert view["structure_clustered_records_last60_records"] == n

@@ -61,7 +61,7 @@ def _bc_gen(rid, gpu_h=2.0):
 def _reduce(all_results, window_results, spawning):
     from trex.evidence_reducer import reduce_evidence
     signals = {}
-    evidence = reduce_evidence(_family_signals_out=signals, tick_id='tick005', target_id='t', target_class='tc', elapsed_wall_h=1.0, remaining_wall_h=40.0, pending_children=0, recorded_gpu_h_total=sum((r.gpu_h for r in all_results)), all_results=all_results, window_results=window_results, run_su_count=1, run_su_count_delta=1, duplicate_fraction=0.0, near_miss_count=0, top_bin_share=0.0,    spawning_actions=spawning)
+    evidence = reduce_evidence(_family_signals_out=signals, tick_id='tick005', target_id='t', target_class='tc', elapsed_wall_h=1.0, remaining_wall_h=40.0, pending_children=0, recorded_gpu_h_total=sum((r.gpu_h for r in all_results)), all_results=all_results, window_results=window_results, run_su_count=1, run_su_count_delta=1, near_miss_count=0, spawning_actions=spawning)
     from trex.evidence.family_signals import SignalContext
     return SignalContext(evidence, signals)
 

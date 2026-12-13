@@ -26,10 +26,8 @@ class ResultClusteringRequest:
     results: list[ResultRecord]
     target: TargetConstraint
     spawning_actions: dict[str, ActionCandidate]
-    window_size: int
     foldseek_config: FoldseekConfig
     sequence_config: SequenceDedupConfig
-    recent_result_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -41,11 +39,6 @@ class ResultClusteringResult:
     foldseek_su_coverage: float | None = None
     structure_dedup_scope: str = "disabled"
     structure_dedup_fallback_count: int = 0
-    foldseek_archive_status: str = "disabled"
-    foldseek_archive_coverage: float | None = None
-    foldseek_archive_result_scope: str = "lifetime_or_unknown"
-    whole_archive_structure_dedup_scope: str = "disabled"
-    whole_archive_structure_dedup_fallback_count: int = 0
     near_miss_dedup_status: str = "disabled"
     near_miss_dedup_coverage: float | None = None
     near_miss_cluster_by_result_id: dict[str, str] = field(default_factory=dict)
@@ -61,7 +54,7 @@ class ResultClusteringResult:
 
 def pool_cluster_ids(cluster_by_result_id: dict[str, str], pool_scope: str) -> dict[str, str]:
     """Namespace cluster IDs by pool so equal Foldseek representatives in different
-    pools (all-scored, strict, near-miss, root) can never be joined."""
+    pools (strict, near-miss, root) can never be joined."""
     return {rid: f"{pool_scope}/{cid}" for rid, cid in cluster_by_result_id.items()}
 
 
@@ -109,11 +102,6 @@ def cluster_evidence_results(
     foldseek_su_coverage: float | None = None
     structure_dedup_scope = "disabled"
     structure_dedup_fallback_count = 0
-    foldseek_archive_status = "disabled"
-    foldseek_archive_coverage: float | None = None
-    foldseek_archive_result_scope = "lifetime_or_unknown"
-    whole_archive_structure_dedup_scope = "disabled"
-    whole_archive_structure_dedup_fallback_count = 0
     near_miss_dedup_status = "disabled"
     near_miss_dedup_coverage: float | None = None
     near_miss_cluster_by_result_id: dict[str, str] = {}
@@ -122,66 +110,9 @@ def cluster_evidence_results(
     foldseek_binder_chain_id = _fallback_binder_chain_id(target)
     if foldseek.enabled and results:
         from ..clustering_cache import cluster_archive_pdbs_cached
-        from ..foldseek_clusterer import _scored_pdb_path, apply_clusters_to_bins
+        from ..foldseek_clusterer import apply_clusters_to_bins
         from ..foldseek_clusterer import live_pool_foldseek_threads
         foldseek_threads = live_pool_foldseek_threads()
-
-        archive_window = max(foldseek.whole_archive_window, request.window_size)
-        recent_scored_result_ids = [
-            result.result_id
-            for result in results
-            if result.target_id == target.target_id
-            and _scored_pdb_path(result) is not None
-        ][-archive_window:]
-        if request.recent_result_ids is not None:
-            recent_scored_result_ids = list(dict.fromkeys([*recent_scored_result_ids,
-                *(r.result_id for r in results if r.result_id in request.recent_result_ids
-                  and r.target_id == target.target_id and _scored_pdb_path(r) is not None)]))
-        archive_clusters = cluster_archive_pdbs_cached(
-            results,
-            target_id=target.target_id,
-            foldseek_binary=foldseek.binary,
-            min_tm_score=foldseek.collapse_tm_score,
-            timeout_seconds=foldseek.timeout_seconds,
-            only_result_ids=set(recent_scored_result_ids),
-            binder_chain_id=foldseek_binder_chain_id,
-            **({"pool_scope": f"{profile}:all_scored"} if tm06 else {}),
-            threads=foldseek_threads,
-        )
-        updated_count = apply_clusters_to_bins(
-            results,
-            pool_cluster_ids(archive_clusters.cluster_by_result_id, f"{profile}:all_scored")
-            if tm06 else archive_clusters.cluster_by_result_id,
-        )
-        foldseek_archive_status = archive_clusters.status
-        if tm06:
-            clustering_receipts["all_scored"] = archive_clusters.provenance
-        foldseek_archive_coverage = (
-            updated_count / archive_clusters.n_structures
-            if archive_clusters.n_structures > 0
-            else None
-        )
-        foldseek_archive_result_scope = f"recent_scored_window_{archive_window}"
-        whole_archive_structure_dedup_scope = archive_clusters.structure_scope
-        whole_archive_structure_dedup_fallback_count = archive_clusters.n_scope_fallback
-        print(
-            f"  [foldseek] status={archive_clusters.status} "
-            f"scope={foldseek_archive_result_scope} "
-            f"n_structures={archive_clusters.n_structures} "
-            f"n_clusters={archive_clusters.n_clusters} "
-            f"n_updated={updated_count} "
-            f"struct_scope={archive_clusters.structure_scope} "
-            f"scope_fallback={archive_clusters.n_scope_fallback}",
-            flush=True,
-        )
-        if (
-            archive_clusters.status not in {"ok", "no_structures"}
-            and archive_clusters.stderr_tail
-        ):
-            print(
-                f"  [foldseek] stderr_tail: {archive_clusters.stderr_tail[:200]}",
-                flush=True,
-            )
 
         if strict_result_ids:
             strict_clusters = cluster_archive_pdbs_cached(
@@ -223,10 +154,7 @@ def cluster_evidence_results(
 
         else:
             foldseek_su_status = "no_strict"
-            structure_dedup_scope = whole_archive_structure_dedup_scope
-            structure_dedup_fallback_count = (
-                whole_archive_structure_dedup_fallback_count
-            )
+            structure_dedup_scope = "no_strict"
 
         if near_miss_result_ids:
             near_miss_clusters = cluster_archive_pdbs_cached(
@@ -334,13 +262,6 @@ def cluster_evidence_results(
         foldseek_su_coverage=foldseek_su_coverage,
         structure_dedup_scope=structure_dedup_scope,
         structure_dedup_fallback_count=structure_dedup_fallback_count,
-        foldseek_archive_status=foldseek_archive_status,
-        foldseek_archive_coverage=foldseek_archive_coverage,
-        foldseek_archive_result_scope=foldseek_archive_result_scope,
-        whole_archive_structure_dedup_scope=whole_archive_structure_dedup_scope,
-        whole_archive_structure_dedup_fallback_count=(
-            whole_archive_structure_dedup_fallback_count
-        ),
         near_miss_dedup_status=near_miss_dedup_status,
         near_miss_dedup_coverage=near_miss_dedup_coverage,
         near_miss_cluster_by_result_id=near_miss_cluster_by_result_id,

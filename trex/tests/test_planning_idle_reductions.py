@@ -71,11 +71,11 @@ def test_every_evidence_pool_uses_the_live_thread_count(tmp_path, monkeypatch):
         return ClusteringResult({str(n): str(n // 2) for n in range(4)}, 4, 2, "ok", structure_scope="binder_chain")
     monkeypatch.setattr(cc, "cluster_archive_pdbs_cached", cluster)
     request = ResultClusteringRequest(results=records, target=TargetConstraint("t1", "test"), spawning_actions={},
-                                      window_size=60, foldseek_config=FoldseekConfig(),
+                                      foldseek_config=FoldseekConfig(),
                                       sequence_config=SequenceDedupConfig())
     cluster_evidence_results(request)
     assert seen and all(threads == 8 for _, threads in seen)
-    assert {scope for scope, _ in seen} >= {"tm_score_0_6:all_scored", "tm_score_0_6:canonical_strict"}
+    assert {scope for scope, _ in seen} >= {"tm_score_0_6:canonical_strict"}
 
 
 # ---- C2. Persistent planning-tick exceptions no longer stop the campaign -------------------

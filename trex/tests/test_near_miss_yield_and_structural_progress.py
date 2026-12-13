@@ -186,7 +186,7 @@ def test_run_su_count_delta(tmp_path: Path, archive_name, last_bin, run_su_count
     assert ev.run_su_count_delta == run_su_count_delta, message
 
 def test_reduce_evidence_preserves_historical_charged_gpu_audit_rates():
-    ev = reduce_evidence(tick_id='tick001', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=[], window_results=[], run_su_count=4, run_su_count_delta=1, duplicate_fraction=None, near_miss_count=0, top_bin_share=None,    charged_gpu_count=4.0, charged_gpu_h_total=8.0, charged_gpu_h_recent=2.0, charged_gpu_h_scope='env:TREX_CHARGED_GPUS')
+    ev = reduce_evidence(tick_id='tick001', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=[], window_results=[], run_su_count=4, run_su_count_delta=1, near_miss_count=0, charged_gpu_count=4.0, charged_gpu_h_total=8.0, charged_gpu_h_recent=2.0, charged_gpu_h_scope='env:TREX_CHARGED_GPUS')
     assert ev.charged_gpu_count == 4.0
     assert ev.charged_gpu_h_total == 8.0
     assert ev.charged_gpu_h_recent == 2.0
@@ -200,7 +200,7 @@ def test_family_signals_recent_near_miss_is_marginal_not_rediscovered():
     rediscovered = _rec('new_nm_same_basin', 'complexa_beam', {'pLDDT': 95.0, 'iPAE': 0.5, 'binder_scRMSD': 1.0})
     fresh = _rec('new_nm_fresh_basin', 'complexa_fk_steering', {'pLDDT': 95.0, 'iPAE': 0.5, 'binder_scRMSD': 1.0})
     signals = {}
-    ev = reduce_evidence(_family_signals_out=signals, tick_id='tick002', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=2.0, all_results=[old, rediscovered, fresh], window_results=[rediscovered, fresh], run_su_count=0, run_su_count_delta=0, duplicate_fraction=None, near_miss_count=2, top_bin_share=None,    near_miss_cluster_by_result_id={'old_nm': 'nm_shared', 'new_nm_same_basin': 'nm_shared', 'new_nm_fresh_basin': 'nm_fresh'})
+    ev = reduce_evidence(_family_signals_out=signals, tick_id='tick002', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=2.0, all_results=[old, rediscovered, fresh], window_results=[rediscovered, fresh], run_su_count=0, run_su_count_delta=0, near_miss_count=2, near_miss_cluster_by_result_id={'old_nm': 'nm_shared', 'new_nm_same_basin': 'nm_shared', 'new_nm_fresh_basin': 'nm_fresh'})
     assert signals['complexa_beam'].near_miss_yield == 1
     assert signals['complexa_beam'].near_miss_yield_recent == 0
     assert signals['complexa_fk_steering'].near_miss_yield_recent == 1
@@ -208,7 +208,7 @@ def test_family_signals_recent_near_miss_is_marginal_not_rediscovered():
 def test_degraded_near_miss_dedup_does_not_drive_feedback_state_or_routes():
     recs = [_rec(f'nm{i}', 'complexa_beam', {'pLDDT': 95.0, 'iPAE': 0.5, 'binder_scRMSD': 1.0}) for i in range(3)]
     signals = {}
-    ev = reduce_evidence(_family_signals_out=signals, tick_id='tick003', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=4.0, all_results=recs, window_results=recs, run_su_count=0, run_su_count_delta=0, duplicate_fraction=0.0, near_miss_count=3, top_bin_share=0.0,    near_miss_dedup_status='no_binary', near_miss_dedup_coverage=0.0)
+    ev = reduce_evidence(_family_signals_out=signals, tick_id='tick003', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=4.0, all_results=recs, window_results=recs, run_su_count=0, run_su_count_delta=0, near_miss_count=3, near_miss_dedup_status='no_binary', near_miss_dedup_coverage=0.0)
     assert ev.near_miss_count == 3
     assert ev.near_miss_dedup_status == 'no_binary'
     assert ev.state_label is None, 'Planner owns the advisory state assessment'
@@ -221,7 +221,7 @@ def test_degraded_near_miss_dedup_does_not_drive_feedback_state_or_routes():
 def test_disabled_near_miss_dedup_does_not_drive_feedback_state_or_routes():
     recs = [_rec(f'nm_disabled{i}', 'complexa_beam', {'pLDDT': 95.0, 'iPAE': 0.5, 'binder_scRMSD': 1.0}) for i in range(3)]
     signals = {}
-    ev = reduce_evidence(_family_signals_out=signals, tick_id='tick003', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=4.0, all_results=recs, window_results=recs, run_su_count=0, run_su_count_delta=0, duplicate_fraction=0.0, near_miss_count=3, top_bin_share=0.0,    near_miss_dedup_status='disabled', near_miss_dedup_coverage=None)
+    ev = reduce_evidence(_family_signals_out=signals, tick_id='tick003', target_id='t1', target_class='test', elapsed_wall_h=2.0, remaining_wall_h=46.0, pending_children=0, recorded_gpu_h_total=4.0, all_results=recs, window_results=recs, run_su_count=0, run_su_count_delta=0, near_miss_count=3, near_miss_dedup_status='disabled', near_miss_dedup_coverage=None)
     assert ev.near_miss_count == 3
     assert ev.state_label is None
     assert signals['complexa_beam'].near_miss_yield == 0
@@ -299,7 +299,7 @@ def test_cheap_exact_route_many_failures_cools_down_config_not_family():
     not a family ban.
     """
     recs = [ResultRecord(result_id=f'bad_reward_{i}', parent_ids=[], target_id='t1', method_family='complexa_beam',  metrics={'pLDDT': 70.0, 'iPAE': 0.8, 'binder_scRMSD': 40.0},   gpu_h=0.01, exit_status='ok', bins={}) for i in range(32)]
-    ev = reduce_evidence(tick_id='tick010', target_id='t1', target_class='test', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=sum((float(r.gpu_h or 0.0) for r in recs)), all_results=recs, window_results=recs, run_su_count=0, run_su_count_delta=0, duplicate_fraction=None, near_miss_count=0, top_bin_share=None)
+    ev = reduce_evidence(tick_id='tick010', target_id='t1', target_class='test', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=sum((float(r.gpu_h or 0.0) for r in recs)), all_results=recs, window_results=recs, run_su_count=0, run_su_count_delta=0, near_miss_count=0)
     route = next((r for r in ev.route_values if r.scope == 'route' and r.family == 'complexa_beam'))
     family = next((r for r in ev.route_values if r.scope == 'family' and r.family == 'complexa_beam'))
     assert route.route_gpu_h < 3.0

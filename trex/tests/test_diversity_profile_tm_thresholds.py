@@ -66,12 +66,12 @@ def _cluster_calls(monkeypatch):
 
 
 def _request(records, foldseek):
-    return ResultClusteringRequest(results=records, target=TargetConstraint('t1', 'test'), spawning_actions={}, window_size=60, foldseek_config=foldseek, sequence_config=SequenceDedupConfig())
+    return ResultClusteringRequest(results=records, target=TargetConstraint('t1', 'test'), spawning_actions={}, foldseek_config=foldseek, sequence_config=SequenceDedupConfig())
 
 
 # --------------------------------------------------------------------------- SU TM 0.6 (tm_score_0_6)
 
-def test_structural_profile_clusters_su_recent_collapse_and_near_miss_at_tm06(tmp_path, monkeypatch):
+def test_structural_profile_clusters_su_and_near_miss_at_tm06(tmp_path, monkeypatch):
     _profile(monkeypatch, "structural_campaign", "tm_score_0_6")
     records = [_row("s0", _pdb(tmp_path / "s0.pdb"), STRICT), _row("s1", _pdb(tmp_path / "s1.pdb"), STRICT),
                _row("n0", _pdb(tmp_path / "n0.pdb"), NEAR)]
@@ -79,7 +79,7 @@ def test_structural_profile_clusters_su_recent_collapse_and_near_miss_at_tm06(tm
     result = cluster_evidence_results(_request(records, FoldseekConfig(
         min_tm_score=.6, collapse_tm_score=.6)))
     by_pool = {kw["pool_scope"]: kw["min_tm_score"] for kw in seen}
-    assert by_pool == {"tm_score_0_6:all_scored": .6, "tm_score_0_6:canonical_strict": .6,
+    assert by_pool == {"tm_score_0_6:canonical_strict": .6,
                        "tm_score_0_6:near_miss": .6}
     assert not hasattr(result, "strict_su_tm08_status")
     assert result.foldseek_su_status == "ok" and result.foldseek_su_coverage == 1
@@ -125,7 +125,7 @@ def test_a_configured_su_tm_is_the_single_threshold_everywhere(tmp_path, monkeyp
     seen = _cluster_calls(monkeypatch)
     cluster_evidence_results(_request(records, FoldseekConfig(min_tm_score=.75, collapse_tm_score=.75)))
     assert {kw["pool_scope"]: kw["min_tm_score"] for kw in seen} == {
-        "tm_score_0_6:all_scored": .75, "tm_score_0_6:canonical_strict": .75, "tm_score_0_6:near_miss": .75}
+        "tm_score_0_6:canonical_strict": .75, "tm_score_0_6:near_miss": .75}
     assert tm_threshold(configured_profile()) == .75
     evidence = replace(_evidence("productive"), structural_diversity_profile="tm_score_0_6",
                        task_context={"summary_ref": None})
@@ -142,7 +142,7 @@ def test_su_tm08_profile_itself_clusters_every_pool_at_tm08(tmp_path, monkeypatc
     seen = _cluster_calls(monkeypatch)
     cluster_evidence_results(_request(records, FoldseekConfig(min_tm_score=.8, collapse_tm_score=.8)))
     assert {kw["pool_scope"]: kw["min_tm_score"] for kw in seen} == {
-        "su_tm08_v1:all_scored": .8, "su_tm08_v1:canonical_strict": .8, "su_tm08_v1:near_miss": .8}
+        "su_tm08_v1:canonical_strict": .8, "su_tm08_v1:near_miss": .8}
     with pytest.raises(ValueError, match="su_tm08_v1 requires"):
         cluster_evidence_results(_request(records, FoldseekConfig(min_tm_score=.6, collapse_tm_score=.6)))
 
@@ -154,7 +154,7 @@ def test_target_frame_profile_is_unchanged_at_tm06(tmp_path, monkeypatch):
     seen = _cluster_calls(monkeypatch)
     cluster_evidence_results(_request(records, FoldseekConfig()))
     assert {kw["pool_scope"]: kw["min_tm_score"] for kw in seen} == {
-        "tm_score_0_6:all_scored": .6, "tm_score_0_6:canonical_strict": .6, "tm_score_0_6:near_miss": .6}
+        "tm_score_0_6:canonical_strict": .6, "tm_score_0_6:near_miss": .6}
     from trex.diversity_profile import active_profile, su_tm_threshold
     assert active_profile() == "tm_score_0_6" and su_tm_threshold() == .6
     # A campaign run without an explicit profile uses tm_score_0_6.

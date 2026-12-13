@@ -365,7 +365,7 @@ def test_independent_measurements_reach_both_models_with_valid_references(comple
     assert sum(group['failures']['by_category'].values()) == 1 and group['recorded_gpu_h'] == pytest.approx(0.45)
     assert group['examples'][0]['canonical_strict'] is True
     assert 'allocation_credit' not in block
-    evidence = reduce_evidence(tick_id='t1', target_id='toy', target_class='protein', elapsed_wall_h=1, remaining_wall_h=4, pending_children=0, recorded_gpu_h_total=0.55, all_results=rows, window_results=rows, run_su_count=0, run_su_count_delta=0, duplicate_fraction=None, near_miss_count=0, top_bin_share=None)
+    evidence = reduce_evidence(tick_id='t1', target_id='toy', target_class='protein', elapsed_wall_h=1, remaining_wall_h=4, pending_children=0, recorded_gpu_h_total=0.55, all_results=rows, window_results=rows, run_su_count=0, run_su_count_delta=0, near_miss_count=0)
     assert evidence.run_su_count == 0
     assert evidence.independent_evaluations == block
     evidence = assert_current_feedback_lookup(root, rows, evidence, monkeypatch)
@@ -472,7 +472,7 @@ def test_accounting_only_settlement_keeps_cost_without_failure_feedback(
         tick_id="t1", target_id="toy", target_class="protein", elapsed_wall_h=1,
         remaining_wall_h=4, pending_children=0, recorded_gpu_h_total=.42,
         all_results=rows, window_results=rows, run_su_count=0, run_su_count_delta=0,
-        duplicate_fraction=None, near_miss_count=0, top_bin_share=None)
+        near_miss_count=0)
     assert evidence.independent_evaluations == feedback
     assert_current_feedback_lookup(root, rows, evidence, monkeypatch)
     assert settlement.gpu_h == .02 and settlement.bins["accounting_only"] == "1"

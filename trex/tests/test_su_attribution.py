@@ -250,7 +250,7 @@ def test_proteinmpnn_route_value_charges_root_parent_generator_gpu_h():
     assert mh.chained_strict_yield_su == 1
     assert abs((mh.chained_su_per_gpu_h or 0.0) - 1.0 / expected) < 1e-09
     signals = {}
-    ev = reduce_evidence(_family_signals_out=signals, tick_id='t1', target_id='t', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=expected, all_results=[cx, mp, rf], window_results=[rf], run_su_count=1, run_su_count_delta=1, duplicate_fraction=None, near_miss_count=0, top_bin_share=None,    spawning_actions=spawning)
+    ev = reduce_evidence(_family_signals_out=signals, tick_id='t1', target_id='t', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=expected, all_results=[cx, mp, rf], window_results=[rf], run_su_count=1, run_su_count_delta=1, near_miss_count=0, spawning_actions=spawning)
     recent = signals['proteinmpnn_redesign'].chained_su_per_gpu_h_recent
     assert abs((recent or 0.0) - 1.0 / expected) < 1e-09
     feedback = build_strategy_feedback([cx, mp, rf], spawning, ReducerConfig())
@@ -364,7 +364,7 @@ def test_family_signals_recent_chained_rate_charges_parent_generator_when_window
     rf2 = ResultRecord(**{**rf2.__dict__, 'gpu_h': 0.012})
     spawning = {'rf_a': _configured_action('chain_a', 'structure_refilter', parent='bc_parent', role=CANONICAL_SCORE_CONVERSION), 'rf_b': _configured_action('chain_b', 'structure_refilter', parent='bc_parent', role=CANONICAL_SCORE_CONVERSION)}
     signals = {}
-    ev = reduce_evidence(_family_signals_out=signals, tick_id='t1', target_id='t', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=0.662, all_results=[bc, rf1, rf2], window_results=[rf1, rf2], run_su_count=2, run_su_count_delta=2, duplicate_fraction=None, near_miss_count=0, top_bin_share=None,    spawning_actions=spawning)
+    ev = reduce_evidence(_family_signals_out=signals, tick_id='t1', target_id='t', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=0.662, all_results=[bc, rf1, rf2], window_results=[rf1, rf2], run_su_count=2, run_su_count_delta=2, near_miss_count=0, spawning_actions=spawning)
     mh = signals['fake_generator']
     expected_gpu = 0.638 + 0.012 + 0.012
     assert mh.chained_strict_yield_su_recent == 2

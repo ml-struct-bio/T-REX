@@ -34,7 +34,7 @@ def test_supervisor_allows_evidence_tldr_alias_citations():
     (h, c) = _hyp_and_cand('cand_abc')
     (_, ev) = case_stalled()
     allowed = _allowed_evidence_refs(ev, [h], [c])
-    for ref in ('diagnostic_summary', 'mode_mixture_ranges', 'mode_mixture_ranges=low_evidence:explore', 'diagnostic_summary=min_ipae:decrease', 'min_ipae[src=complexa_beam:32]', 'min_ipae[src=complexa:8]', 'diagnostic_improvement_score=0.62', 'diagnostic_improvement_axes=design_to_target_iptm', 'negative_evidence', 'negative_evidence=zero_su_route', 'top_diagnostic_blocker=min_ipae', 'top_bin_share(live,all)=0.73', 'strict_su_top_bin_share(live,winners)=0.50', 'dry_since_last_SU=6worker-GPUh', 'SU/GPUh_recent=0.12', 'remediation_outcomes', 'remediation_outcomes=near_miss_rescue', 'diagnostic_i4_mcts', 'diagnostic_i4_mcts=plddt_i_pae_seed', 'cross_family_escape=needed', 'hypothesis_ids.hyp_0020_00'):
+    for ref in ('diagnostic_summary', 'mode_mixture_ranges', 'mode_mixture_ranges=low_evidence:explore', 'diagnostic_summary=min_ipae:decrease', 'min_ipae[src=complexa_beam:32]', 'min_ipae[src=complexa:8]', 'diagnostic_improvement_score=0.62', 'diagnostic_improvement_axes=design_to_target_iptm', 'negative_evidence', 'negative_evidence=zero_su_route', 'top_diagnostic_blocker=min_ipae', 'strict_su_top_bin_share(live,winners)=0.50', 'dry_since_last_SU=6worker-GPUh', 'SU/GPUh_recent=0.12', 'remediation_outcomes', 'remediation_outcomes=near_miss_rescue', 'diagnostic_i4_mcts', 'diagnostic_i4_mcts=plddt_i_pae_seed', 'cross_family_escape=needed', 'hypothesis_ids.hyp_0020_00'):
         assert _evidence_ref_allowed(ref, allowed), ref
     concrete = allowed | {'abcdef1234567890', 'route::abc123'}
     assert _evidence_ref_allowed('result_id:abcdef1234567890', concrete)
@@ -50,7 +50,6 @@ def test_supervisor_evidence_ref_accepts_scalar_values_and_candidate_ids():
     allowed = _allowed_evidence_refs(ev, [h], [c])
     assert 'cand_abc' in allowed
     assert _evidence_ref_allowed('cand_abc', allowed)
-    assert _evidence_ref_allowed('top_bin_share=0.73', allowed)
     assert _evidence_ref_allowed('run_SU=0', allowed)
     assert _evidence_ref_allowed('route_replay_tick017_00_complexa_fk_steering', allowed)
     assert _evidence_ref_allowed('route_value_replay', allowed)

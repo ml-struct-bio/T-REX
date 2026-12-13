@@ -36,10 +36,9 @@ def test_modern_window_names_say_the_window(modern):
     from trex.decision_context import evidence_view
     ev = _windowed()
     view = evidence_view(ev)
-    for old in ('near_miss_count', 'duplicate_fraction', 'top_bin_share', 'run_su_count_delta', 'su_per_gpu_h_recent', 'recent_allocated_worker_gpu_h', 'global_new_strict', 'top_bin_sample_count', 'strict_su_sample_count'):
+    for old in ('near_miss_count', 'run_su_count_delta', 'su_per_gpu_h_recent', 'recent_allocated_worker_gpu_h', 'global_new_strict', 'strict_su_sample_count'):
         assert old not in view, old
     assert view['allocated_worker_gpu_h_last60_records'] == ev.recent_allocated_worker_gpu_h
-    assert view['structure_duplicate_fraction_last60_records'] == ev.duplicate_fraction
     assert view['new_su_clusters_last60_records'] == ev.run_su_count_delta
     assert view['near_miss_rows_last60_records'] == 7
     assert view['near_miss_rows_cumulative'] == 40

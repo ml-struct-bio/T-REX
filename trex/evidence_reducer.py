@@ -78,11 +78,9 @@ class StateClassifierConfig:
     min_cumulative_gpu_h: float = 1.0
     # Minimum recent SU per worker GPU-hour for productive classification.
     productive_su_rate: float = 0.04
-    productive_max_dup: float = 0.60
     rescue_min_near_miss: int = 3
     rescue_axis_concentration: float = 0.50
     stalled_max_near_miss: int = 2
-    stalled_top_bin_share: float = 0.75
     # Worker GPU-hours without a new SU required for deep-stall classification.
     deep_stall_gpu_h: float = 12.0
     # Worker GPU-hours without a new SU required to escalate near-miss-rich campaigns to deep stall.
@@ -1003,7 +1001,7 @@ def _family_signals(
         # itself is trusted.
         _b = r.bins or {}
         return (near_miss_cluster_by_result_id.get(r.result_id) or _b.get("foldseek_near_miss")
-                or _b.get("foldseek") or _b.get("refilter_source") or r.result_id)
+                or _b.get("refilter_source") or r.result_id)
     for r in results:
         canonical = _canonical_observation_scope(r)
         owner = (resolve_generating_family(r, by_result_id=by_result_id, spawning_actions=spawning_actions)
@@ -1365,10 +1363,8 @@ def build_strategy_feedback(
         bins = r.bins or {}
         if tm06_only():
             return near_miss_pool_key(r)
-        # Prefer full near-miss clustering over the recent scored-window clustering.
         return (
             bins.get("foldseek_near_miss")
-            or bins.get("foldseek")
             or bins.get("foldseek_su")
             or bins.get("refilter_source")
             or r.result_id
@@ -1745,9 +1741,7 @@ def reduce_evidence(
     window_results: list[ResultRecord],
     run_su_count: int,
     run_su_count_delta: int,
-    duplicate_fraction: float | None,
     near_miss_count: int,
-    top_bin_share: float | None,
 
     spawning_actions: dict[str, ActionCandidate] | None = None,
     enable_exemplars: bool = True,
@@ -1757,11 +1751,6 @@ def reduce_evidence(
     clustering_receipts: dict | None = None,
     structure_dedup_scope: str = "legacy_or_unknown",
     structure_dedup_fallback_count: int = 0,
-    foldseek_archive_status: str = "legacy_or_unknown",
-    foldseek_archive_coverage: float | None = None,
-    foldseek_archive_result_scope: str = "lifetime_or_unknown",
-    whole_archive_structure_dedup_scope: str = "legacy_or_unknown",
-    whole_archive_structure_dedup_fallback_count: int = 0,
     sequence_dedup_status: str = "disabled",
     sequence_dedup_coverage: float | None = None,
     near_miss_dedup_status: str = "legacy_or_unknown",
@@ -1871,7 +1860,6 @@ def reduce_evidence(
         return (
             (near_miss_cluster_by_result_id or {}).get(r.result_id)
             or _b.get("foldseek_near_miss")
-            or _b.get("foldseek")
             or _b.get("refilter_source")
             or r.result_id
         )
@@ -2061,7 +2049,6 @@ def reduce_evidence(
         foldseek_su_status=foldseek_su_status,
         foldseek_su_coverage=foldseek_su_coverage,
         strict_su_top_bin_share=strict_su_top_bin_share,
-        top_bin_sample_count=sum(bool((r.bins or {}).get("foldseek")) for r in window_results),
         strict_su_sample_count=sum(
             bool((r.bins or {}).get("foldseek_su"))
             and _is_canonical_su_record(r, spawning_actions)
@@ -2071,11 +2058,6 @@ def reduce_evidence(
         clustering_receipts=clustering_receipts or {},
         structure_dedup_scope=structure_dedup_scope,
         structure_dedup_fallback_count=structure_dedup_fallback_count,
-        foldseek_archive_status=foldseek_archive_status,
-        foldseek_archive_coverage=foldseek_archive_coverage,
-        foldseek_archive_result_scope=foldseek_archive_result_scope,
-        whole_archive_structure_dedup_scope=whole_archive_structure_dedup_scope,
-        whole_archive_structure_dedup_fallback_count=whole_archive_structure_dedup_fallback_count,
         near_miss_dedup_status=near_miss_dedup_status,
         near_miss_dedup_coverage=near_miss_dedup_coverage,
         sequence_dedup_status=sequence_dedup_status,
@@ -2100,8 +2082,6 @@ def reduce_evidence(
         run_su_per_charged_gpu_h_recent=run_su_per_charged_gpu_h_recent,
         parent_artifact_result_ids=parent_artifact_result_ids,
         su_per_gpu_h_recent=su_per_gpu_h,
-        duplicate_fraction=duplicate_fraction,
-        top_bin_share=top_bin_share,
         axis_stats=axis_stats,
         joint_patterns=jps,
         near_miss_count=near_miss_count,

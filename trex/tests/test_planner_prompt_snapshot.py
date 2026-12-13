@@ -27,7 +27,7 @@ CONFIG = {"beam_width": 8, "n_branch": 4, "nsamples": 4, "nsteps": 400, "batch_s
           "reward_min_ipae_weight": -0.5, "reward_i_ptm_weight": 0.2}
 DONOR_BLOCKS = ("strict_qualification_contract", "route_value_coverage",
                 "recent_ticks_history_coverage")
-DONOR_FIELDS = ("top_bin_sample_count", "strict_su_sample_count", "structural_diversity_profile",
+DONOR_FIELDS = ("strict_su_sample_count", "structural_diversity_profile",
                 "clustering_receipts", "evaluation_state",
                 "independent_evaluations", "target_diagnostics", "task_portfolio")
 
@@ -65,8 +65,8 @@ def _rich_evidence():
     """Original-field inputs plus the donor fields the current reducer populates."""
     ev = replace(
         _empty_evidence(), state_label="stalled", strict_count=12, run_su_count=4, run_su_count_delta=1,
-        top_bin_share=0.8, duplicate_fraction=0.7, strict_su_top_bin_share=0.75,
-         top_bin_sample_count=10, strict_su_sample_count=4,
+        strict_su_top_bin_share=0.75,
+         strict_su_sample_count=4,
 
         route_values=[_route(i) for i in range(25)],
         design_examples=[DesignExample(selected_as={"lifetime_near_miss": 0}, result_id="r2", family="complexa_beam", operator_id="op",

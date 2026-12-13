@@ -119,7 +119,7 @@ def test_diagnostics_are_family_balanced_not_just_recent(fake_generator):
         recs.append(_complexa(f'cx{i}', iptm=0.85, strict=i % 2 == 0, su_bin=f'b{i % 20}'))
     for i in range(80):
         recs.append(_plugin(f'bc{i}', strict=i % 2 == 0))
-    ev = reduce_evidence(tick_id='t1', target_id='t1', target_class='test', elapsed_wall_h=24.0, remaining_wall_h=24.0, pending_children=0, recorded_gpu_h_total=100.0, all_results=recs, window_results=recs[-60:], run_su_count=20, run_su_count_delta=1, duplicate_fraction=0.2, near_miss_count=4, top_bin_share=0.3,    near_miss_cluster_by_result_id={})
+    ev = reduce_evidence(tick_id='t1', target_id='t1', target_class='test', elapsed_wall_h=24.0, remaining_wall_h=24.0, pending_children=0, recorded_gpu_h_total=100.0, all_results=recs, window_results=recs[-60:], run_su_count=20, run_su_count_delta=1, near_miss_count=4, near_miss_cluster_by_result_id={})
     das = set(ev.diagnostic_metric_stats)
     assert 'complexa_native_ipTM' in das
     assert 'fake_generator_interface_dG' in das
@@ -127,7 +127,7 @@ def test_diagnostics_are_family_balanced_not_just_recent(fake_generator):
 @pytest.mark.parametrize('bridge', ['canonical_af2_binder_aligned', 'canonical_af2_target_aligned'], indirect=True)
 def test_diagnosis_outcomes_wired_into_evidence(campaign):
     recs = [ResultRecord(result_id='p', parent_ids=[], target_id='t1', method_family='complexa_beam',  metrics={'pLDDT': 92.0, 'iPAE': 0.2, 'binder_scRMSD': 1.2, 'complexa_native_ipTM': 0.65},   gpu_h=0.1, exit_status='ok', bins={}), ResultRecord(result_id='c', parent_ids=['p'], target_id='t1', method_family='complexa_beam',  metrics={'pLDDT': 93.0, 'iPAE': 0.18, 'binder_scRMSD': 1.1, 'complexa_native_ipTM': 0.85},   gpu_h=0.1, exit_status='ok', bins={})]
-    ev = reduce_evidence(tick_id='t', target_id='t1', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=recs, window_results=recs, run_su_count=1, run_su_count_delta=1, duplicate_fraction=0.0, near_miss_count=0, top_bin_share=0.0,    near_miss_cluster_by_result_id={})
+    ev = reduce_evidence(tick_id='t', target_id='t1', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=47.0, pending_children=0, recorded_gpu_h_total=1.0, all_results=recs, window_results=recs, run_su_count=1, run_su_count_delta=1, near_miss_count=0, near_miss_cluster_by_result_id={})
     adapter, evidence, records = _prepared_diagnostics(campaign, recs, 'diagnostic-improvement', evidence=ev)
     assert 'ipTM' in evidence.diagnosis_outcomes
     assert evidence.diagnosis_outcomes['ipTM']['improved'] == 1

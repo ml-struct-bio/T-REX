@@ -313,8 +313,6 @@ class _EvidenceFields:
     run_su_count: int
     run_su_count_delta: int | None
     su_per_gpu_h_recent: float | None
-    duplicate_fraction: float | None
-    top_bin_share: float | None
 
     axis_stats: dict[str, AxisStat]
     joint_patterns: list[JointPatternCount]
@@ -384,15 +382,9 @@ class _EvidenceFields:
     # previous evidence's, advanced by this tick's GPU-h/ticks), "untrusted_no_prior"
     # or "disabled" (no SU pass configured).
     su_basis: str = "trusted"
-    # Top SU Foldseek-SU bin share among recent raw strict records. This is
-    # separate from top_bin_share, which is computed over all scored structures.
-    # The selector can use the max of both signals: all-scored collapse catches
-    # failure-mode convergence; strict-record concentration catches mined-out
-    # live SU bins.
+    # Top SU Foldseek-SU bin share among recent raw strict records (mined-out live SU bins).
     strict_su_top_bin_share: float | None = None
-    # Actual recent-window denominators of the two concentration statistics.
-    # None means the denominator was not recorded.
-    top_bin_sample_count: int | None = None
+    # Actual recent-window denominator of strict_su_top_bin_share. None means it was not recorded.
     strict_su_sample_count: int | None = None
     structural_diversity_profile: str = "legacy"
     clustering_receipts: dict = field(default_factory=dict)
@@ -422,18 +414,7 @@ class _EvidenceFields:
     # reconstruct as legacy_or_unknown.
     structure_dedup_scope: str = "legacy_or_unknown"
     structure_dedup_fallback_count: int = 0
-    # Whole-archive Foldseek provenance for duplicate_fraction/top_bin_share and
-    # near-miss dedup. Kept separate from strict-only foldseek_su_* because the
-    # two Foldseek calls can degrade independently.
-    foldseek_archive_status: str = "legacy_or_unknown"
-    foldseek_archive_coverage: float | None = None
-    # Scope of duplication clustering, including recent-window size when applicable.
-    foldseek_archive_result_scope: str = "lifetime_or_unknown"
-    whole_archive_structure_dedup_scope: str = "legacy_or_unknown"
-    whole_archive_structure_dedup_fallback_count: int = 0
-    # Exact near-miss-only structural dedup provenance. This is separate from
-    # foldseek_archive_* because cumulative per-family near_miss_yield must not
-    # depend on a whole-archive/window collapse pass.
+    # Exact near-miss-only structural dedup provenance, separate from the strict-only foldseek_su_*.
     near_miss_dedup_status: str = "legacy_or_unknown"
     near_miss_dedup_coverage: float | None = None
 

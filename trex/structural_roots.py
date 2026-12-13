@@ -7,7 +7,7 @@ evaluated structure never redefines its root. Clustering is Foldseek at the
 structural-diversity profile's root TM (``tm_score_0_6``: 0.6, or the run's configured SU TM;
 ``trex.diversity_profile.thresholds``) with
 the frozen command/options, sorted input order and a cache namespace separate
-from the strict, recent, near-miss and all-scored pools. This is not SU credit.
+from the strict, recent and near-miss pools. This is not SU credit.
 
 Unknown lineage, an unresolved binder chain, an unextractable structure or a
 failed/absent Foldseek pass yields ``None``: an unknown root is never counted as

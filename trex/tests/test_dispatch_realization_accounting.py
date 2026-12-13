@@ -80,7 +80,7 @@ def test_dispatch_metadata_keeps_method_without_repeated_scoring_labels(fake_gen
 
 
 def _evidence() -> EvidenceSummary:
-    return EvidenceSummary(tick_id='tick010', target_id='t', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=1.0, completed_children=10, pending_children=0, recorded_gpu_h_total=10.0, recent_allocated_worker_gpu_h=3.0, strict_count=8,  run_su_count=2, run_su_count_delta=0, su_per_gpu_h_recent=0.0, duplicate_fraction=0.9, top_bin_share=None, axis_stats={}, joint_patterns=[], near_miss_count=0,      state_label='productive_duplicate', design_examples=[])
+    return EvidenceSummary(tick_id='tick010', target_id='t', target_class='c', elapsed_wall_h=1.0, remaining_wall_h=1.0, completed_children=10, pending_children=0, recorded_gpu_h_total=10.0, recent_allocated_worker_gpu_h=3.0, strict_count=8,  run_su_count=2, run_su_count_delta=0, su_per_gpu_h_recent=0.0, axis_stats={}, joint_patterns=[], near_miss_count=0,      state_label='productive_duplicate', design_examples=[])
 
 def _decision(cid: str, rank: int) -> CandidateDecision:
     return CandidateDecision(candidate_id=cid, mode='exploit', evidence_refs=['ev'], reasoning_trace='test')

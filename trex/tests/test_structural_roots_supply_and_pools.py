@@ -207,7 +207,7 @@ def _clustering(monkeypatch, results, mapping_by_pool):
     monkeypatch.setattr(cache, 'cluster_archive_pdbs_cached', fake)
     import trex.foldseek_clusterer as fc
     monkeypatch.setattr(fc, '_scored_pdb_path', lambda r: Path('/dev/null'))
-    return cluster_evidence_results(ResultClusteringRequest(results=results, target=TargetConstraint('t', 'protein', ['A']), spawning_actions={}, window_size=60, foldseek_config=FoldseekConfig(), sequence_config=SequenceDedupConfig()))
+    return cluster_evidence_results(ResultClusteringRequest(results=results, target=TargetConstraint('t', 'protein', ['A']), spawning_actions={}, foldseek_config=FoldseekConfig(), sequence_config=SequenceDedupConfig()))
 
 def _metrics(strict):
     return {'pLDDT': 95.0 if strict else 87.0, 'iPAE': 0.1, 'binder_scRMSD': 1.0}
@@ -222,10 +222,9 @@ def test_pool_cluster_ids_are_namespaced_and_never_join(monkeypatch):
     results = [_L('a', _metrics(True)), _L('b', _metrics(False))]
     out = _clustering(monkeypatch, results, lambda pool: {'a': 'foldseek:a', 'b': 'foldseek:a'})
     (a, b) = results
-    assert a.bins['foldseek'] == 'tm_score_0_6:all_scored/foldseek:a'
     assert a.bins['foldseek_su'] == 'tm_score_0_6:canonical_strict/foldseek:a'
     assert b.bins['foldseek_near_miss'] == 'tm_score_0_6:near_miss/foldseek:a'
-    assert len({a.bins['foldseek'], a.bins['foldseek_su'], b.bins['foldseek_near_miss']}) == 3
+    assert a.bins['foldseek_su'] != b.bins['foldseek_near_miss']
     assert out.near_miss_cluster_by_result_id == {'b': 'tm_score_0_6:near_miss/foldseek:a'}
 
 def test_near_miss_dedup_never_falls_back_to_other_pools(monkeypatch):
@@ -249,7 +248,7 @@ def test_uncovered_strict_map_is_incomplete_not_ok(monkeypatch):
     assert out.foldseek_su_coverage == 0 and out.foldseek_su_status == 'ok'
 
 def test_evidence_only_summary_has_no_tm05_tm08_keys_under_tm06():
-    values = dict(state_label='stalled', elapsed_wall_h=1.0, remaining_wall_h=2.0, allocated_worker_gpu_h_total=1.0, run_su_per_allocated_worker_gpu_h_total=0.0, run_su_count=0, run_su_count_delta=0, gpu_h_since_last_su=0.0, top_bin_share=None, duplicate_fraction=None, near_miss_count=0, )
+    values = dict(state_label='stalled', elapsed_wall_h=1.0, remaining_wall_h=2.0, allocated_worker_gpu_h_total=1.0, run_su_per_allocated_worker_gpu_h_total=0.0, run_su_count=0, run_su_count_delta=0, gpu_h_since_last_su=0.0, near_miss_count=0, )
     kwargs = dict(tick_id='t', target_id='x', all_result_count=1, window_result_count=1, strict_total=0, strict_window=0)
     tm06 = build_evidence_only_summary(evidence=SimpleNamespace(**values, structural_diversity_profile='tm_score_0_6'), **kwargs)
     assert not any(('tm08' in k or 'tm05' in k for k in tm06['evidence']))

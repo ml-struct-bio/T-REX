@@ -115,7 +115,7 @@ def test_independent_evidence_reaches_planner_and_supervisor(completed, monkeypa
         tick_id="t1", target_id="toy", target_class="protein", elapsed_wall_h=1,
         remaining_wall_h=4, pending_children=0, recorded_gpu_h_total=.25,
         all_results=rows, window_results=rows, run_su_count=0, run_su_count_delta=0,
-        duplicate_fraction=None, near_miss_count=0, top_bin_share=None)
+        near_miss_count=0)
     block = evaluation_feedback(rows)
     assert evidence.independent_evaluations == block
     [example] = block["protocols"][0]["examples"]

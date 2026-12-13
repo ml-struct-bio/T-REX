@@ -68,8 +68,7 @@ def test_underlying_duplicate_and_cost_facts_survive_without_boolean(
     adapter, evidence, hypothesis, candidate = ready_current_campaign
     evidence = replace(evidence, strict_count=120, run_su_count=10, run_su_count_delta=0,
         completed_children=120, recorded_gpu_h_total=50., allocated_worker_gpu_h_total=60.,
-        foldseek_su_status="ok", foldseek_su_coverage=coverage,
-        duplicate_fraction=.8, top_bin_share=.7)
+        foldseek_su_status="ok", foldseek_su_coverage=coverage)
     evidence = runtime.project_evidence(adapter,evidence,actions=[candidate],
         classified_results=[],spawning_actions={},slots=1)
     adapter.archive.append(_archived_evidence(evidence))
@@ -87,7 +86,7 @@ def test_underlying_duplicate_and_cost_facts_survive_without_boolean(
     assert "strict_duplicate_collapse=" not in planner.evidence_tldr(restored)
     assert "strict_duplicate_collapse_signal" not in json.dumps(_prompt_audit_snapshot(evidence,role=role))
     for key in ("strict_count","run_su_count","recorded_gpu_h_total","allocated_worker_gpu_h_total",
-                "foldseek_su_status","foldseek_su_coverage","duplicate_fraction","top_bin_share"):
+                "foldseek_su_status","foldseek_su_coverage"):
         assert source["row"][key]==raw[key]
     assert strict_per_su(raw["strict_count"],raw["run_su_count"])==12.
     for value in (False,True):

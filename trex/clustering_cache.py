@@ -277,7 +277,7 @@ def cluster_structures_cached(
     """Exact-input memoization for explicit structure pools (e.g. structural roots).
 
     The fingerprint kind and pool_scope are separate from archive clustering, so a
-    root pool can never reuse a strict/near-miss/all-scored result.
+    root pool can never reuse a strict/near-miss result.
     ``threads`` (structural-root pool, ``structural_roots.root_foldseek_threads``)
     is part of the key and passed on only when it is not 1, so a one-thread call keeps
     the default call and key.
