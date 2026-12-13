@@ -1,8 +1,7 @@
 """Per-process content digests memoized by exact file identity.
 
 Every decision projection re-hashes the same immutable worker outputs, AF2 reports and frozen
-input copies (``campaign_runtime.parent_geometry``) and the structural-root pool's design files
-(``structural_roots``, ``clustering_cache``). These helpers return exactly what a fresh read
+input copies (``campaign_runtime.parent_geometry``). These helpers return exactly what a fresh read
 would return while the file's identity ``(device, inode, size, mtime_ns, ctime_ns)`` is
 unchanged: any write or atomic replace changes mtime/ctime (and usually the inode), so changed
 content is hashed again on the next call. A value is stored only when the identity was the same

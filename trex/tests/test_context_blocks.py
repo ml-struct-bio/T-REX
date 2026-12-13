@@ -25,7 +25,6 @@ def test_block_table_assigns_every_member_kind():
     assert cb.block_of("task_context.context_budget_kb") == "S"
     assert cb.block_of("evidence.presentation") == "S"
     assert cb.block_of("evidence.route_ledger") == "L"
-    assert cb.block_of("task_context.lineage_return_summaries") == "L"
     assert cb.block_of("evidence.run_su_count") == "L"  # campaign scalars
     assert cb.block_of("evidence.su_per_gpu_h_recent") == "W"  # the recent window
     assert cb.block_of("task_context.input_rows") == "W"

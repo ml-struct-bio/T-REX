@@ -16,7 +16,7 @@ from trex.tests.fixtures.goal_presentation import sample  # noqa: F401
 def test_exact_roundtrip_middle_success_pending_failure_missing_and_unknown_fields():
     body = sample()
     source = deepcopy(body)
-    assert len(goal.compact(body)) == 2
+    assert len(goal.compact(body)) == 1
     assert len(json.dumps(body)) < len(json.dumps(source))
     goal.expand(body)
     body['task_context'].pop('goal_table_legend')
@@ -32,10 +32,8 @@ def test_common_does_not_equate_false_zero_or_invent_missing_fields():
     assert values[0]['typed'] is False and type(values[1]['typed']) is int
     assert values[2]['typed'] is None and 'typed' not in values[3]
 
-def test_existing_windows_field_and_raw_lookups_never_reinterpreted():
+def test_raw_lookups_never_reinterpreted():
     body = sample()
-    item = body['task_context']['lineage_return_summaries']['items']['root0']
-    item['windows'] = {'format': goal.PROFILE, 'opaque': 'source field'}
     body['context_expansions'] = [{'row': {'format': goal.PROFILE, 'opaque': 'raw record'}}]
     source = deepcopy(body)
     goal.compact(body)
@@ -60,7 +58,6 @@ def test_actual_wire_reconstruction_preserves_role_dependency_facts(role, ceilin
     body['task_context']['context_efficiency_profile'] = GOAL_CONTEXT
     body['task_context']['reference_profile'] = 'full_refs'
     example = sample()
-    body['task_context']['lineage_return_summaries'] = example['task_context']['lineage_return_summaries']
     body['evidence']['route_values'] = example['evidence']['route_values']
     before = deepcopy(body)
     with patch.object(goal, 'compact', return_value=[]):
@@ -69,7 +66,6 @@ def test_actual_wire_reconstruction_preserves_role_dependency_facts(role, ceilin
     (old, new) = (json.loads(x['validation_payload']) for x in (baseline, candidate))
     assert body == before
     assert new['evidence'] == old['evidence']
-    assert new['task_context']['lineage_return_summaries'] == old['task_context']['lineage_return_summaries']
     assert list(dep._visible_rows(new)) == list(dep._visible_rows(old))
     assert candidate['system'] == baseline['system']
     assert candidate['evidence_exposure']['inventory_valid']

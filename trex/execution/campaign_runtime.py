@@ -11,7 +11,7 @@ from pathlib import Path
 from .. import campaign_contract
 from ..af2_observation import file_sha256
 from ..document_formats import document_schema
-from .deadline import PlanningDeadlineReached, check_planning_work
+from .deadline import check_planning_work
 from ..candidate_hypotheses import candidate_hypothesis_ids
 from ..identity import EvidenceSnapshot, RecordRef, atomic_json, digest, validated_snapshot_id
 from ..methods.spec import OPTIONAL_LANE_FAMILIES  # noqa: F401 - re-export (one lane definition)
@@ -342,67 +342,6 @@ def _proton_capability(adapter, registry, config):
             "unavailable_class": None}
 
 
-_ROOT_PREFETCH_LOCK = __import__("threading").Lock()
-_ROOT_PREFETCH: dict = {}
-
-
-def prefetch_root_map(adapter, tick_id: str) -> None:
-    """Start this tick's structural-root clustering while its evidence is prepared.
-
-    The thread makes the same ``_root_map(adapter)`` call on the same archive; only its start
-    moves to the beginning of the tick, where it runs beside the evidence-pool clustering.
-    ``_take_root_map(adapter, tick_id)`` takes the result; a prefetch of another tick is
-    discarded."""
-    import threading
-    key = (str(adapter.archive.root), tick_id)
-    box: dict = {}
-
-    def run():
-        try:
-            box["value"] = _root_map(adapter)
-        except BaseException:  # noqa: BLE001 - the taking tick recomputes on its own thread
-            pass
-    thread = threading.Thread(target=run, name=f"root-map:{tick_id}", daemon=True)
-    with _ROOT_PREFETCH_LOCK:
-        for other in [k for k in _ROOT_PREFETCH if k[0] == key[0]]:
-            _ROOT_PREFETCH.pop(other)
-        _ROOT_PREFETCH[key] = (thread, box)
-    thread.start()
-
-
-def _take_root_map(adapter, tick_id: str | None):
-    """This tick's prefetched ``_root_map`` result, or ``_root_map(adapter)`` when none is usable.
-
-    While the prefetch runs, the planning deadline is checked as in any planning work."""
-    entry = None
-    if tick_id is not None:
-        with _ROOT_PREFETCH_LOCK:
-            entry = _ROOT_PREFETCH.pop((str(adapter.archive.root), tick_id), None)
-    if entry is not None:
-        thread, box = entry
-        while thread.is_alive():
-            check_planning_work()
-            thread.join(timeout=0.5)
-        if "value" in box:
-            return box["value"]
-    return _root_map(adapter)
-
-
-def _root_map(adapter):
-    """Structural roots; absent/failed -> None (unknown, never independent)."""
-    try:
-        from .. import structural_roots
-    except ImportError:
-        return None, "structural_roots_module_absent"
-    try:
-        # One namespaced call contract shared with supply_signals and the export.
-        return structural_roots.adapter_root_clusters(adapter), None
-    except PlanningDeadlineReached:
-        raise  # A cancelled decision is not an unknown root measurement.
-    except Exception as exc:  # noqa: BLE001 - lane evidence only; never halts planning
-        return None, f"{type(exc).__name__}: {exc}"
-
-
 def _pilot_budget(adapter, state, lane):
     """Describe the frozen budget scope without imposing a preparation forecast."""
     from .tranches import shared_goal_budget
@@ -420,23 +359,19 @@ def _pilot_budget(adapter, state, lane):
                       'selected work and canonical evaluation must fit those limits and the campaign ceiling.'}
 
 
-def proton_lane(adapter, state, *, root_map=None) -> dict:
+def proton_lane(adapter, state) -> dict:
     """Admission, registry, supply and paired evidence; every stage fails closed
     into a typed ``unavailable`` lane status instead of raising. One
-    result-id index serves every stage of this projection. ``root_map`` is
-    the snapshot's one ``_root_map`` result (computed once per projection)."""
+    result-id index serves every stage of this projection."""
     from ..proton import cache
     lane = {"status": "available", "reasons": [], "paired_groups": [], "parents": [], "plans": [],
-            "unavailable_items": [], "retired_plans": [], "admission_snapshot_id": None, "supply": None,
-            "roots_status": None}
+            "unavailable_items": [], "retired_plans": [], "admission_snapshot_id": None, "supply": None}
     release = state.get("ph_reservation_release")
     if release:
         # A returned pH reservation admits no new pH work (the ledger refuses new paired
         # blocks), so the lane is not offered; its admissions and paired evidence stay visible.
         lane["status"] = "unavailable"
         lane["reasons"].append(f"pH_reservation_returned: {release.get('reason')}")
-    roots, root_reason = root_map if root_map is not None else _root_map(adapter)
-    lane["roots_status"] = "available" if roots is not None else root_reason
     from ..proton.registry import admit_campaign_parents, registry_view, supply_from_entries
     try:
         index = cache.result_index(adapter.archive)
@@ -445,7 +380,7 @@ def proton_lane(adapter, state, *, root_map=None) -> dict:
         lane["reasons"].append(f"archive_index: {type(exc).__name__}: {exc}")
         return lane
     try:
-        snapshot = admit_campaign_parents(adapter, roots, ledger_state=state, index=index)
+        snapshot = admit_campaign_parents(adapter, ledger_state=state, index=index)
         lane["admission_snapshot_id"] = snapshot["snapshot_id"]
         lane["admission_receipt"] = snapshot
         counts = {}
@@ -457,14 +392,14 @@ def proton_lane(adapter, state, *, root_map=None) -> dict:
                                "status": e["status"], "tier": e["tier"],
                                "geometry": (e.get("geometry") or {}).get("status"),
                                "reasons": (e.get("admission") or {}).get("reasons", []) + e["details"],
-                               "lineage": e["lineage"]["status"], "root_cluster": e["root_cluster"],
+                               "lineage": e["lineage"]["status"],
                                "registration_id": e.get("registration_id")}
                               for e in snapshot["entries"] if e["tier"] in {"PH-P0", "PH-configured", "PH-P1", "PH-P2"}]
     except Exception as exc:  # noqa: BLE001
         lane["status"] = "unavailable"
         lane["reasons"].append(f"parent_admission: {type(exc).__name__}: {exc}")
     try:
-        view = registry_view(adapter, roots, ledger_state=state, index=index)
+        view = registry_view(adapter, ledger_state=state, index=index)
         from ..proton.contracts import his_first
         # The offered center plans (context, center_plan_id enum, index) list His centers first.
         lane.update(parents=view["parents"], plans=sorted(view["plans"], key=lambda p: his_first(p.get("family"))),
@@ -474,7 +409,7 @@ def proton_lane(adapter, state, *, root_map=None) -> dict:
         lane["reasons"].append(f"registry: {type(exc).__name__}: {exc}")
     if lane.get("admission_receipt"):
         try:
-            lane["supply"] = supply_from_entries(lane["admission_receipt"]["entries"], roots, state)
+            lane["supply"] = supply_from_entries(lane["admission_receipt"]["entries"], state)
         except Exception as exc:  # noqa: BLE001 - never raises out of project()
             lane["status"] = "unavailable"
             lane["reasons"].append(f"supply: {type(exc).__name__}: {exc}")
@@ -689,8 +624,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     (geometry_entries, geometry_by_ref) = geometry_row_bins(adapter, geometry_reviews, blinded=blinded)
     entries.extend(geometry_entries)
     paired_groups = []
-    root_map = _take_root_map(adapter, evidence.tick_id)
-    lane = proton_lane(adapter, blinding.redacted_state(state, blinded), root_map=root_map) if PROTON_FAMILY in caps else None
+    lane = proton_lane(adapter, blinding.redacted_state(state, blinded)) if PROTON_FAMILY in caps else None
     if lane is not None:
         if lane.get('admission_receipt'):
             receipt = lane['admission_receipt']
@@ -763,15 +697,6 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
             fallback = {c.candidate_id: to_jsonable(c) for c in adapter.archive.iter_records(ActionCandidate, copy_records=False)}
         (history_entries, history_summaries, history_coverage) = cache.project(adapter.origin, blinding.redacted_state(state, blinded), fallback)
         entries.extend(history_entries)
-    lineage_summaries = {}
-    if modern and classified_results is not None:
-        from ..lineage_returns import build as lineage_returns
-        try:
-            (lineage_entries, lineage_summaries) = lineage_returns(adapter.origin, entries, root_map[0], classified_results, spawning_actions or {}, blinding.redacted_state(state, blinded), su_status=evidence.foldseek_su_status)
-            entries.extend(lineage_entries)
-            history_coverage = {**history_coverage, 'lineage_returns_status': 'available' if lineage_entries else 'unavailable'}
-        except Exception as exc:
-            history_coverage = {**history_coverage, 'lineage_returns_status': 'unavailable', 'lineage_returns_error': f'{type(exc).__name__}: {exc}'[:240]}
     from ..execution_examples import build as execution_examples
     from ..schemas import ActionCandidate, DispatchRecord, LaunchDecision
     from ..evidence.attribution import index_actions_by_spawned_result
@@ -811,9 +736,6 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         return goal_views[key]
     goal_parent_refs = set()
     for parent in merged_work["parents"].values():
-        lineage = lineage_summaries.get(parent["ref"]["local_id"])
-        if parent["status"] == "recorded" and lineage:
-            parent["lineage_return_ref"] = lineage["detail_ref"]
         if parent['status'] == 'recorded':
             observation = goal_for(parent['ref'])
             if observation is not None:
@@ -882,13 +804,10 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     if lane is not None and lane.get('admission_receipt'):
         ph_by_ref = {digest(e['canonical_evaluation_ref']): e for e in lane['admission_receipt']['entries'] if e.get('canonical_evaluation_ref')}
     lengths = row_binder_lengths(blinding.redacted_state(state, blinded)) if modern else {}
-    family_of_result = {row.get('result_id'): row.get('method_family') for (ref, row) in entries if ref.kind == 'result'}
     for row in input_rows:
         if modern:
             from ..context_history import summary_for
             row['execution_history'] = summary_for(row['ref'], history_summaries)
-            if row['ref']['local_id'] in lineage_summaries:
-                row['lineage_returns'] = lineage_summaries[row['ref']['local_id']]
         row['structural_progress'] = progress(row)
         row.update(parent_geometry(adapter, {'artifacts': row['artifacts'], 'method_family': row['family']}))
         key = digest(row['ref'])
@@ -900,10 +819,6 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         if key in geometry_by_ref:
             row['bins'] = {**row['bins'], **geometry_by_ref[key]['bins']}
             row['geometry_ref'] = geometry_by_ref[key]['ref']
-        if modern and root_map[0] is not None:
-            origin = root_map[0].origin_of(row['ref'])
-            if origin is not None:
-                row['bins'] = {**row['bins'], 'root_generator_family': family_of_result.get(origin), 'root_cluster_id': root_map[0].cluster_of(row['ref'])}
         cluster = (near_miss_clusters or {}).get(row['ref']['local_id'])
         if cluster:
             row['near_miss_cluster'] = cluster
@@ -928,7 +843,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     ph_state = {'ph_p1_qualification': ph_p1, 'parent_criteria': proton_parent_criteria(adapter.config), 'qualification_required': qualification_required(adapter.config), 'lane_executable': bool((caps.get(PROTON_FAMILY) or {}).get('executable')), 'lane_reason': (caps.get(PROTON_FAMILY) or {}).get('unavailable_reason') if PROTON_FAMILY in caps else 'no_method_qualification_receipt_configured'} if PROTON_FAMILY in caps else None
     spec = campaign_contract.specification(ph_state=ph_state, policy=selected_evaluation_policy, geometry_review_required=observation_geometry.review_required(adapter.config))
     from .tranche_controller import context_budget_kb
-    context = {'profile': campaign_contract.goal_profile(), 'card_profile': campaign_contract.CARD_PROFILE, 'context_budget_kb': context_budget_kb(adapter.config), 'archive_id': adapter.origin, 'snapshot_id': snapshot_id, 'ledger_revision': state['revision'], 'ledger_sha256': digest(state), 'target': adapter.target_profile, 'reviewed_priors': priors, 'generation_conditioning': {'target_constraint': to_jsonable(adapter.target), 'target_constraint_sha256': digest(to_jsonable(adapter.target)), 'meaning': 'Actual frozen generator conditioning. A historical target_id label is not a hotspot identifier.'}, 'goal': spec['campaign_goal'], 'success_hierarchy': spec['success_hierarchy'], 'method_cards': cards, 'method_cards_sha256': digest(cards), 'capabilities': caps, 'capability_snapshot_sha256': digest(caps), 'observation_protocols': observation_protocol_view(adapter), 'advisory_observations': observation_view, **({'geometry_reviews': geometry_reviews} if geometry_reviews is not None else {}), 'summary_ref': evidence_ref.to_dict(), 'input_rows': input_rows, 'active_question_memory': questions, 'decision_episode_memory': memory, 'previous_rejections': rejection_groups[:REJECTIONS_SHOWN], 'previous_rejections_coverage': {'shown': min(REJECTIONS_SHOWN, len(rejection_groups)), 'total': len(rejection_groups), 'omitted': max(0, len(rejection_groups) - REJECTIONS_SHOWN), 'receipts_total': len(rejection_views), 'order': 'newest_first', 'grouping': 'one item per distinct correction, with its latest receipt and occurrence count', 'meaning': 'Rejected proposals, not failed proteins or executed experiments. Historical reasons do not replace current resources.'}, 'subject_watermark': {'ledger_revision': state['revision'], 'ref': watermark_ref.to_dict()}, 'detail_refs': [ref.to_dict() for (ref, _) in entries], 'context_indexes': {name: ref.to_dict() for (name, (ref, _)) in indexes.items()}, 'static_context_refs': static_refs, 'input_row_coverage': {'shown': len(input_rows), 'total': len(input_rows)}, 'evaluation_state': summary, 'parent_supply': {'PH_admissible_parent_count': None, 'PH_admissible_distinct_roots': None, 'pilot_coverage_shortfall': None, 'status': 'eligibility_panel_not_yet_qualified', 'near_miss_axis_deficits': to_jsonable(evidence.axis_stats), 'cost_denominator': {'spent_worker_GPU_h': state['spent_gpu_h'], 'basis': 'worker GPU-h the tranche ledger has charged so far: settled work plus the incremental charges of running workers, so it already includes part of the in-flight GPU-h (natives, canonical L, observations, pH calibration, evaluator canaries); CPU-only work outside the worker pool is CPU core-h only; not the SU objective denominator (campaign worker-wall GPU-h)', 'cpu_core_h_outside_worker_pool': sum((x.get('cpu_core_h', 0.0) for x in state.get('ph_auxiliary_costs', {}).values() if x.get('status') == 'charged' and x.get('reservation_basis', x.get('basis')) == 'cpu_core_h_outside_worker_pool'))}}}
+    context = {'profile': campaign_contract.goal_profile(), 'card_profile': campaign_contract.CARD_PROFILE, 'context_budget_kb': context_budget_kb(adapter.config), 'archive_id': adapter.origin, 'snapshot_id': snapshot_id, 'ledger_revision': state['revision'], 'ledger_sha256': digest(state), 'target': adapter.target_profile, 'reviewed_priors': priors, 'generation_conditioning': {'target_constraint': to_jsonable(adapter.target), 'target_constraint_sha256': digest(to_jsonable(adapter.target)), 'meaning': 'Actual frozen generator conditioning. A historical target_id label is not a hotspot identifier.'}, 'goal': spec['campaign_goal'], 'success_hierarchy': spec['success_hierarchy'], 'method_cards': cards, 'method_cards_sha256': digest(cards), 'capabilities': caps, 'capability_snapshot_sha256': digest(caps), 'observation_protocols': observation_protocol_view(adapter), 'advisory_observations': observation_view, **({'geometry_reviews': geometry_reviews} if geometry_reviews is not None else {}), 'summary_ref': evidence_ref.to_dict(), 'input_rows': input_rows, 'active_question_memory': questions, 'decision_episode_memory': memory, 'previous_rejections': rejection_groups[:REJECTIONS_SHOWN], 'previous_rejections_coverage': {'shown': min(REJECTIONS_SHOWN, len(rejection_groups)), 'total': len(rejection_groups), 'omitted': max(0, len(rejection_groups) - REJECTIONS_SHOWN), 'receipts_total': len(rejection_views), 'order': 'newest_first', 'grouping': 'one item per distinct correction, with its latest receipt and occurrence count', 'meaning': 'Rejected proposals, not failed proteins or executed experiments. Historical reasons do not replace current resources.'}, 'subject_watermark': {'ledger_revision': state['revision'], 'ref': watermark_ref.to_dict()}, 'detail_refs': [ref.to_dict() for (ref, _) in entries], 'context_indexes': {name: ref.to_dict() for (name, (ref, _)) in indexes.items()}, 'static_context_refs': static_refs, 'input_row_coverage': {'shown': len(input_rows), 'total': len(input_rows)}, 'evaluation_state': summary, 'parent_supply': {'PH_admissible_parent_count': None, 'pilot_coverage_shortfall': None, 'status': 'eligibility_panel_not_yet_qualified', 'near_miss_axis_deficits': to_jsonable(evidence.axis_stats), 'cost_denominator': {'spent_worker_GPU_h': state['spent_gpu_h'], 'basis': 'worker GPU-h the tranche ledger has charged so far: settled work plus the incremental charges of running workers, so it already includes part of the in-flight GPU-h (natives, canonical L, observations, pH calibration, evaluator canaries); CPU-only work outside the worker pool is CPU core-h only; not the SU objective denominator (campaign worker-wall GPU-h)', 'cpu_core_h_outside_worker_pool': sum((x.get('cpu_core_h', 0.0) for x in state.get('ph_auxiliary_costs', {}).values() if x.get('status') == 'charged' and x.get('reservation_basis', x.get('basis')) == 'cpu_core_h_outside_worker_pool'))}}}
     if not is_default(selected_evaluation_policy):
         context['resolved_evaluation_policy'] = adapter.evaluation_policy.document()
     budget_path = adapter.archive.root / 'provider_budget.json'
@@ -948,11 +863,9 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         context['proton_plans'] = proton_plans
     if lane is not None:
         admitted = [p for p in parents if p['admission']['status'] == 'admissible']
-        roots = {p['root_cluster'] for p in admitted if p['root_cluster'] is not None}
         supply = lane['supply'] or {}
         measured = (supply.get('PH_admissible_parents') or {}).get('status') == 'measured'
-        root_supply = supply.get('PH_admissible_distinct_roots') or {}
-        context['parent_supply'].update(PH_admissible_parent_count=supply['PH_admissible_parents']['value'] if measured else None, PH_admissible_parent_count_source='canonical_L_admission_supply_summary' if measured else 'unknown: canonical-L admission not assessed (' + ('; '.join(lane['reasons']) or 'no admission receipt')[:200] + ')', PH_admissible_distinct_roots=root_supply.get('value') if measured and root_supply.get('status') == 'measured' else None, registered_admissible_parent_count=len(admitted), status='campaign_canonical_L_auto_admission' if lane['admission_snapshot_id'] else 'registered_parent_coverage_only', registry_total=len(parents), known_root_clusters=len(roots), unclustered_parents=sum((p['root_cluster'] is None for p in admitted)), pilot_coverage_shortfall=supply.get('pilot_coverage_shortfall'), pilot_budget=lane.get('pilot_budget'), supply_summary=supply, admission_snapshot_id=lane['admission_snapshot_id'], admission_detail_ref=lane.get('admission_detail_ref'), admission_counts=lane.get('admission_counts'), admissions=lane.get('admissions', []), lane_status=lane['status'], lane_reasons=lane['reasons'], unavailable_registry_items=lane['unavailable_items'], roots_status=lane['roots_status'], retired_center_plans=lane.get('retired_plans', []), stage_A_preparation=lane.get('stage_A_preparation'), parents=[{'ref': p['local_ref'], 'admission': p['admission'], 'root_cluster': p['root_cluster'], 'geometry': (p.get('full_ecd_geometry') or {}).get('status')} for p in parents])
+        context['parent_supply'].update(PH_admissible_parent_count=supply['PH_admissible_parents']['value'] if measured else None, PH_admissible_parent_count_source='canonical_L_admission_supply_summary' if measured else 'unknown: canonical-L admission not assessed (' + ('; '.join(lane['reasons']) or 'no admission receipt')[:200] + ')', registered_admissible_parent_count=len(admitted), status='campaign_canonical_L_auto_admission' if lane['admission_snapshot_id'] else 'registered_parent_coverage_only', registry_total=len(parents), pilot_coverage_shortfall=supply.get('pilot_coverage_shortfall'), pilot_budget=lane.get('pilot_budget'), supply_summary=supply, admission_snapshot_id=lane['admission_snapshot_id'], admission_detail_ref=lane.get('admission_detail_ref'), admission_counts=lane.get('admission_counts'), admissions=lane.get('admissions', []), lane_status=lane['status'], lane_reasons=lane['reasons'], unavailable_registry_items=lane['unavailable_items'], retired_center_plans=lane.get('retired_plans', []), stage_A_preparation=lane.get('stage_A_preparation'), parents=[{'ref': p['local_ref'], 'admission': p['admission'], 'geometry': (p.get('full_ecd_geometry') or {}).get('status')} for p in parents])
         context['paired_proton_groups'] = paired_groups
         context['ph_tau'] = ph_tau_view(adapter, state, paired_groups)
         if ph_p1 is not None:
@@ -1037,11 +950,10 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
         from .control_actions import focus_repeated_rejections
         context["previous_rejections"] = focus_repeated_rejections(
             context["previous_rejections"], previous.get("previous_rejections") or [])
-    context['supply_signals'] = supply_signals(adapter, evidence, context, roots=root_map[0], root_error=root_map[1], previous=previous)
+    context['supply_signals'] = supply_signals(adapter, evidence, context, previous=previous)
     context['decision_focus'] = decision_focus(adapter, evidence, context, previous=previous, scan=False)
     if PROTON_FAMILY not in caps:
-        for key in ('PH_admissible_parent_count', 'PH_admissible_distinct_roots',
-                    'pilot_coverage_shortfall', 'status'):
+        for key in ('PH_admissible_parent_count', 'pilot_coverage_shortfall', 'status'):
             context['parent_supply'].pop(key, None)
         context['parent_supply']['cost_denominator']['basis'] = context['parent_supply']['cost_denominator']['basis'].replace('pH calibration', 'auxiliary work')
         for key in ('ph_limits', 'ph_spent_plus_committed'):

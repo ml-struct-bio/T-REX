@@ -16,9 +16,7 @@ ORDER = ("scope", "action_family", "family", "operator_id", "config_delta",
          "canonical_refilter_gpu_h", "execution_exact_route_launches",
          "execution_family_launches", "detail_ref", "root_ref", "total", "recent")
 LEGEND = ("Exact tables: each row = common + columns zipped with rows[i] + extras[i]. "
-          "Missing keys remain missing; null is unknown, not zero. keys restores map keys; "
-          "windows uses keys total/recent by the same rule. Cite the original item paths. "
-          "Total includes middle history; recent has its stated window and pending coverage. "
+          "Missing keys remain missing; null is unknown, not zero. Cite the original item paths. "
           "Low recent SU is not a method ban. Root lineage is not a strict Foldseek cluster; "
           "recorded process cost is not allocated worker-wall GPU-h.")
 
@@ -27,7 +25,7 @@ def _json(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False)
 
 
-def _table(rows, *, keys=None):
+def _table(rows):
     if len(rows) < 2 or any(not isinstance(row, dict) for row in rows):
         return None
     try:
@@ -40,10 +38,7 @@ def _table(rows, *, keys=None):
                "rows": [[deepcopy(row[k]) for k in columns] for row in rows],
                "extras": [{k: deepcopy(v) for k, v in row.items() if k not in intersection}
                           for row in rows]}
-        if keys is not None:
-            out["keys"] = list(keys)
-        original = dict(zip(keys, rows)) if keys is not None else rows
-        return out if len(_json(out)) < len(_json(original)) else None
+        return out if len(_json(out)) < len(_json(rows)) else None
     except (TypeError, ValueError):
         return None  # non-JSON/nonfinite input remains untouched for existing validation
 
@@ -54,14 +49,8 @@ def _expand(table):
     columns, rows, extras = table["columns"], table["rows"], table["extras"]
     if len(rows) != len(extras) or any(len(row) != len(columns) for row in rows):
         raise ValueError("Malformed goal table")
-    out = [{**deepcopy(table["common"]), **dict(zip(columns, deepcopy(row))), **deepcopy(extra)}
-           for row, extra in zip(rows, extras)]
-    keys = table.get("keys")
-    if keys is not None:
-        if len(keys) != len(out) or len(set(keys)) != len(keys):
-            raise ValueError("Malformed goal table map keys")
-        return dict(zip(keys, out))
-    return out
+    return [{**deepcopy(table["common"]), **dict(zip(columns, deepcopy(row))), **deepcopy(extra)}
+            for row, extra in zip(rows, extras)]
 
 
 def compact(body):
@@ -75,25 +64,6 @@ def compact(body):
         if table:
             routes["items"] = table
             changes.append("evidence.route_values.items")
-    lineages = context.get("lineage_return_summaries")
-    if isinstance(lineages, dict) and isinstance(lineages.get("items"), dict):
-        items = lineages["items"]
-        if goal_table_name(items.get("format")) != PROFILE:
-            values = deepcopy(list(items.values()))
-            window_keys = []
-            for key, item in zip(items, values):
-                if (isinstance(item, dict) and "windows" not in item
-                        and isinstance(item.get("total"), dict) and isinstance(item.get("recent"), dict)):
-                    windows = _table([item["total"], item["recent"]], keys=["total", "recent"])
-                    if windows:
-                        del item["total"], item["recent"]
-                        item["windows"] = windows
-                        window_keys.append(key)
-            table = _table(values, keys=list(items))
-            if table:
-                table["window_keys"] = window_keys
-                lineages["items"] = table
-                changes.append("task_context.lineage_return_summaries.items")
     if changes:
         context["goal_table_legend"] = LEGEND
     return changes
@@ -107,11 +77,3 @@ def expand(body):
     routes = (body.get("evidence") or {}).get("route_values")
     if isinstance(routes, dict) and "items" in routes:
         routes["items"] = _expand(routes["items"])
-    lineages = context.get("lineage_return_summaries")
-    if isinstance(lineages, dict) and "items" in lineages:
-        packed = isinstance(lineages["items"], dict) and goal_table_name(lineages["items"].get("format")) == PROFILE
-        window_keys = lineages["items"].get("window_keys", []) if packed else []
-        lineages["items"] = _expand(lineages["items"])
-        for key in window_keys:
-            item = lineages["items"][key]
-            item.update(_expand(item.pop("windows")))

@@ -9,7 +9,7 @@ PLANNER
 Usage scope: campaign_llm
 Runtime source: trex/planner.py
 Runtime source SHA256: a2dbb4f8c0999708647500786d83e2ab8738af51b9d8dd640becd1a67841c8ea
-System prompt SHA256: b2b468bf42d05650a4f45d0e0b2b85bbf05589d781648d4d0d7ea8222522ec6b
+System prompt SHA256: 0e4b5572f6bf4aeb9ffe92c9935009b317f4653057e8055e4374f4970ba78dfa
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "prompt_variant": "default", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> compact decision evidence view -> shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows name every member) -> active hypothesis stubs (full cards are snapshot rows) -> optional advisory_prior -> tiered packing within 270000 bytes, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> at most one dependency re-decision when a decision cites a shown row whose required components were omitted
 
@@ -23,8 +23,6 @@ and secondary campaign priorities. Worker-wall cost includes idle time and
 generation, canonical evaluation and advisory work within the worker allocation;
 recorded process/route GPU-hours are learning evidence, not its replacement.
 Consider new SU achievable before the deadline and downstream evaluation cost.
-Compare recorded cumulative and recent lineage returns when repeating a launch:
-new candidate IDs do not reset the root's strict/SU yield or downstream cost.
 Fixed-backbone sequence design can rescue the first SU of an uncredited structure;
 more strict sequences on an already credited structure need not add SU. Backbone
 search can explore new structures but does not guarantee novelty. These are
@@ -266,7 +264,7 @@ SUPERVISOR
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
 Runtime source SHA256: 6976e1f8c30a04b1836a29989411e5e41e39bb1b42de2981e2ab2e518f6bcc47
-System prompt SHA256: 929af2ec3868ab18b347c2006be8e2261eaf12af8b5612027a5a92f9edc35e0a
+System prompt SHA256: 9cd17a02809f1a5b71f33b405eceb1177ce5bc2de81d50f77b88833c6293bc3c
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (common SU contract, target facts and selected optional goals/tools) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 270000 bytes, by a declared per-key retention policy; system prompt + messages counted together; static members (reviewed priors, method cards, capability notes, constant action schema, legends) travel in a system-prompt STATIC CONTEXT block; rows in evidence-first priority order with an exact index of the rows not sent in full -> at most one dependency re-decision when a decision cites a shown row whose required components were omitted
 
@@ -280,8 +278,6 @@ and secondary campaign priorities. Worker-wall cost includes idle time and
 generation, canonical evaluation and advisory work within the worker allocation;
 recorded process/route GPU-hours are learning evidence, not its replacement.
 Consider new SU achievable before the deadline and downstream evaluation cost.
-Compare recorded cumulative and recent lineage returns when repeating a launch:
-new candidate IDs do not reset the root's strict/SU yield or downstream cost.
 Fixed-backbone sequence design can rescue the first SU of an uncredited structure;
 more strict sequences on an already credited structure need not add SU. Backbone
 search can explore new structures but does not guarantee novelty. These are

@@ -186,19 +186,6 @@ def test_freeze_refuses_a_receipt_of_another_observation_or_solver_profile_befor
     manifest = freeze(tmp_path / 'ok', observation_profile='canonical_af2_binder_aligned', solver_profile_sha256=LOW_PH_OFF_SHA)
     assert manifest['temporal_status'] == 'prospective'
 
-def test_root_map_uses_the_configured_foldseek(tmp_path, monkeypatch):
-    from trex import structural_roots
-    monkeypatch.delenv('TREX_FOLDSEEK_BIN', raising=False)
-    assert structural_roots.configured_foldseek_binary() == 'foldseek'
-    monkeypatch.setenv('TREX_FOLDSEEK_BIN', '/opt/tools/foldseek')
-    assert structural_roots.configured_foldseek_binary() == '/opt/tools/foldseek'
-    assert structural_roots.configured_foldseek_binary(SimpleNamespace(foldseek_binary='/x/fs')) == '/x/fs'
-    seen = {}
-    monkeypatch.setattr(structural_roots, 'campaign_root_clusters', lambda archive, **kw: seen.update(kw) or 'map')
-    adapter = SimpleNamespace(archive='A', origin='o', target=SimpleNamespace(target_id='T', chain_ids=['A']), target_pdb=None, ledger=SimpleNamespace(read=lambda : {}))
-    assert structural_roots.adapter_root_clusters(adapter) == 'map'
-    assert seen['foldseek_binary'] == '/opt/tools/foldseek'
-
 def test_runtime_profile_exports_the_installation_foldseek(tmp_path):
     from trex import campaign_entry as ce
     run = tmp_path / 'run'

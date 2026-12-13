@@ -1,7 +1,7 @@
 """Structural-diversity profile, typed label conflicts, all-claimed launches and the sequence-only anchor.
 
-* The structural and target-frame campaigns run ``tm_score_0_6`` -- SU / recent strict, collapse/duplicate, the
-  near-miss pool and structural roots at Foldseek TM 0.6, fine split off. The ``su_tm08_v1`` profile
+* The structural and target-frame campaigns run ``tm_score_0_6`` -- SU / recent strict, collapse/duplicate and the
+  near-miss pool at Foldseek TM 0.6, fine split off. The ``su_tm08_v1`` profile
   (TM 0.8 for every pool) stays defined and is unit-tested here as a profile; no campaign may select it.
 * A ``label_value_conflict`` / ``invalid_complete_metrics`` row earns no SU or near-miss
   credit and is reported as a typed conflict.
@@ -104,11 +104,10 @@ def test_structural_profile_refuses_tm08_thresholds(tmp_path, monkeypatch):
 
 
 def test_a_configured_su_tm_is_the_single_threshold_everywhere(tmp_path, monkeypatch):
-    """A non-0.6 SU TM loads, and SU, near-miss, structural roots and the LLM labels all use it."""
+    """A non-0.6 SU TM loads, and SU, near-miss and the LLM labels all use it."""
     from trex import diversity_profile
     from trex.campaign.config import parse_campaign
     from trex.decision_context import evidence_view
-    from trex.structural_roots import configured_profile, tm_threshold
     from trex.tests.fixtures.cd45_example import copy_example
     from trex.tests.fixtures.selector import _evidence
     from trex.tick.summary import build_evidence_only_summary
@@ -126,7 +125,6 @@ def test_a_configured_su_tm_is_the_single_threshold_everywhere(tmp_path, monkeyp
     cluster_evidence_results(_request(records, FoldseekConfig(min_tm_score=.75, collapse_tm_score=.75)))
     assert {kw["pool_scope"]: kw["min_tm_score"] for kw in seen} == {
         "tm_score_0_6:canonical_strict": .75, "tm_score_0_6:near_miss": .75}
-    assert tm_threshold(configured_profile()) == .75
     evidence = replace(_evidence("productive"), structural_diversity_profile="tm_score_0_6",
                        task_context={"summary_ref": None})
     assert evidence_view(evidence)["structural_tm_score"] == .75
@@ -162,29 +160,6 @@ def test_target_frame_profile_is_unchanged_at_tm06(tmp_path, monkeypatch):
     assert active_profile() == "tm_score_0_6"
 
 
-def test_structural_roots_follow_the_profile_tm06(monkeypatch, tmp_path):
-    from trex.structural_roots import POOL_SCOPE, TM_THRESHOLD, configured_profile, root_clusters
-    from trex.tests.fixtures.structural_roots_supply_and_pools import GENERATORS, _stub_clusters, rec
-    from trex.tests.fixtures.tranche_controller import write_pdb
-    pdb = tmp_path / "design.pdb"
-    write_pdb(pdb)
-    rows = [rec("rootA", ["genA"], pdb=pdb), rec("rootB", ["genB"], "fake_generator", pdb=pdb)]
-    calls = _stub_clusters(monkeypatch, {"rootA": "a", "rootB": "b"})
-    # The su_tm08_v1 profile (kept, unused by any campaign) clusters roots at 0.8.
-    tm08 = root_clusters(rows, target_id="t", generator_families=GENERATORS, profile="su_tm08_v1")
-    assert calls[-1]["min_tm_score"] == .8 and tm08.receipt["pool_scope"] == "su_tm08_v1:structural_root"
-    assert tm08.receipt["tm_threshold"] == .8 and tm08.receipt["foldseek"]["options"][:2] == ["--tmscore-threshold", "0.8"]
-    # Every campaign profile: tm_score_0_6 roots at 0.6.
-    tm06 = root_clusters(rows, target_id="t", generator_families=GENERATORS, profile="tm_score_0_6")
-    assert calls[-1]["min_tm_score"] == TM_THRESHOLD == .6 and tm06.receipt["pool_scope"] == POOL_SCOPE
-    assert tm06.receipt["tm_threshold"] == .6 and tm06.receipt["foldseek"]["options"][:2] == ["--tmscore-threshold", "0.6"]
-    assert tm06.cluster_of("rootA") == "tm_score_0_6:structural_root/a"
-    _profile(monkeypatch, "structural_campaign", "tm_score_0_6")
-    assert configured_profile() == "tm_score_0_6"
-    _profile(monkeypatch, "target_frame_campaign", "tm_score_0_6")
-    assert configured_profile() == "tm_score_0_6"
-
-
 def test_profiles_are_gated_per_goal(monkeypatch):
     from trex.campaign.execution_policy import ExecutionConfig
     from trex.diversity_profile import FINE_SPLIT, PROFILE_THRESHOLDS
@@ -200,7 +175,7 @@ def test_profiles_are_gated_per_goal(monkeypatch):
     ExecutionConfig.parse({**target_frame, "structural_diversity_profile": "tm_score_0_6"})
     with pytest.raises(ValueError, match="tm_score_0_6"):
         ExecutionConfig.parse({**target_frame, "structural_diversity_profile": "su_tm08_v1"})
-    assert PROFILE_THRESHOLDS["tm_score_0_6"] == {"su": .6, "collapse": .6, "near_miss_pool": .6, "structural_root": .6}
+    assert PROFILE_THRESHOLDS["tm_score_0_6"] == {"su": .6, "collapse": .6, "near_miss_pool": .6}
     assert FINE_SPLIT["tm_score_0_6"] is False
     # The su_tm08_v1 profile is kept (unused): TM 0.8 for every pool.
     assert set(PROFILE_THRESHOLDS["su_tm08_v1"].values()) == {.8} and FINE_SPLIT["su_tm08_v1"] is False

@@ -298,8 +298,7 @@ def working_episodes(capsules, limit=16):
 # ---------------------------------------------------------------------------
 
 SUPPLY_PROFILE = "always_on_supply_signals_v1"
-PH_SUPPLY_FIELDS = ("PH_admissible_parents", "PH_admissible_distinct_roots",
-                    "pilot_coverage_shortfall", "cost_gpu_h_per_new_eligible_root")
+PH_SUPPLY_FIELDS = ("PH_admissible_parents", "pilot_coverage_shortfall")
 NEAR_MISS_AXES = ("pLDDT", "iPAE", "binder_scRMSD")
 
 
@@ -328,8 +327,8 @@ def normalize_ph_supply(summary) -> dict:
     for key in PH_SUPPLY_FIELDS:
         raw = summary.get(key) if isinstance(summary, dict) else None
         if isinstance(raw, dict) and "status" in raw and "value" not in raw:
-            # Composite value (pilot_coverage_shortfall: {parents:{value,status}, root_clusters:{...},
-            # status}): measured only when the composite and every component are measured.
+            # Composite value (pilot_coverage_shortfall: {parents:{value,status}, status}):
+            # measured only when the composite and every component are measured.
             parts = {k: v for k, v in raw.items() if isinstance(v, dict) and "status" in v}
             value = {k: v.get("value") for k, v in parts.items()} or None
             status = (raw["status"] if not parts or all(v["status"] == "measured" for v in parts.values())
@@ -342,55 +341,13 @@ def normalize_ph_supply(summary) -> dict:
             value = raw
             status = summary.get(f"{key}_status") if isinstance(summary, dict) else None
             reason = None
-        counts_only = key != "cost_gpu_h_per_new_eligible_root" and not isinstance(value, dict)
+        counts_only = not isinstance(value, dict)
         if status == "measured" and _measure_value(value) and (not counts_only or type(value) is int):
             out[key] = measured(value)
         else:
             out[key] = unknown(reason or ("provider_reported_unknown" if status == "unknown"
                                           else "missing_or_invalid_provider_value"))
     return out
-
-
-def root_supply(roots, input_rows) -> dict:
-    """Distinct original-parent roots at the receipt's root TM; unknown roots are never counted."""
-    receipt = roots.receipt
-    coverage = receipt["coverage"]
-    status = receipt["status"]
-    scope = {"tm_threshold": receipt["tm_threshold"], "pool_scope": receipt["pool_scope"],
-             "receipt_sha256": receipt["receipt_sha256"]}
-    if coverage["root_designs"] == 0:
-        distinct = measured(0, complete=True)
-    elif status == "ok":
-        distinct = measured(coverage["distinct_root_clusters"],
-                            complete=coverage["root_designs_clustered"] == coverage["root_designs"],
-                            unclustered_root_designs=coverage["root_designs"] - coverage["root_designs_clustered"])
-    else:
-        distinct = unknown(f"root_clustering_{status}")
-    by_class = {"complete_canonical_L": set(), "strict": set()}
-    unknown_rows = {"complete_canonical_L": 0, "strict": 0}
-    for row in input_rows:
-        state = (row.get("structural_progress") or {}).get("status")
-        if state not in {"strict", "valid_nonstrict"}:
-            continue
-        cluster = roots.cluster_of(row["ref"])
-        for name in ("complete_canonical_L", "strict"):
-            if name == "strict" and state != "strict":
-                continue
-            if cluster is None:
-                unknown_rows[name] += 1
-            else:
-                by_class[name].add(cluster)
-    def counted(name):
-        if distinct["status"] != "measured":
-            return unknown(distinct["reason"])
-        return measured(len(by_class[name]), rows_with_unknown_root=unknown_rows[name],
-                        complete=unknown_rows[name] == 0)
-    return {"distinct_root_clusters": distinct,
-            "distinct_root_clusters_with_complete_canonical_L": counted("complete_canonical_L"),
-            "distinct_root_clusters_with_strict": counted("strict"),
-            "root_designs": measured(coverage["root_designs"]),
-            "records_with_unknown_origin": measured(coverage["records"] - coverage["records_with_known_origin"]),
-            "scope": scope}
 
 
 def near_miss_supply(input_rows) -> dict:
@@ -478,38 +435,14 @@ def lane_ph_supply(adapter, context) -> dict:
     return normalize_ph_supply(summary)
 
 
-def supply_signals(adapter, evidence, context, *, roots=_UNSET, root_error=None, previous=_UNSET) -> dict:
+def supply_signals(adapter, evidence, context, *, previous=_UNSET) -> dict:
     """Always-on planning-snapshot supply evidence; every value measured|unknown.
 
-    ``roots`` is the snapshot's one root map (``campaign_runtime._root_map``);
-    when it could not be computed the root values are unknown with the reason,
-    never an aborted projection. ``previous`` is the previous archived
-    decision context when the caller already scanned for it.
+    ``previous`` is the previous archived decision context when the caller
+    already scanned for it.
     """
-    from .identity import atomic_json
-    if roots is _UNSET:
-        from .structural_roots import adapter_root_clusters
-        try:  # The same root-map call as the Proton lane.
-            roots = adapter_root_clusters(adapter)
-        except Exception as exc:  # noqa: BLE001 - supply evidence never halts planning
-            roots, root_error = None, f"{type(exc).__name__}: {exc}"
     rows = context.get("input_rows", [])
-    receipt = None
-    if roots is not None:
-        directory = adapter.archive.root / "structural_root_receipts"
-        directory.mkdir(exist_ok=True)
-        receipt_path = directory / f"{roots.receipt['receipt_sha256']}.json"
-        if not receipt_path.exists():
-            atomic_json(receipt_path, roots.receipt)
-        receipt = {"sha256": roots.receipt["receipt_sha256"],
-                   "path": str(receipt_path.relative_to(adapter.archive.root))}
-        root_values = root_supply(roots, rows)
-    else:
-        reason = f"root_map_unavailable: {root_error or 'unknown'}"[:300]
-        root_values = {key: unknown(reason) for key in (
-            "distinct_root_clusters", "distinct_root_clusters_with_complete_canonical_L",
-            "distinct_root_clusters_with_strict", "root_designs", "records_with_unknown_origin")}
-    current = {"roots": root_values, "near_miss": near_miss_supply(rows)}
+    current = {"near_miss": near_miss_supply(rows)}
     if "proton_pottsmpnn_redesign" in (context.get("capabilities") or context.get("methods") or {}):
         current = {"ph": lane_ph_supply(adapter, context), **current}
     if previous is _UNSET:
@@ -518,7 +451,6 @@ def supply_signals(adapter, evidence, context, *, roots=_UNSET, root_error=None,
     return {"profile": SUPPLY_PROFILE, **current,
             "change_vs_previous": change_vs_previous(current, {k: prior[k] for k in current if k in prior}
                                                      if isinstance(prior, dict) else None),
-            "root_receipt": receipt,
             **({"ph_source": "Proton lane admission pass of this snapshot (parent_supply.supply_summary); "
                              "not recomputed"} if "ph" in current else {}),
             "meaning": ("Supply evidence for the next decision; unknown is never zero, "

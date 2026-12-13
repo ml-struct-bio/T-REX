@@ -26,7 +26,7 @@ from trex.proton import registry as reg
 from trex.proton.contracts import arm_key, paired_arms
 from trex.proton.profiles import FROZEN_SHA256
 from trex.schemas import ResultRecord, TargetConstraint
-from trex.tests.fixtures.proton_auto_admission import (PH_P1, STRICT, Roots, add_design, admitted, complete_L,
+from trex.tests.fixtures.proton_auto_admission import (PH_P1, STRICT, add_design, admitted, complete_L,
                                                    prepared, review)
 from trex.tests.fixtures.proton_multichain import write_complex
 
@@ -258,7 +258,6 @@ def test_pilot_receipt_subtracts_stage_A_blocks_already_in_ledger(tmp_path):
 def test_projection_builds_one_result_index_and_reservation_rescans_nothing(tmp_path, monkeypatch):
     from trex.execution import campaign_runtime
     controller, parent, plan = registered_plan(tmp_path, monkeypatch)
-    monkeypatch.setattr(campaign_runtime, "_root_map", lambda adapter: (None, "fixture"))
     calls = []
     original = controller.archive.iter_records
 
@@ -373,7 +372,6 @@ def test_admitted_parent_becomes_llm_selectable_plans_with_unique_charges(tmp_pa
     assert controller.ledger.read()["ph_auxiliary_costs"] == before["ph_auxiliary_costs"]
     # The capability snapshot offers exactly these center plans.
     from trex.execution import campaign_runtime
-    monkeypatch.setattr(campaign_runtime, "_root_map", lambda adapter: (None, "fixture"))
     lane = campaign_runtime.proton_lane(controller, controller.ledger.read())
     assert len(lane["plans"]) == 12 and lane["stage_A_preparation"]["jobs_total"] == 2
 
@@ -503,26 +501,10 @@ def test_low_target_representation_mismatch_is_unresolved_not_a_confirmed_failur
     assert entry["status"] == "blocked"
 
 
-def test_low_root_lookup_failures_and_supply_errors_never_raise(tmp_path, monkeypatch):
-    class Broken:
-        receipt = {}
-
-        def __init__(self, value):
-            self.value = value
-
-        def cluster_of(self, ref):
-            if isinstance(self.value, Exception):
-                raise self.value
-            return self.value
-    ref = {"archive_id": "00000000-0000-4000-8000-000000000001", "kind": "result", "local_id": "x",
-           "row_sha256": digest("x")}
-    assert reg._cluster(Broken(ValueError("bad id")), ref) is None
-    assert reg._cluster(Broken(["unhashable"]), ref) is None
-    assert reg._cluster(Broken("c1"), ref) == "c1"
+def test_low_supply_errors_never_raise(tmp_path, monkeypatch):
     from trex.execution import campaign_runtime
     controller, target, binder = build_trimer(tmp_path, monkeypatch)
     admit_parents(controller, target, binder, tmp_path, ["d0"])
-    monkeypatch.setattr(campaign_runtime, "_root_map", lambda adapter: (Broken(ValueError("x")), None))
     monkeypatch.setattr(reg, "supply_from_entries", lambda *a: (_ for _ in ()).throw(ValueError("unhashable")))
     lane = campaign_runtime.proton_lane(controller, controller.ledger.read())
     assert lane["status"] == "unavailable" and any(r.startswith("supply:") for r in lane["reasons"])
@@ -560,12 +542,9 @@ def test_low_inadmissible_arm_is_terminal_for_pH_lane_completeness():
     assert not _coverage(adapter, {}, {"candidate_id": "b"}, arms)["paired_L_complete_excluding_inadmissible"]
 
 
-def test_low_report_chain_order_is_not_identity_and_cost_is_labelled_cumulative():
+def test_low_report_chain_order_is_not_identity():
     assert reg._same_chain_set("B,A,C", ["A", "B", "C"])
     assert not reg._same_chain_set("A,A,B", ["A", "B"]) and not reg._same_chain_set("A,B", ["A", "B", "C"])
-    out = reg.supply_from_entries([{"status": "admissible", "tier": "PH-P0", "root_cluster": "c1"}],
-                                  Roots({}), {"spent_gpu_h": 2., "revision": 1})
-    assert out["cost_gpu_h_per_new_eligible_root"]["aggregation"] == "cumulative_average_not_marginal"
 
 
 def test_low_unresolved_reason_holds_numeric_tier_but_never_upgrades_ph_p3():

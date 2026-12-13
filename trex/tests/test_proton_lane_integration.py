@@ -1,7 +1,7 @@
 """Cross-package seams (tranche actions, prompt context, Proton registry, public path).
 
 They are tested as failure boundaries. CPU-only fixtures. Foldseek and the Proton registry's paired evidence are stubbed
-only at their provider boundary; the root provider and tau status run unchanged. No GPU, predictor or LLM provider is used.
+only at their provider boundary; tau status runs unchanged. No GPU, predictor or LLM provider is used.
 """
 from trex.decision_rule_profiles import a5x_decision_rules
 import json
@@ -19,11 +19,9 @@ from trex.identity import RecordRef, digest, molecule_key
 from trex.planner import _materialize_cards, _validate_schema
 from trex.proton.contracts import STAGE_A_MAX_PARENTS, arm_key, paired_arms
 from trex.schemas import HypothesisCard, ResultRecord, to_jsonable
-from trex.structural_roots import POOL_SCOPE, as_record_ref, ledger_binder_chains, root_clusters
 from trex.tests.fixtures.campaign_control import campaign, card
 from trex.tests.fixtures.proton_admission import ph_ledger
 from trex.tests.fixtures.tranche_controller import bridge
-from trex.tests.fixtures.structural_roots_supply_and_pools import _stub_clusters
 ARCH = '6f0c1b6e-6d0b-4a39-9c39-1d4f4d2a5a01'
 
 def stage_launch(name, *, parent, family='H', identity=True):
@@ -280,8 +278,8 @@ def test_lane_projection_reaches_both_roles(campaign):
     from trex import planner, supervisor
     (_, evidence) = campaign
     context = dict(evidence.task_context)
-    admissions = [{'parent_key': digest(['parent', i]), 'status': 'admissible' if i == 0 else 'review_required', 'tier': 'PH-P1', 'geometry': 'review_required', 'reasons': [], 'lineage': 'campaign_de_novo_root', 'root_cluster': None, 'registration_id': None} for i in range(20)]
-    context['parent_supply'] = {**context['parent_supply'], 'lane_status': 'available', 'lane_reasons': [], 'supply_summary': {'PH_admissible_parents': {'value': 1, 'status': 'measured'}, 'pilot_coverage_shortfall': {'parents': {'value': 3, 'status': 'measured'}, 'root_clusters': {'value': None, 'status': 'unknown'}, 'status': 'unknown'}}, 'admission_counts': {'admissible': 1, 'review_required': 19}, 'admissions': admissions, 'pilot_budget': {'status': 'measured', 'admissible_blocks': 3, 'budget_grant': False}, 'unavailable_registry_items': [{'kind': 'center_plan', 'reason': f'r{i}'} for i in range(20)]}
+    admissions = [{'parent_key': digest(['parent', i]), 'status': 'admissible' if i == 0 else 'review_required', 'tier': 'PH-P1', 'geometry': 'review_required', 'reasons': [], 'lineage': 'campaign_de_novo_root', 'registration_id': None} for i in range(20)]
+    context['parent_supply'] = {**context['parent_supply'], 'lane_status': 'available', 'lane_reasons': [], 'supply_summary': {'PH_admissible_parents': {'value': 1, 'status': 'measured'}, 'pilot_coverage_shortfall': {'parents': {'value': 3, 'status': 'measured'}, 'status': 'unknown'}}, 'admission_counts': {'admissible': 1, 'review_required': 19}, 'admissions': admissions, 'pilot_budget': {'status': 'measured', 'admissible_blocks': 3, 'budget_grant': False}, 'unavailable_registry_items': [{'kind': 'center_plan', 'reason': f'r{i}'} for i in range(20)]}
     unavailable = {'comparison_group_id': digest('broken'), 'center_plan_id': digest('broken'), 'status': 'unavailable', 'reason': 'ValueError: Paired source row changed', 'arms': [], 'coverage': {'paired_canonical_evaluation_complete': False}, 'expansion_enabled': False}
     context['paired_proton_groups'] = [wp_d_group(), unavailable]
     context['context_sha256'] = digest({k: v for (k, v) in context.items() if k != 'context_sha256'})
@@ -336,59 +334,11 @@ def test_registry_fields_reach_both_roles_bounded(campaign):
 def test_supply_signals_consume_supply_summary_shape():
     from trex.decision_memory import normalize_ph_supply
     from trex.proton.registry import supply_from_entries
-    entries = [{'status': 'admissible', 'tier': 'PH-P1', 'root_cluster': 'c1'}, {'status': 'admissible', 'tier': 'PH-P0', 'root_cluster': 'c2'}, {'status': 'review_required', 'tier': 'PH-P1', 'root_cluster': None}]
-    summary = supply_from_entries(entries, object(), {'spent_gpu_h': 3.0, 'revision': 4})
-    out = normalize_ph_supply(summary)
+    entries = [{'status': 'admissible', 'tier': 'PH-P1'}, {'status': 'admissible', 'tier': 'PH-P0'}, {'status': 'review_required', 'tier': 'PH-P1'}]
+    out = normalize_ph_supply(supply_from_entries(entries, {'revision': 4}))
     assert out['PH_admissible_parents'] == {'value': 2, 'status': 'measured'}
-    assert out['PH_admissible_distinct_roots'] == {'value': 2, 'status': 'measured'}
-    assert out['pilot_coverage_shortfall']['status'] == 'unknown'
-    assert out['cost_gpu_h_per_new_eligible_root'] == {'value': 1.5, 'status': 'measured'}
-    unknown_roots = normalize_ph_supply(supply_from_entries(entries, None, {'spent_gpu_h': 3.0}))
-    assert unknown_roots['PH_admissible_parents']['status'] == 'measured'
-    for key in ('PH_admissible_distinct_roots', 'pilot_coverage_shortfall', 'cost_gpu_h_per_new_eligible_root'):
-        assert unknown_roots[key]['status'] == 'unknown' and unknown_roots[key]['value'] is None
-    assert unknown_roots['pilot_coverage_shortfall']['reason'] == 'missing_or_invalid_provider_value'
-
-def write_design(path, *, shift=0.0, binder='D'):
-    rows = [(c, n, (30.0 * k + 3.8 * n + shift, 0.0, 0.0)) for (k, c) in enumerate('ABC') for n in (1, 2)]
-    rows += [(binder, n, (0.0, 20.0 + 3.8 * n + shift, 0.0)) for n in (1, 2, 3)]
-    path.write_text(''.join((f'ATOM  {i:5d}  CA  ALA {c}{n:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00 90.00           C  \n' for (i, (c, n, (x, y, z))) in enumerate(rows, 1))) + 'END\n')
-    return path
-
-def test_root_lookup_contract_is_one_typed_ref_form(tmp_path, monkeypatch):
-    design = write_design(tmp_path / 'root.pdb')
-    row = ResultRecord('root', ['cand'], 't', 'complexa_beam',  {},   0.1, 'ok', {'binder_chain': 'D'}, {'pdb_path': str(design)})
-    _stub_clusters(monkeypatch, {'root': 'foldseek:root'})
-    roots = root_clusters([row], target_id='t', archive_id=ARCH, generator_families={'complexa_beam'}, target_chains=('A', 'B', 'C'), binder_chain_id='')
-    ref = RecordRef(ARCH, 'result', 'root', digest(to_jsonable(row)))
-    cluster = f'{POOL_SCOPE}/foldseek:root'
-    assert roots.cluster_of(ref) == roots.cluster_of(ref.to_dict()) == cluster
-    assert roots.cluster_of({**ref.to_dict(), 'citation_key': ref.key}) == cluster
-    assert roots.cluster_of('root') is None
-    assert roots.cluster_of({'local_id': 'root'}) is None and as_record_ref({'archive_id': ARCH}) is None
-    from trex.proton.registry import _cluster
-    assert _cluster(roots, ref.to_dict()) == cluster and _cluster(None, ref.to_dict()) is None
-
-def test_ledger_binder_chains_drop_conflicts_and_foreign_namespaces():
-    ref = RecordRef(ARCH, 'result', 'r', digest('r')).to_dict()
-    row = {'source_ref': ref, 'frozen_input': {'file_sha256': digest('x'), 'chain_map': {'binder_chain': 'D'}}}
-    state = {'batches': {'b': {'final_rows': [row]}}}
-    assert ledger_binder_chains(state, ARCH)['r']['binder_chain'] == 'D'
-    assert ledger_binder_chains(state, '00000000-0000-0000-0000-000000000001') == {}
-    conflict = {'source_ref': ref, 'frozen_input': {'file_sha256': digest('y'), 'chain_map': {'binder_chain': 'D'}}}
-    assert ledger_binder_chains({'batches': {'b': {'final_rows': [row]}, 'c': {'final_rows': [conflict]}}}) == {}
-
-def test_controller_lane_and_supply_signals_use_the_same_root_call(campaign, monkeypatch):
-    import trex.structural_roots as structural_roots
-    from trex.structural_roots import adapter_root_clusters
-    (adapter, _) = campaign
-    seen = []
-    monkeypatch.setattr(structural_roots, 'root_clusters', lambda archive, **kw: seen.append(kw) or 'map')
-    assert runtime._root_map(adapter) == ('map', None)
-    assert adapter_root_clusters(adapter) == 'map'
-    assert seen[0] == seen[1]
-    assert seen[0]['archive_id'] == adapter.origin and seen[0]['target_id'] == adapter.target.target_id
-    assert seen[0]['target_pdb'] == adapter.target_pdb and seen[0]['target_chains'] == tuple(adapter.target.chain_ids)
+    assert out['pilot_coverage_shortfall']['status'] == 'unknown' and out['pilot_coverage_shortfall']['value'] is None
+    assert out['pilot_coverage_shortfall']['reason'] == 'missing_or_invalid_provider_value'
 
 def _other_floor(manifest):
     return {**manifest, 'absolute_floor': {**manifest['absolute_floor'], 'pLDDT_min': 70}}

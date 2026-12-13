@@ -33,7 +33,7 @@ blocks:
     Compare only compatible observations; cite receipt IDs for numerical claims.
     Method descriptions explain mechanisms; they are not performance evidence.
     Use the current task_context.methods entries to decide which methods are executable.
-    Structural clustering uses $su_tm; keep strict, recent, near-miss and root scopes separate.
+    Structural clustering uses $su_tm; keep strict, recent and near-miss scopes separate.
     State relevant uncertainty and how the requested observation could change the next
     choice. Respect controller validation.
     Distinguish evidence for "worth testing" from evidence for "likely experimentally
@@ -118,7 +118,7 @@ blocks:
     task_context.detail_refs lists only the refs this decision already depends on;
     presentation.detail_ref_catalog counts every other archived ref by kind/family.
     A ref includes row_sha256, so copy it exactly; never construct one.
-    task_context.supply_signals reports always-on parent/root/near-miss supply; each value
+    task_context.supply_signals reports always-on near-miss supply; each value
     is measured or unknown, and unknown is never zero. Omitted records
     are not failed designs. If evidence is insufficient, propose a qualified observation
     (only the Supervisor may abstain).

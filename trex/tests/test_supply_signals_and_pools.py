@@ -1,117 +1,43 @@
-"""Failure boundaries: structural roots, supply signals, lifecycle, TM0.6 pools.
+"""Failure boundaries: supply signals and TM0.6 pools.
 
 Foldseek is stubbed; no binary, GPU or provider is used.
 """
 from __future__ import annotations
 from unittest.mock import patch
 
-from trex.tests.fixtures.campaign_control import bridge
-from trex.schemas import ActionCandidate
+from trex.tests.fixtures.campaign_control import bridge  # noqa: F401
 import copy
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-import pytest
 from trex import clustering_cache as cache
 from trex.decision_context import prompt_view
 from trex.decision_memory import change_vs_previous, near_miss_supply, normalize_ph_supply
 from trex.foldseek_clusterer import ClusteringResult
-from trex.identity import RecordRef, digest
-from trex.schemas import ActionCandidate, HypothesisCard, ResultRecord, TargetConstraint, to_jsonable
+from trex.identity import digest
+from trex.schemas import ResultRecord, TargetConstraint
 from trex.structural_progress import progress
-from trex.structural_roots import POOL_SCOPE, root_clusters
 from trex.tests.fixtures.campaign_control import campaign
-from trex.tests.fixtures.tranche_controller import write_pdb
 from trex.tick.config import FoldseekConfig, SequenceDedupConfig
 from trex.tick.evidence_clustering import ResultClusteringRequest, cluster_evidence_results
 from trex.tick.summary import build_evidence_only_summary
-from trex.tests.fixtures.structural_roots_supply_and_pools import (  # noqa: F401
-    GENERATORS,
-    rec,
-    _stub_clusters,
-    lineage,
-)
+
+
+def rec(rid, parents=(), family='rfdiffusion3', *, metrics=None, bins=None, status='ok'):
+    return ResultRecord(rid, list(parents), 't', family,  dict(metrics or {}),   0.01, status, dict(bins or {}), {})
 
 
 def canonical(metrics):
     from trex.success_criteria import is_strict_success
     return {'observation_profile': 'canonical_af2_target_aligned', 'evaluation_status': 'complete', 'canonical_primary': 'true', 'canonical_evaluation_class': 'strict' if is_strict_success(metrics) else 'valid_nonstrict'}
 
-def test_descendants_inherit_original_root_and_unknown_is_never_independent(monkeypatch, lineage):
-    (rows, _) = lineage
-    calls = _stub_clusters(monkeypatch, {'rootA': 'foldseek:rootA', 'rootB': 'foldseek:rootA', 'rootC': 'foldseek:rootC'})
-    roots = root_clusters(rows, target_id='t', generator_families=GENERATORS)
-    assert sorted(calls[0]['structures']) == ['rootA', 'rootB', 'rootC']
-    assert calls[0]['min_tm_score'] == 0.6 and calls[0]['alignment_type'] == 1
-    assert roots.origin_of('childA_L') == 'rootA' and roots.origin_of('childA') == 'rootA'
-    assert roots.cluster_of('childA_L') == roots.cluster_of('rootB') == f'{POOL_SCOPE}/foldseek:rootA'
-    assert roots.cluster_of('orphan') is None and roots.cluster_of('ambiguous') is None
-    assert set(roots.cluster_by_root.values()) == {f'{POOL_SCOPE}/foldseek:rootA', f'{POOL_SCOPE}/foldseek:rootC'}
-    receipt = roots.receipt
-    assert receipt['tm_threshold'] == 0.6 and receipt['pool_scope'] == POOL_SCOPE
-    assert receipt['foldseek']['options'][:2] == ['--tmscore-threshold', '0.6']
-    assert receipt['coverage']['distinct_root_clusters'] == 2
-    assert receipt['coverage']['unknown_origin_reasons'] == {'ambiguous_parents': 1, 'no_recorded_parent': 1}
-    assert receipt['pool_manifest_sha256'] == digest(receipt['pool_manifest'])
-(ARCH, OTHER) = ('6f0c1b6e-6d0b-4a39-9c39-1d4f4d2a5a01', '0b9e4a5f-2c58-4f7e-8f37-7e1c6c4f9a02')
-
-def test_root_lookup_is_namespace_and_row_hash_bound(monkeypatch, lineage):
-    (rows, _) = lineage
-    rows = [replace(r, bins={**r.bins, 'archive_id': ARCH}) for r in rows]
-    _stub_clusters(monkeypatch, {'rootA': 'foldseek:rootA'})
-    roots = root_clusters(rows, target_id='t', archive_id=ARCH, generator_families=GENERATORS)
-    child = next((r for r in rows if r.result_id == 'childA_L'))
-    good = RecordRef(ARCH, 'result', 'childA_L', digest(to_jsonable(child)))
-    assert roots.cluster_of(good) == roots.cluster_of(good.to_dict()) == f'{POOL_SCOPE}/foldseek:rootA'
-    assert roots.cluster_of(RecordRef(OTHER, 'result', 'childA_L', good.row_sha256)) is None
-    assert roots.cluster_of(RecordRef(ARCH, 'result', 'childA_L', '0' * 64)) is None
-    assert roots.cluster_of(RecordRef(ARCH, 'candidate', 'childA_L', good.row_sha256)) is None
-    foreign = rec('foreign', ['genX'], bins={'archive_id': OTHER})
-    assert root_clusters([*rows, foreign], target_id='t', archive_id=ARCH, generator_families=GENERATORS).origin_of('foreign') is None
-
-def test_failed_or_absent_clustering_reports_unknown_roots(monkeypatch, lineage):
-    (rows, _) = lineage
-    _stub_clusters(monkeypatch, {'rootA': 'foldseek:rootA'}, status='no_binary')
-    roots = root_clusters(rows, target_id='t', generator_families=GENERATORS)
-    assert roots.receipt['status'] == 'no_binary' and set(roots.cluster_by_root.values()) == set()
-    assert roots.origin_of('childA_L') == 'rootA' and roots.cluster_of('childA_L') is None
-    with pytest.raises(ValueError, match='profile'):
-        root_clusters(rows, profile='legacy', generator_families=GENERATORS)
-    with pytest.raises(ValueError, match='Duplicate'):
-        root_clusters([*rows, rows[0]], generator_families=GENERATORS)
-
-def test_unresolved_binder_or_cif_design_is_unknown_not_independent(monkeypatch, lineage, tmp_path):
-    (rows, pdb) = lineage
-    cif = tmp_path / 'design.cif'
-    cif.write_text('data_x\n')
-    rows = [*rows, rec('rootCif', ['genD'], pdb=None), rec('rootUnres', ['genE'], pdb=pdb, bins={'output_chain_identity': 'unresolved'})]
-    rows[-2] = replace(rows[-2], artifacts={'cif_path': str(cif)})
-    calls = _stub_clusters(monkeypatch, {'rootA': 'foldseek:rootA'})
-    roots = root_clusters(rows, target_id='t', generator_families=GENERATORS)
-    assert 'rootCif' not in calls[0]['structures'] and 'rootUnres' not in calls[0]['structures']
-    assert roots.origin_of('rootCif') == 'rootCif' and roots.cluster_of('rootCif') is None
-    assert roots.receipt['coverage']['root_designs_unresolved_structure_binder_or_format'] == 2
-
-def test_root_pool_cache_is_separate_from_archive_pools(monkeypatch, tmp_path):
-    pdb = tmp_path / 'x.pdb'
-    write_pdb(pdb)
-    calls = _stub_clusters(monkeypatch, {'a': 'foldseek:a'})
-    structures = {'a': (pdb, 'B')}
-    for _ in range(2):
-        cache.cluster_structures_cached(structures, target_id='t', pool_scope=POOL_SCOPE)
-    assert len(calls) == 1
-    cache.cluster_structures_cached(structures, target_id='t', pool_scope='tm_score_0_6:other')
-    assert len(calls) == 2
-    with pytest.raises(ValueError, match='pool_scope'):
-        cache.cluster_structures_cached(structures, target_id='t', pool_scope='legacy')
-
 def test_ph_supply_values_are_measured_only_when_explicit():
-    summary = {'PH_admissible_parents': {'value': 3, 'status': 'measured'}, 'PH_admissible_distinct_roots': {'value': True, 'status': 'measured'}, 'pilot_coverage_shortfall': 2, 'pilot_coverage_shortfall_status': 'measured', 'cost_gpu_h_per_new_eligible_root': {'value': float('nan'), 'status': 'measured'}}
+    summary = {'PH_admissible_parents': {'value': 3, 'status': 'measured'}, 'pilot_coverage_shortfall': 2, 'pilot_coverage_shortfall_status': 'measured'}
     out = normalize_ph_supply(summary)
     assert out['PH_admissible_parents'] == {'value': 3, 'status': 'measured'}
     assert out['pilot_coverage_shortfall']['value'] == 2
-    for key in ('PH_admissible_distinct_roots', 'cost_gpu_h_per_new_eligible_root'):
-        assert out[key]['status'] == 'unknown' and out[key]['value'] is None
+    for bad in (True, float('nan')):
+        assert normalize_ph_supply({'PH_admissible_parents': {'value': bad, 'status': 'measured'}})['PH_admissible_parents']['value'] is None
     assert all((v['status'] == 'unknown' for v in normalize_ph_supply(None).values()))
     assert normalize_ph_supply({'PH_admissible_parents': {'value': -1, 'status': 'measured'}})['PH_admissible_parents']['status'] == 'unknown'
     assert normalize_ph_supply({'PH_admissible_parents': {'status': 'unknown', 'reason': 'no_L'}})['PH_admissible_parents'] == {'value': None, 'status': 'unknown', 'reason': 'no_L'}
@@ -154,12 +80,10 @@ def test_every_planning_snapshot_carries_status_bearing_supply(campaign):
     from trex.execution import campaign_runtime as runtime
     (adapter, evidence) = campaign
     supply = evidence.task_context['supply_signals']
-    leaves = list(_statuses({k: supply[k] for k in ('roots', 'near_miss')}))
+    leaves = list(_statuses(supply['near_miss']))
     assert leaves and all(((v['status'] == 'measured') == (v['value'] is not None) for (_, v) in leaves))
     assert 'ph' not in supply and 'ph_source' not in supply
     assert supply['change_vs_previous']['status'] == 'unknown'
-    receipt = adapter.archive.root / supply['root_receipt']['path']
-    assert receipt.is_file()
     view = prompt_view(copy.deepcopy(evidence.task_context))
     displayed_supply = copy.deepcopy(supply)
     near_miss = displayed_supply['near_miss']
@@ -170,30 +94,8 @@ def test_every_planning_snapshot_carries_status_bearing_supply(campaign):
     adapter.archive.append(evidence)
     nxt = runtime.project(adapter, replace(evidence, tick_id='next'))['supply_signals']
     assert nxt['change_vs_previous']['status'] == 'measured'
-    roots_now = nxt['change_vs_previous']['items']['roots.root_designs']
-    assert roots_now == {'value': 0, 'status': 'measured'}
-
-def _cand(cid, *, hyp=(), parent=None, baseline=None, family='proteinmpnn_redesign', obligation=None):
-    return ActionCandidate(candidate_id=cid, parent_result_id=parent, method_family=family, config_delta={'tranche_obligation_id': obligation} if obligation else {}, hypothesis_refs=[])
-
-def _card(profile='hypothesis_cards'):
-    return HypothesisCard(hypothesis_id='h', tick_created=0, evidence_refs=['evidence'], intent='structural_improvement', description='Redesign lowers iPAE of the measured parent', proposals=[{'method_family': family, 'config_delta': {}.get(family, {})} for family in ['proteinmpnn_redesign']])
-
-def _scenario(child_ipae, *, baseline='parent_L', with_parent_l=True):
-    base_metrics = {'pLDDT': 80.0, 'iPAE': 0.4, 'binder_scRMSD': 2.0}
-    child_metrics = {'pLDDT': 80.0, 'iPAE': child_ipae, 'binder_scRMSD': 2.0}
-    native_metrics = {'pLDDT': 99.0, 'iPAE': 0.05, 'binder_scRMSD': 0.3}
-    results = [rec('parent', ['g0'], 'complexa_beam')]
-    actions = [_cand('gen1', hyp=['h'], parent='parent', baseline=baseline)]
-    if with_parent_l:
-        results.append(rec('parent_L', ['tranche_L_p', 'parent'], 'structure_refilter', metrics=base_metrics, bins=canonical(base_metrics)))
-        actions.append(_cand('tranche_L_p', parent='parent', family='structure_refilter', obligation='p'))
-    for n in (1, 2):
-        results.append(rec(f'c{n}', ['gen1', 'parent'], metrics=native_metrics, family='proteinmpnn_redesign'))
-        if child_ipae is not None:
-            results.append(rec(f'c{n}_L', [f'tranche_L_c{n}', f'c{n}'], 'structure_refilter', metrics=child_metrics, bins=canonical(child_metrics)))
-            actions.append(_cand(f'tranche_L_c{n}', parent=f'c{n}', family='structure_refilter', obligation=f'c{n}'))
-    return (results, actions)
+    near_now = nxt['change_vs_previous']['items']['near_miss.n_near_miss_canonical_evaluations']
+    assert near_now == {'value': 0, 'status': 'measured'}
 
 def _clustering(monkeypatch, results, mapping_by_pool):
     # The target-frame campaign pair of canonical(): strict/near-miss pools hold canonical L rows.

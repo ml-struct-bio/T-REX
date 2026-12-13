@@ -20,7 +20,6 @@ from trex.tests.fixtures.campaign_control import campaign
 from trex.tests.fixtures.proton_auto_admission import (  # noqa: F401
     STRICT,
     PH_P1,
-    Roots,
     build,
     add_design,
     complete_L,
@@ -79,27 +78,9 @@ def test_descendants_without_exact_lineage_are_not_parents(tmp_path, monkeypatch
     [entry] = campaign_parent_entries(CampaignView.from_adapter(controller))
     assert entry['lineage']['status'] == 'descendant_lineage_unsupported'
     assert entry['status'] == 'not_parent_lineage' and entry['admission'] is None and (entry['tier'] is None)
-    summary = supply_summary(controller.archive, None)
+    summary = supply_summary(controller.archive)
     assert summary['PH_admissible_parents']['value'] == 0
     assert summary['PH_admissible_parents']['by_admission_status'] == {'not_parent_lineage': 1}
-
-def test_supply_summary_measured_vs_unknown_roots(trimer, tmp_path):
-    (controller, target, binder, obs) = trimer
-    review(controller, tmp_path, obs['frozen_input']['file_sha256'], 'clear')
-    unknown = supply_summary(controller.archive, None)
-    assert unknown['PH_admissible_parents'] == {**unknown['PH_admissible_parents'], 'value': 1, 'status': 'measured'}
-    assert unknown['PH_admissible_distinct_roots']['status'] == 'unknown'
-    assert unknown['cost_gpu_h_per_new_eligible_root']['status'] == 'unknown'
-    assert unknown['pilot_coverage_shortfall']['status'] == 'not_applicable'
-    roots = Roots({obs['source_ref']['local_id']: 'cluster_1'})
-    measured = supply_summary(controller.archive, roots)
-    assert measured['PH_admissible_distinct_roots'] == {'value': 1, 'status': 'measured'}
-    assert measured['pilot_coverage_shortfall']['status'] == 'not_applicable'
-    cost = measured['cost_gpu_h_per_new_eligible_root']
-    assert cost['status'] == 'measured' and cost['value'] == pytest.approx(controller.ledger.read()['spent_gpu_h'])
-    partial = supply_summary(controller.archive, Roots({}))
-    assert partial['PH_admissible_distinct_roots']['status'] == 'unknown'
-    assert partial['PH_admissible_distinct_roots']['unknown_root_parents'] == 1
 
 def test_target_frame_campaign_keeps_implicit_profile_and_single_chain(tmp_path, monkeypatch):
     (controller, target, binder) = build(tmp_path, monkeypatch, modern=False)
@@ -149,7 +130,7 @@ def test_proton_lane_never_raises_on_corrupted_registry(trimer, tmp_path):
     lane = proton_lane(controller, controller.ledger.read())
     assert lane['unavailable_items'] and lane['unavailable_items'][0]['kind'] == 'parent_registration'
     assert lane['admission_snapshot_id'] and lane['supply']['PH_admissible_parents']['status'] == 'measured'
-    assert lane['status'] == 'available' and lane['roots_status'] is not None
+    assert lane['status'] == 'available'
 
 def test_plan_registration_preserves_profile_identity_without_stage_caps(trimer, tmp_path):
     import sys

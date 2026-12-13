@@ -22,15 +22,6 @@ STRICT = {'pLDDT': 92.0, 'iPAE': 0.2, 'binder_scRMSD': 1.2, 'iptm': 0.55}
 PH_P1 = {'pLDDT': 85.0, 'iPAE': 0.4, 'binder_scRMSD': 2.0, 'iptm': 0.83}
 
 
-class Roots:
-
-    def __init__(self, clusters):
-        (self.clusters, self.receipt) = (clusters, {'fixture': True})
-
-    def cluster_of(self, ref):
-        return self.clusters.get(ref['local_id'])
-
-
 def build(tmp_path, monkeypatch, *, modern=True):
     monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign' if modern else 'target_frame_campaign')
     monkeypatch.setenv('TREX_CANONICAL_OBSERVATION_PROFILE', 'canonical_af2_binder_aligned' if modern else 'canonical_af2_target_aligned')

@@ -34,8 +34,7 @@ def test_direct_current_diversity_matches_prepared_value_and_preserves_all_thres
     expected = (active_profile(), thresholds())
     monkeypatch.setenv("TREX_STRUCTURAL_DIVERSITY_PROFILE", "tm_score_0_6")
     assert (active_profile(), thresholds()) == expected
-    assert expected == ("tm_score_0_6", {"su": .6, "collapse": .6, "near_miss_pool": .6,
-                                         "structural_root": .6})
+    assert expected == ("tm_score_0_6", {"su": .6, "collapse": .6, "near_miss_pool": .6})
     authored = ExecutionConfig.parse({**_COMMON_EXECUTION, "structural_diversity_profile": "tm_score_0_6"})
     assert authored.environment()["TREX_STRUCTURAL_DIVERSITY_PROFILE"] == expected[0]
 

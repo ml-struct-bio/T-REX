@@ -186,7 +186,7 @@ def priority_order(rows, dependencies, admitted=frozenset(), *, diverse=False):
             continue
         bins = row.get("bins") or {}
         root = next(((key, digest(bins[key])) for key in
-                     ("root_cluster_id", "structural_root_cluster_id", "root_ref", "origin_parent_key")
+                     ("root_ref", "origin_parent_key")
                      if bins.get(key) is not None), ("root_unknown", "unknown"))
         routes.setdefault(route_key(row), {}).setdefault(root, deque()).append(item)
     queues = []

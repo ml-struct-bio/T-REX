@@ -2,9 +2,7 @@
 
 - trex.file_memo: file digests and verification outcomes memoized by exact file identity;
 - campaign_runtime.parent_geometry: per-row AF2-report verification and frozen copies memoized;
-- clustering_cache / structural_roots: root-pool file hashes memoized;
 - Archive.iter_records: a grown JSONL file parses only its new lines;
-- structural-root pool Foldseek threads (default 8, capped by the available CPUs);
 - evidence_view and queue_approved_generation skip copies of private or compared-only rows.
 """
 from __future__ import annotations
@@ -19,18 +17,14 @@ from types import SimpleNamespace
 import pytest
 
 from trex import archive as archive_module
-from trex import clustering_cache as cache
-from trex import file_memo, structural_roots
+from trex import file_memo
 from trex.af2_observation import file_sha256
 from trex.archive import Archive
 from trex.execution import campaign_runtime as runtime
 from trex.execution.tranche_controller import TrancheController
 from trex.foldseek_clusterer import easy_cluster_options
 from trex.schemas import ResultRecord, to_jsonable
-from trex.structural_roots import POOL_SCOPE, root_clusters
 from trex.tests.fixtures.archive import _result
-from trex.tests.fixtures.tranche_controller import write_pdb
-from trex.tests.fixtures.structural_roots_supply_and_pools import GENERATORS, _stub_clusters, lineage  # noqa: F401
 from trex.tests.fixtures.current_role_record_delivery import ready_current_campaign  # noqa: F401
 
 
@@ -284,18 +278,6 @@ def test_parent_geometry_keeps_a_test_double_freeze(tmp_path, no_margin):
     assert len(calls) == 4  # every call reaches the double's own freeze (source == reference: once each)
 
 
-def test_root_pool_hashes_equal_a_fresh_read(tmp_path, no_margin):
-    path = tmp_path / "root.pdb"
-    path.write_text("ATOM root v1\n")
-    import hashlib
-    assert cache._content_sha256(path) == hashlib.sha256(path.read_bytes()).hexdigest()
-    entry = {"file_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "binder_chain": "B"}
-    assert structural_roots._verified_chain(entry, path, ("A",)) == "B"
-    _rewrite(path, "ATOM root v2 changed\n")
-    assert cache._content_sha256(path) == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert structural_roots._verified_chain(entry, path, ("A",)) == ""
-
-
 # --------------------------------------------------------------------------- archive reads
 def _rows(arc):
     return [json.dumps(to_jsonable(r), sort_keys=True) for r in arc.iter_records(ResultRecord)]
@@ -410,7 +392,7 @@ def test_yielded_records_stay_mutation_isolated_across_growth(tmp_path):
     assert all(not r.bins for r in arc.iter_records(ResultRecord))
 
 
-# ------------------------------------------------------------------ root Foldseek threads (default 8, CPU-capped)
+# ------------------------------------------------------------------ Foldseek threads (default 8, CPU-capped)
 def test_default_options_are_the_frozen_single_thread_options():
     assert easy_cluster_options(0.6, 1) == ["--tmscore-threshold", "0.6", "--min-seq-id", "0.0", "--cov-mode", "0",
                                             "--threads", "1", "--alignment-type", "1"]
@@ -422,45 +404,6 @@ def test_default_options_are_the_frozen_single_thread_options():
 def test_invalid_thread_counts_raise(bad):
     with pytest.raises(ValueError, match="positive integer"):
         easy_cluster_options(0.6, 1, bad)
-
-
-def test_root_pool_uses_eight_threads_or_half_the_cpus(monkeypatch):
-    import os
-    from trex.foldseek_clusterer import live_pool_foldseek_threads
-    for cpus in (1, 3, 16, 32):
-        monkeypatch.setattr(os, "sched_getaffinity", lambda pid, n=cpus: set(range(n)))
-        roots, pools = structural_roots.root_foldseek_threads(), live_pool_foldseek_threads()
-        assert roots == max(1, min(8, cpus // 2))
-        # The two clusterings run at the same time; together they stay within the CPUs.
-        assert roots + pools <= max(2, cpus)
-
-
-def test_cache_key_and_call_are_unchanged_for_one_thread(monkeypatch, tmp_path):
-    pdb = tmp_path / "x.pdb"
-    write_pdb(pdb)
-    structures = {"a": (pdb, "B"), "b": (pdb, "B")}
-    calls = _stub_clusters(monkeypatch, {"a": "foldseek:a", "b": "foldseek:a"})
-    default = cache.cluster_structures_cached(structures, target_id="t", pool_scope=POOL_SCOPE)
-    one = cache.cluster_structures_cached(structures, target_id="t", pool_scope=POOL_SCOPE, threads=1)
-    assert len(calls) == 1 and "threads" not in calls[0]
-    assert one.provenance["input_fingerprint"] == default.provenance["input_fingerprint"]
-    eight = cache.cluster_structures_cached(structures, target_id="t", pool_scope=POOL_SCOPE, threads=8)
-    assert len(calls) == 2 and calls[1]["threads"] == 8
-    assert eight.provenance["input_fingerprint"] != default.provenance["input_fingerprint"]
-
-
-def test_root_receipt_records_the_thread_count(monkeypatch, lineage):  # noqa: F811
-    rows, _ = lineage
-    calls = _stub_clusters(monkeypatch, {"rootA": "foldseek:rootA", "rootB": "foldseek:rootA",
-                                         "rootC": "foldseek:rootC"})
-    base = root_clusters(rows, target_id="t", generator_families=GENERATORS)
-    more = root_clusters(rows, target_id="t", generator_families=GENERATORS, foldseek_threads=8)
-    assert [c.get("threads") for c in calls] == [None, 8]
-    options = base.receipt["foldseek"]["options"]
-    assert options[options.index("--threads") + 1] == "1"
-    options = more.receipt["foldseek"]["options"]
-    assert options[options.index("--threads") + 1] == "8"
-    assert base.cluster_by_root == more.cluster_by_root
 
 
 # --------------------------------------------------------------------------- skipped copies

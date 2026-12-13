@@ -183,7 +183,6 @@
     "one_launch": "one center plan, four lambdas times two solver seeds",
     "max_terminal_outputs_per_launch": 8,
     "stage_A_parent_goal": 4,
-    "min_root_cluster_goal": 2,
     "stage_A_center_families": [
       "H",
       "D",
@@ -306,8 +305,6 @@
         20,
         40
       ],
-      "min_distinct_structural_root_clusters": 2,
-      "root_cluster_basis": "frozen_original_parent_backbones_Foldseek_TM0.6",
       "same_redesign_origin_parent_cap": "ceil(prefix_length/4)",
       "parent_key_inherited_across_descendants": true,
       "controls_count_towards_parent_cap": true,
@@ -316,7 +313,7 @@
       "selection_algorithm": "among base-diversity-feasible master orders: minimize ascending-cutoff pH-shortfall vector lexicographically, then base-rank-index vector"
     },
     "prefix_invariance": "one_master_order; prefix15 and prefix20 are slices; constraints enforced at all declared cutoffs",
-    "missing_evidence": "Explicit category or incomplete, never numeric zero; unknown structural roots do not count as independent clusters.",
+    "missing_evidence": "Explicit category or incomplete, never numeric zero.",
     "posthoc_change": "new_policy_hash_and_override_reason; do_not_call_it_preregistered",
     "scope_limit": "research slot allocation, not official eligibility or predicted experimental phenotype; PH target shortfalls allowed and reported",
     "policy_id": "selector_v2_ph_reservation_fulltarget_v1",
@@ -398,8 +395,7 @@
     "pools": {
       "canonical_SU": "all canonical strict evaluated binder structures within target/profile",
       "collapse": "existing recent scored window, size recorded in manifest",
-      "near_miss": "explicit near-miss pool, separate from strict SU",
-      "structural_roots": "frozen original-parent design binder backbones"
+      "near_miss": "explicit near-miss pool, separate from strict SU"
     },
     "required_provenance": [
       "threshold",
@@ -536,12 +532,12 @@
         "inputs": "target structure and design conditions",
         "outputs": "native-selected complexes plus attempt counts",
         "mechanism": "Generate independent sampling replicas and select by the native criterion.",
-        "interpretation_limit": "Replicas are attempts, not independent structural roots or confirmed hits.",
+        "interpretation_limit": "Replicas are attempts, not independent designs or confirmed hits.",
         "source_refs": [
           "registry"
         ],
         "card_revision": "compact_method_cards_v2",
-        "card_sha256": "eb2d87b9b3640a9707606394f75c0eb8cdccc265db37710ecaea6b82da29a2aa"
+        "card_sha256": "155b890cef443a14748715856169825d10affe3a00062fe4da891e3e28e48adb"
       },
       {
         "method_family": "complexa_fk_steering",
@@ -648,12 +644,12 @@
         "inputs": "exact sequence, pose and qualified AF2 protocol/reference",
         "outputs": "raw structure/confidence observations with protocol identity",
         "mechanism": "Evaluate a candidate through canonical score conversion or an explicitly advisory refold role.",
-        "interpretation_limit": "Only the qualified canonical role contributes L/SU; evaluation does not create an independent design root.",
+        "interpretation_limit": "Only the qualified canonical role contributes L/SU; evaluation does not create a new design.",
         "source_refs": [
           "registry"
         ],
         "card_revision": "compact_method_cards_v2",
-        "card_sha256": "4a70d23516b9fb5c924ccba39d59101b6b4ba30d0806603661c4f811020c6659"
+        "card_sha256": "cda96a03e2c25e6b83470900ace5095c3502fd6fcb001abd37c04070c673bdfa"
       },
       {
         "method_family": "esmfold2_full",
@@ -756,7 +752,6 @@
     "SU_regime_threshold": null,
     "fields": [
       "PH_admissible_parent_count",
-      "PH_admissible_distinct_roots",
       "pilot_coverage_shortfall",
       "cost_denominator",
       "near_miss_axis_deficits"
@@ -862,8 +857,6 @@
         20,
         40
       ],
-      "min_distinct_structural_root_clusters": 2,
-      "root_cluster_basis": "frozen_original_parent_backbones_Foldseek_TM0.6",
       "same_redesign_origin_parent_cap": "ceil(prefix_length/4)",
       "parent_key_inherited_across_descendants": true,
       "controls_count_towards_parent_cap": true,
@@ -872,7 +865,7 @@
       "selection_algorithm": "lexicographically_smallest_base_rank_index_vector_among_feasible_length_N_master_orders; use feasibility look-ahead"
     },
     "prefix_invariance": "one_master_order; prefix15 and prefix20 are slices; constraints enforced at all declared cutoffs",
-    "missing_evidence": "Explicit category or incomplete, never numeric zero; unknown structural roots do not count as independent clusters.",
+    "missing_evidence": "Explicit category or incomplete, never numeric zero.",
     "posthoc_change": "new_policy_hash_and_override_reason; do_not_call_it_preregistered",
     "scope_limit": "Operational ordering, not a calibrated probability of the assay phenotype. Global L-first order may favor strict non-pH designs; any mechanism quota requires its own prospective policy."
   },

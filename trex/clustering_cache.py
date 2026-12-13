@@ -22,7 +22,6 @@ from .foldseek_clusterer import (
     _pdb_for_result,
     _scored_pdb_path,
     cluster_archive_pdbs,
-    cluster_structure_files,
 )
 from .schemas import ResultRecord
 from .identity import reported_binder_sequence
@@ -255,62 +254,6 @@ def cluster_archive_pdbs_cached(
         alignment_type=alignment_type,
         **({"threads": threads} if threads != 1 else {}),
     )
-    check_planning_work()
-    result = replace(result, provenance={**result.provenance, "pool_scope": pool_scope, "input_fingerprint": key})
-    if result.status in _CACHEABLE_STATUSES:
-        _remember(_FOLDSEEK_CACHE, key, _copy_foldseek_result(result))
-    return result
-
-
-def cluster_structures_cached(
-    structures: dict[str, tuple[Path, str]],
-    *,
-    target_id: str,
-    pool_scope: str,
-    foldseek_binary: str = "foldseek",
-    min_tm_score: float = 0.60,
-    timeout_seconds: int = 600,
-    alignment_type: int | None = 1,
-    metadata: dict[str, dict] | None = None,
-    threads: int = 1,
-) -> ClusteringResult:
-    """Exact-input memoization for explicit structure pools (e.g. structural roots).
-
-    The fingerprint kind and pool_scope are separate from archive clustering, so a
-    root pool can never reuse a strict/near-miss result.
-    ``threads`` (structural-root pool, ``structural_roots.root_foldseek_threads``)
-    is part of the key and passed on only when it is not 1, so a one-thread call keeps
-    the default call and key.
-    """
-    if not pool_scope or pool_scope == "legacy":
-        raise ValueError("Explicit structure pools need a named pool_scope")
-    payload = {
-        "kind": "foldseek_structure_files",
-        "pool_scope": pool_scope,
-        "target_id": target_id,
-        "binary": _binary_fingerprint(foldseek_binary),
-        "min_tm_score": min_tm_score,
-        "alignment_type": alignment_type,
-        "min_seq_id": 0.0,
-        "cov_mode": 0,
-        "inputs": [
-            {"result_id": rid, "artifact": _file_fingerprint(Path(path)), "binder_chain_id": chain,
-             "metadata": (metadata or {}).get(rid, {})}
-            for rid, (path, chain) in sorted(structures.items())
-        ],
-    }
-    if threads != 1:
-        payload["threads"] = threads
-    key = _digest(payload)
-    check_planning_work()
-    cached = _FOLDSEEK_CACHE.get(key)
-    if cached is not None:
-        _FOLDSEEK_CACHE.move_to_end(key)
-        return _copy_foldseek_result(cached)
-    result = cluster_structure_files(
-        structures, target_id=target_id, foldseek_binary=foldseek_binary,
-        min_tm_score=min_tm_score, timeout_seconds=timeout_seconds,
-        alignment_type=alignment_type, metadata=metadata, **({"threads": threads} if threads != 1 else {}))
     check_planning_work()
     result = replace(result, provenance={**result.provenance, "pool_scope": pool_scope, "input_fingerprint": key})
     if result.status in _CACHEABLE_STATUSES:

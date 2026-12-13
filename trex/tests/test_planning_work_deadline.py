@@ -86,9 +86,8 @@ def collect(runner):
     return runner.collect()
 
 
-@pytest.mark.parametrize("through_root_map", [False, True])
-def test_preprocessing_stops_without_turning_deadline_into_unknown(bridge, tmp_path, monkeypatch, through_root_map):
-    from trex import foldseek_clusterer, structural_roots
+def test_preprocessing_stops_without_turning_deadline_into_unknown(bridge, tmp_path, monkeypatch):
+    from trex import foldseek_clusterer
     real = foldseek_clusterer._write_chain_only_pdb
     calls = []
     def extract(*args, **kwargs):
@@ -101,8 +100,7 @@ def test_preprocessing_stops_without_turning_deadline_into_unknown(bridge, tmp_p
     tool = binary(tmp_path)
     def cluster():
         return cluster_structure_files(structures(bridge), target_id="fixture", foldseek_binary=str(tool))
-    monkeypatch.setattr(structural_roots, "adapter_root_clusters", lambda _: cluster())
-    runner = start((lambda: campaign_runtime._root_map(None)) if through_root_map else cluster)
+    runner = start(cluster)
     _, result, error = collect(runner)
     assert isinstance(error, PlanningDeadlineReached), (result, error)
     assert len(calls) == 1, "no second structure after the deadline"
@@ -139,7 +137,6 @@ def cleanup(pids, runner):
 @pytest.mark.parametrize("expiry", ["operator_stop", "wall_deadline"])
 def test_changed_deadline_reaps_foldseek_and_descendant_then_closes_cutoff(
         harness, campaign, bridge, tmp_path, monkeypatch, expiry):
-    from trex.clustering_cache import cluster_structures_cached, _FOLDSEEK_CACHE
     adapter, _ = campaign
     loop = harness.make("async")
     loop.archive, loop.target, loop.tranches = adapter.archive, adapter.target, adapter
@@ -148,10 +145,9 @@ def test_changed_deadline_reaps_foldseek_and_descendant_then_closes_cutoff(
     before = adapter.ledger.read()
     monkeypatch.setenv("TREX_PLANNING_DEADLINE_EPOCH", str(time.time() + 60))
     tool = binary(tmp_path, slow=True)
-    _FOLDSEEK_CACHE.clear()
-    loop.runner.start({"kind": "planning", "tick_id": "long-root"}, lambda:
-        cluster_structures_cached(structures(bridge), target_id="fixture", pool_scope="deadline-test",
-                                  foldseek_binary=str(tool), timeout_seconds=60))
+    loop.runner.start({"kind": "planning", "tick_id": "long-cluster"}, lambda:
+        cluster_structure_files(structures(bridge), target_id="fixture",
+                                foldseek_binary=str(tool), timeout_seconds=60))
     pids = []
     try:
         pids = wait_for_processes(tmp_path)
@@ -163,7 +159,6 @@ def test_changed_deadline_reaps_foldseek_and_descendant_then_closes_cutoff(
         assert receipt["unresolved_decision"] is None
         assert time.monotonic() - began < 4
         assert all(not alive(pid) for pid in pids)
-        assert not _FOLDSEEK_CACHE, "aborted clustering cannot become a cached result"
         after = adapter.ledger.read()
         for field in ("spent_gpu_h", "obligations"):
             assert after[field] == before[field]

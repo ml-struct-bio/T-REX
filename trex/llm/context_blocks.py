@@ -5,7 +5,7 @@ The request of role q at decision t is C = S + L + W + E + A:
 * S static: the system prompt and the run's contract (method contracts and descriptions, action
   schema, success hierarchy, legends, target facts). Never budget-reduced beyond the
   declared static tiers; its sha256 is stable per role within a run.
-* L long-term: whole-run aggregates (route table, family table, lineage returns, supply
+* L long-term: whole-run aggregates (route table, family table, supply
   signals, advisory/novelty/objective aggregates, campaign scalars).
 * W short-term: what happened recently (design rows and their index, decision episodes,
   decision focus, the recent wall-clock window).
@@ -90,7 +90,7 @@ _S_TASK = frozenset({
     "context_budget_kb"})
 _S_EVIDENCE = frozenset({"presentation", "statistics_scope",
                          "strategy_axis_outcome_semantics", "allocation_objective", "allocation_cost_scope"})
-_L_TASK = frozenset({"lineage_return_summaries", "supply_signals", "parent_history_coverage", "utilization",
+_L_TASK = frozenset({"supply_signals", "parent_history_coverage", "utilization",
                      "llm_budget", "ph_tau"})
 _W_TASK = frozenset({"input_rows", "input_row_index", "input_row_coverage", "detail_refs", "decision_focus",
                      "decision_episode_memory"})

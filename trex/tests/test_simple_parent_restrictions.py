@@ -31,7 +31,7 @@ def test_parent_thresholds_are_independent_and_apply_on_reload(tmp_path, monkeyp
     assert entry['status'] == 'admissible', entry
     assert load_parent(controller, entry['registration_id'])['admission']['canonical_strict'] is False
     from trex.execution.campaign_runtime import proton_lane, ph_p1_qualification_view
-    lane = proton_lane(controller, controller.ledger.read(), root_map=(None, 'fixture'))
+    lane = proton_lane(controller, controller.ledger.read())
     assert lane['admissions'][0]['tier'] == 'PH-configured'
     assert ph_p1_qualification_view(controller, controller.ledger.read(), lane)['status'] == 'not_required'
     from trex.success_criteria import is_strict_success

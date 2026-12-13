@@ -8,7 +8,7 @@ from trex.identity import RecordRef, digest
 from trex.schemas import to_jsonable
 from trex.proton import cache
 from trex.proton.registry import CampaignView, _lineage, admit_campaign_parents, campaign_parent_entries, load_parent
-from trex.tests.fixtures.proton_auto_admission import build, add_design, complete_L, review, STRICT, PH_P1, Roots
+from trex.tests.fixtures.proton_auto_admission import build, add_design, complete_L, review, STRICT, PH_P1
 
 def child_case(tmp_path, monkeypatch, *, metrics=STRICT, canonical_parent=True):
     (controller, target, binder) = build(tmp_path, monkeypatch)
@@ -24,13 +24,11 @@ def child_case(tmp_path, monkeypatch, *, metrics=STRICT, canonical_parent=True):
 def test_strict_child_registration_preserves_own_identity_and_actual_root(tmp_path, monkeypatch, canonical_parent):
     (controller, root, child, root_obs, obs) = child_case(tmp_path, monkeypatch, canonical_parent=canonical_parent)
     view = CampaignView.from_adapter(controller)
-    roots = Roots({root.result_id: 'cluster_of_root'})
-    entry = next((e for e in campaign_parent_entries(view, roots) if e['local_ref']['local_id'] == child.result_id))
+    entry = next((e for e in campaign_parent_entries(view) if e['local_ref']['local_id'] == child.result_id))
     assert entry['tier'] == 'PH-P0' and entry['status'] == 'admissible'
-    assert entry['root_cluster'] == 'cluster_of_root'
     assert entry['lineage_root_ref'] == root_obs['source_ref']
     review(controller, tmp_path, obs['frozen_input']['file_sha256'], 'clear')
-    entry = next((e for e in admit_campaign_parents(controller, roots)['entries'] if e['local_ref']['local_id'] == child.result_id))
+    entry = next((e for e in admit_campaign_parents(controller)['entries'] if e['local_ref']['local_id'] == child.result_id))
     parent = load_parent(controller, entry['registration_id'])
     assert parent['root_ref'] == root_obs['source_ref']
     assert parent['origin_parent_key'] == digest(obs['source_ref'])

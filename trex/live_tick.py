@@ -690,10 +690,6 @@ def run_live_tick(
     from .identity import archive_uuid
     from .candidate_comparisons import result_ref
     timing.mark('archive_load')
-    if not evidence_only:
-        # The structural-root clustering starts beside this tick's evidence preparation.
-        from .execution.campaign_runtime import prefetch_root_map
-        prefetch_root_map(planning_adapter, tick_id)
     comparison_archive_id = archive_uuid(archive.root)
     source_result_refs = ({row.result_id: result_ref(row, archive_id=comparison_archive_id)
                            for row in archive_snapshot.target_results}
@@ -878,7 +874,7 @@ def run_live_tick(
     planner_call, supervisor_call = call_planner, call_supervisor
     from . import campaign_contract
     # The controller's evidence-only state probe needs no campaign projection
-    # (snapshot write, Proton admission, root clustering, pH reservation review).
+    # (snapshot write, Proton admission, pH reservation review).
     if not evidence_only:
         from dataclasses import replace
         from functools import partial

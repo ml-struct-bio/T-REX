@@ -163,7 +163,7 @@ def register_parent(adapter, manifest: dict) -> dict:
         "source_ref": source_ref.to_dict(), "source_row": row, "namespace_kind": namespace_kind,
         "source_namespace": namespace,
         "local_ref": RecordRef(adapter.origin, "result", rid, digest(to_jsonable(imported))).to_dict(),
-        "root_ref": source_ref.to_dict(), "root_cluster": None,
+        "root_ref": source_ref.to_dict(),
         "origin_parent_key": digest(source_ref.to_dict()), "target_profile_sha256": digest(adapter.target_profile),
         "evaluator_profile_sha256": digest(adapter.evaluator), "frozen_parent": {"path": str(parent), "sha256": sha},
         "chain_map": mapping, "identity": identity, "admission": admission,
@@ -390,21 +390,6 @@ def _row_ref_ok(rows, ref: dict, origin) -> ResultRecord | None:
     return matches[0]
 
 
-def _cluster(roots, ref: dict):
-    """Root-cluster lookup (RecordRef or its dict form). Root cluster or None (unknown). A lookup failure or a non-string
-    cluster id is unknown, never an exception that aborts admission."""
-    if roots is None:
-        return None
-    try:
-        try:
-            value = roots.cluster_of(ref)
-        except (TypeError, AttributeError, KeyError):
-            value = roots.cluster_of(RecordRef(**ref))
-    except (TypeError, AttributeError, KeyError, ValueError):
-        return None
-    return value if isinstance(value, str) and value else None
-
-
 def _lineage(view, source: ResultRecord, candidates: dict, rows=None) -> dict:
     """Campaign root or an exactly traceable descendant, irrespective of method."""
     if source.bins.get("imported_native_root"):
@@ -452,7 +437,7 @@ def _encoding_context(frozen: dict, chain_map: dict, *, family: str, L_row) -> d
     return context
 
 
-def campaign_parent_entries(view: CampaignView, roots=None, *, index=None) -> list[dict]:
+def campaign_parent_entries(view: CampaignView, *, index=None) -> list[dict]:
     """PH tier for every complete canonical primary L of the campaign.
 
     Pure with respect to the archive: reads frozen inputs and receipts, writes
@@ -481,7 +466,7 @@ def campaign_parent_entries(view: CampaignView, roots=None, *, index=None) -> li
             entries.append({"obligation_id": oid, "local_ref": obs["source_ref"],
                             "canonical_evaluation_ref": obs["receipt_ref"], "parent_key": digest(obs["source_ref"]),
                             "evaluation_key": obs.get("evaluation_key"), "lineage_root_ref": obs["source_ref"],
-                            "root_cluster": None, "details": ["complexa_inline_evaluation_has_no_canonical_L"],
+                            "details": ["complexa_inline_evaluation_has_no_canonical_L"],
                             "lineage": {"status": "complexa_inline_evaluated"}, "admission": None,
                             "status": "complexa_inline_not_parent", "tier": None, "geometry": None})
             continue
@@ -489,7 +474,7 @@ def campaign_parent_entries(view: CampaignView, roots=None, *, index=None) -> li
         source = _row_ref_ok(rows, obs["source_ref"], view.origin)
         entry = {"obligation_id": oid, "local_ref": obs["source_ref"], "canonical_evaluation_ref": obs["receipt_ref"],
                  "parent_key": digest(obs["source_ref"]), "evaluation_key": obs.get("evaluation_key"),
-                 "lineage_root_ref": obs["source_ref"], "root_cluster": None, "details": []}
+                 "lineage_root_ref": obs["source_ref"], "details": []}
         if (L_row is None or source is None
                 or any(r.bins.get('archive_id', view.origin) != view.origin
                        for r in (L_row, source) if r is not None)):
@@ -566,8 +551,7 @@ def campaign_parent_entries(view: CampaignView, roots=None, *, index=None) -> li
             continue
         entry.update(admission=admission, status=admission["status"], tier=admission["tier"],
                      geometry=geometry, frozen_parent={"path": frozen["path"], "sha256": frozen["file_sha256"]},
-                     chain_map=chain_map, identity=identity,
-                     root_cluster=_cluster(roots, entry['lineage_root_ref']) if roots is not None else None)
+                     chain_map=chain_map, identity=identity)
         entries.append(entry)
     return entries
 
@@ -605,8 +589,7 @@ def _registration_v2(view, entry, profile) -> dict:
             "observation_profile": view.observation_profile, "solver_profile_id": profile["profile_id"],
             "solver_profile_sha256": profile_digest(profile),
             "frozen_parent": entry["frozen_parent"], "chain_map": entry["chain_map"], "identity": entry["identity"],
-            "admission": entry["admission"], "full_ecd_geometry": entry["geometry"], "root_cluster": None,
-            "root_cluster_source": "live_structural_roots_map_not_registration_identity",
+            "admission": entry["admission"], "full_ecd_geometry": entry["geometry"],
             # The encoding context is recorded only when non-default. A separate canonical L reference
             # remains bound even when encoding uses the default design pose.
             **({"encoding_context": entry["encoding_context"]}
@@ -637,12 +620,12 @@ def _compact_entry(entry: dict) -> dict:
     return out
 
 
-def admit_campaign_parents(adapter, roots=None, *, ledger_state=None, index=None) -> dict:
+def admit_campaign_parents(adapter, *, ledger_state=None, index=None) -> dict:
     """Controller-driven admission each snapshot. Writes only registrations
     for admissible parents plus a content-addressed admission receipt."""
     view = CampaignView.from_adapter(adapter, ledger_state)
     profile = view.solver_profile()
-    entries = campaign_parent_entries(view, roots, index=index)
+    entries = campaign_parent_entries(view, index=index)
     directory = _registry(adapter.archive.root) / "parents"
     directory.mkdir(parents=True, exist_ok=True)
     for entry in entries:
@@ -665,8 +648,7 @@ def admit_campaign_parents(adapter, roots=None, *, ledger_state=None, index=None
                "observation_profile": view.observation_profile,
                "solver_profile_id": profile["profile_id"], "entries": [_compact_entry(e) for e in entries],
                "qualification": qualification,
-               "entry_compaction": "qualification stored once; pose identity by digest",
-               "roots_receipt": getattr(roots, "receipt", None) if roots is not None else None}
+               "entry_compaction": "qualification stored once; pose identity by digest"}
     receipt["snapshot_id"] = digest(receipt)
     snapshots = _registry(adapter.archive.root) / "admission_snapshots"
     snapshots.mkdir(parents=True, exist_ok=True)
@@ -1203,7 +1185,7 @@ def bind_candidate(adapter, candidate):
     return replace(candidate, intent_contract={**candidate.intent_contract, "proton_execution": authority})
 
 
-def registry_view(adapter, roots=None, *, ledger_state=None, index=None) -> dict:
+def registry_view(adapter, *, ledger_state=None, index=None) -> dict:
     """Snapshot projection that never halts planning: integrity failures
     of a registration/plan become typed unavailable entries with reasons; a
     stale plan (other adapter source) is unavailable with ``stale=True`` and a
@@ -1221,7 +1203,6 @@ def registry_view(adapter, roots=None, *, ledger_state=None, index=None) -> dict
             unavailable.append({"kind": "parent_registration", "registration_id": path.stem,
                                 "reason": f"{type(exc).__name__}: {exc}"})
             continue
-        parent["root_cluster"] = _cluster(roots, parent["root_ref"]) if roots is not None else parent.get("root_cluster")
         parents.append(parent)
     for path in sorted((root / "plans").glob("*.json")) if (root / "plans").is_dir() else []:
         try:
@@ -1248,11 +1229,10 @@ def registry_view(adapter, roots=None, *, ledger_state=None, index=None) -> dict
     return {"parents": parents, "plans": plans, "unavailable": unavailable, "retired": retired}
 
 
-def supply_summary(archive, roots) -> dict:
-    """PH parent/root supply from the archive's own frozen config, ledger and receipts.
+def supply_summary(archive) -> dict:
+    """PH parent supply from the archive's own frozen config, ledger and receipts.
 
-    Each value carries ``status`` measured|unknown. Unknown roots never count as
-    independent; without a root map the root-dependent values are unknown.
+    Each value carries ``status`` measured|unknown.
     Read-only: no registration is written here.
     """
     def unknown(reason):
@@ -1261,47 +1241,26 @@ def supply_summary(archive, roots) -> dict:
         view = CampaignView.from_archive(archive)
         if not view.config.get("proton"):
             reason = "pH_lane_not_configured"
-            return {k: unknown(reason) for k in ("PH_admissible_parents", "PH_admissible_distinct_roots",
-                                                 "pilot_coverage_shortfall", "cost_gpu_h_per_new_eligible_root")}
-        entries = campaign_parent_entries(view, roots)
+            return {k: unknown(reason) for k in ("PH_admissible_parents", "pilot_coverage_shortfall")}
+        entries = campaign_parent_entries(view)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         reason = f"{type(exc).__name__}: {exc}"
-        return {k: unknown(reason) for k in ("PH_admissible_parents", "PH_admissible_distinct_roots",
-                                             "pilot_coverage_shortfall", "cost_gpu_h_per_new_eligible_root")}
-    return supply_from_entries(entries, roots, view.ledger_state)
+        return {k: unknown(reason) for k in ("PH_admissible_parents", "pilot_coverage_shortfall")}
+    return supply_from_entries(entries, view.ledger_state)
 
 
-def supply_from_entries(entries, roots, ledger_state) -> dict:
+def supply_from_entries(entries, ledger_state) -> dict:
     """Same summary from an already computed admission pass (no second scan)."""
     admissible = [e for e in entries if e["status"] == "admissible"]
-    known = {e["root_cluster"] for e in admissible if e["root_cluster"] is not None}
-    unknown_roots = sum(e["root_cluster"] is None for e in admissible)
-    roots_measured = roots is not None and unknown_roots == 0
     by_status = {}
     for e in entries:
         by_status[e["status"]] = by_status.get(e["status"], 0) + 1
-    spent = ledger_state.get("spent_gpu_h")
     out = {
         "PH_admissible_parents": {"value": len(admissible), "status": "measured",
             "by_tier": {t: sum(e["tier"] == t for e in admissible) for t in ("PH-P0", "PH-configured", "PH-P1", "PH-P2")},
             "canonical_evaluations_assessed": len(entries), "by_admission_status": by_status},
-        "PH_admissible_distinct_roots": ({"value": len(known), "status": "measured"} if roots_measured else
-            {"value": len(known), "status": "unknown", "unknown_root_parents": unknown_roots,
-             "reason": "root_map_unavailable" if roots is None else "unknown_root_never_independent",
-             "interpretation": "known distinct clusters only; a lower bound"}),
         "pilot_coverage_shortfall": {'status':'not_applicable',
-            'rule':'No parent-count or root-diversity requirement for campaign execution'},
-        # This is a cumulative average over the whole campaign, not the
-        # marginal cost of the next root (which would need a root-arrival history).
-        "cost_gpu_h_per_new_eligible_root": ({"value": spent / len(known), "status": "measured",
-                                              "aggregation": "cumulative_average_not_marginal",
-                                              "numerator_spent_worker_gpu_h": spent, "denominator_roots": len(known),
-                                              "definition": "cumulative spent worker GPU-h / admissible distinct roots"}
-                                             if roots_measured and known and spent is not None else
-                                             {"value": None, "status": "unknown",
-                                              "aggregation": "cumulative_average_not_marginal",
-                                              "reason": "no_admissible_root" if roots_measured else "root_map_unavailable_or_unknown_roots",
-                                              "numerator_spent_worker_gpu_h": spent}),
+            'rule':'No parent-count requirement for campaign execution'},
         "ledger_revision": ledger_state.get("revision"),
         "experimental_pH_selectivity": "unmeasured"}
     from ..execution.tranches import shared_goal_budget

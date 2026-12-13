@@ -1,6 +1,5 @@
-"""Chain-only structure store, root-map prefetch and Planner payload hand-off."""
+"""Chain-only structure store and Planner payload hand-off."""
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -59,39 +58,6 @@ def test_binder_scope_clustering_uses_the_store_with_the_same_receipt(tmp_path, 
     assert set(seen["prepared"]) == set(designs)
     for rid, (path, _) in designs.items():
         assert seen["prepared"][rid][0] == hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-# ---- B2. Root map prefetch ---------------------------------------------------------------
-
-def test_root_map_prefetch_is_taken_by_its_own_tick_only(tmp_path, monkeypatch):
-    from trex.execution import campaign_runtime as runtime
-    calls = []
-    monkeypatch.setattr(runtime, "_root_map", lambda adapter: calls.append(1) or ("map", None))
-    adapter = SimpleNamespace(archive=SimpleNamespace(root=tmp_path))
-    runtime.prefetch_root_map(adapter, "tick001")
-    assert runtime._take_root_map(adapter, "tick001") == ("map", None) and len(calls) == 1
-    runtime.prefetch_root_map(adapter, "tick002")
-    runtime.prefetch_root_map(adapter, "tick003")  # replaces the unused tick002 prefetch
-    assert runtime._take_root_map(adapter, "tick002") == ("map", None), "computed afresh"
-    assert runtime._take_root_map(adapter, "tick003") == ("map", None)
-    # tick001, the two prefetch threads, and tick002's own computation.
-    assert len(calls) == 4
-    assert runtime._take_root_map(adapter, None) == ("map", None) and len(calls) == 5
-
-
-def test_a_failed_prefetch_is_recomputed_by_the_tick(tmp_path, monkeypatch):
-    from trex.execution import campaign_runtime as runtime
-    outcomes = [RuntimeError("prefetch"), ("map", None)]
-
-    def root_map(adapter):
-        outcome = outcomes.pop(0)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-    monkeypatch.setattr(runtime, "_root_map", root_map)
-    adapter = SimpleNamespace(archive=SimpleNamespace(root=tmp_path))
-    runtime.prefetch_root_map(adapter, "tick001")
-    assert runtime._take_root_map(adapter, "tick001") == ("map", None) and outcomes == []
 
 
 # ---- B4. Planner payload hand-off --------------------------------------------------------

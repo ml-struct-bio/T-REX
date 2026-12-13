@@ -56,7 +56,7 @@ _LIMIT_FACTS = {
         "Native reward needs protocol-compatible canonical L evidence before SU credit.": ""
     },
     "complexa_best_of_n": {
-        "Replicas are attempts, not independent structural roots or confirmed hits.": "Replica count measures attempts; duplicate outputs can share a structural root."
+        "Replicas are attempts, not independent designs or confirmed hits.": "Replica count measures attempts; duplicate outputs can share an origin."
     },
     "complexa_fk_steering": {
         "This is not reward-gradient steering; resampled copies are not unique proteins.": "Resampling can copy the same trajectory, so copied branches may produce duplicate proteins."
@@ -79,7 +79,7 @@ _LIMIT_FACTS = {
         "Raw diffusion samples differ from returned binders. Whole-complex ptx_iptm includes target-target interfaces; ptx_iptm_binder is the pinned Protenix mean of binder-chain pair ipTMs. Consult pairs for multichain targets; these values are not interchangeable or experimental affinity. Native selection and canonical AF2 credit remain separate.": "Raw diffusion samples differ from returned binders. Whole-complex ptx_iptm includes target-target interfaces; ptx_iptm_binder is the pinned Protenix mean of binder-chain pair ipTMs. Consult pair values for multichain targets; these two metrics have different scopes."
     },
     "structure_refilter": {
-        "Only the qualified canonical role contributes L/SU; evaluation does not create an independent design root.": "Evaluation does not create an independent design root."
+        "Only the qualified canonical role contributes L/SU; evaluation does not create a new design.": "Evaluation does not create a new design."
     },
     "arcrefine": {
         "Parent structure and better binding are not guaranteed. Native ipTM is diagnostic, not strict/SU, affinity, pH selectivity or mouse binding. Compare changed children using canonical evaluation and count optimization plus evaluation cost. A matching runtime receipt is required.": "Children can change the parent structure. Report optimization plus evaluation cost."

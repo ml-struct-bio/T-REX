@@ -209,7 +209,6 @@ def test_the_offered_center_plans_list_his_first(tmp_path, monkeypatch):
     controller.config["proton"].update(python=sys.executable, python_sha256=file_sha256(Path(sys.executable)))
     registry_order = [p["family"] for p in reg.registry_view(controller)["plans"]]
     assert sorted(registry_order) == ["D", "E", "H"] and registry_order[0] != "H"  # the fixture's digest order
-    monkeypatch.setattr(campaign_runtime, "_root_map", lambda adapter: (None, "fixture"))
     lane = campaign_runtime.proton_lane(controller, controller.ledger.read())
     assert [p["family"] for p in lane["plans"]] == ["H", "D", "E"]
     assert {p["center_plan_id"] for p in lane["plans"]} == {p["center_plan_id"]
@@ -254,8 +253,8 @@ def test_an_ineligible_row_transmits_two_reasons_decisive_first(campaign, monkey
     details = ["target_chain_multiset_representation_mismatch_unresolved"]
     real = runtime.proton_lane
 
-    def lane(adapter, state, *, root_map=None):
-        out = real(adapter, state, root_map=root_map)
+    def lane(adapter, state):
+        out = real(adapter, state)
         out["admission_receipt"] = {"snapshot_id": "d_b4", "entries": [
             {"canonical_evaluation_ref": target, "status": ruled["status"], "tier": ruled["tier"], "geometry": {"status": "unknown"},
              "admission": ruled, "details": details}]}

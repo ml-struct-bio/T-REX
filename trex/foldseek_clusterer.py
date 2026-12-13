@@ -325,9 +325,6 @@ def live_pool_foldseek_threads() -> int:
     On recorded per-tick evidence pools (all scored, canonical strict, near miss), 1, 4, 8
     and 16 threads gave identical partitions; three pools of 608/728/140 structures took
     119.5 s on one thread, 25.2 s on eight and 24.5 s on sixteen.
-    The structural-root clustering runs at the same time (structural_roots.root_foldseek_threads),
-    so each takes at most half the CPUs: on 16 CPUs both at 16 threads took about 144 s,
-    both at 8 threads about 27 s, with identical clusters.
     The campaign's final SU readout re-clusters offline with its own settings."""
     import os
     return max(1, min(LIVE_POOL_FOLDSEEK_THREADS, len(os.sched_getaffinity(0)) // 2))
@@ -338,7 +335,7 @@ def easy_cluster_options(min_tm_score: float, alignment_type: int | None = 1, th
     # Sorted inputs keep greedy representative selection stable; 1 and 8 threads gave
     # identical clusters on the live pools (see live_pool_foldseek_threads).
     # Avoid --shuffle because it is unavailable in some supported Foldseek builds.
-    # The live controller's pools (structural roots and the per-tick evidence pools)
+    # The live controller's per-tick evidence pools
     # use live_pool_foldseek_threads(); export and post-hoc passes keep one thread.
     if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
         raise ValueError("Foldseek threads must be a positive integer")

@@ -9,12 +9,12 @@
       "inputs": "target structure and design conditions",
       "outputs": "native-selected complexes plus attempt counts",
       "mechanism": "Generate independent sampling replicas and select by the native criterion.",
-      "interpretation_limit": "Replicas are attempts, not independent structural roots or confirmed hits.",
+      "interpretation_limit": "Replicas are attempts, not independent designs or confirmed hits.",
       "source_refs": [
         "registry"
       ],
       "card_revision": "compact_method_cards_v2",
-      "card_sha256": "eb2d87b9b3640a9707606394f75c0eb8cdccc265db37710ecaea6b82da29a2aa"
+      "card_sha256": "155b890cef443a14748715856169825d10affe3a00062fe4da891e3e28e48adb"
     },
     "structural": {
       "method_family": "complexa_best_of_n",
@@ -23,12 +23,12 @@
       "inputs": "target structure and design conditions",
       "outputs": "native-selected complexes plus attempt counts",
       "mechanism": "Generate independent sampling replicas and select by the native criterion.",
-      "interpretation_limit": "Replicas are attempts, not independent structural roots or confirmed hits. sc_scale_noise changes backbone noise only; latent_noise_scale changes local-latent noise independently (native default 0.1). Search-work proxies exclude some refinement costs; use measured GPU-h.",
+      "interpretation_limit": "Replicas are attempts, not independent designs or confirmed hits. sc_scale_noise changes backbone noise only; latent_noise_scale changes local-latent noise independently (native default 0.1). Search-work proxies exclude some refinement costs; use measured GPU-h.",
       "source_refs": [
         "registry"
       ],
       "card_revision": "method_search_v1",
-      "card_sha256": "4f4d264c748c87bfba28f02d176a57cfebb23ec08ef9963a5ac860b721c1f747"
+      "card_sha256": "8d9b08dc294722e152c454e61dbe5afc77c93def71d6c96bf8729e98897746b4"
     }
   },
   "controller_domains": {

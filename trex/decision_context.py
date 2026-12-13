@@ -397,7 +397,7 @@ KEEP_BINS = frozenset({"evaluation_status", "canonical_evaluation_class", "canon
     "native_stage", "native_outcome", "failed_filters", "native_failed_filters",
     "bindcraft2_stage", "bindcraft2_failed_filters",
     "known_control", "origin_metrics", "origin_receipt_sha256", "comparison_group_id",
-    "proton_lambda", "proton_solver_seed", "origin_parent_key", "root_ref", "structural_root_cluster_id",
+    "proton_lambda", "proton_solver_seed", "origin_parent_key", "root_ref",
     "proton_native_diagnostics_ref", "proton_canonical_edit_count",
     "proton_noncenter_acid_state_count",
     "proton_normalization_stability_axis", "proton_normalization_selective_axis",
@@ -429,10 +429,7 @@ KEEP_BINS = frozenset({"evaluation_status", "canonical_evaluation_class", "canon
 # Structural campaigns: the verified binder length of the row's frozen design input (set by
 # campaign_runtime.project from the tranche ledger; never for a withheld blinded row).
 LENGTH_BIN = "binder_length"
-#: Structural campaigns: the row's root generator family and root cluster (presentation bins set by
-#: campaign_runtime.project from the snapshot's one root map).
-ROOT_BINS = ("root_generator_family", "root_cluster_id")
-MODERN_KEEP_BINS = KEEP_BINS | {LENGTH_BIN, *ROOT_BINS}
+MODERN_KEEP_BINS = KEEP_BINS | {LENGTH_BIN}
 STATUS_BIN_CHARS = 160  # free-text status bins (e.g. "unresolved: <reason>")
 
 
@@ -575,8 +572,6 @@ def compact_row(row, reason, keep=KEEP_BINS, *, ph_gaps=True):
         out["route_id"] = row["route_id"]
     if "execution_history" in row:
         out["execution_history"] = row["execution_history"]
-    if "lineage_returns" in row:
-        out["lineage_returns"] = row["lineage_returns"]
     for key in ("frozen_parent", "frozen_metric_reference"):
         if key in row:
             out[key] = {"sha256": row[key]["sha256"]} if row.get(key) else None
@@ -630,7 +625,6 @@ def row_stub(row):
             "canonical_evaluation_class": bins.get("canonical_evaluation_class"), "observation_profile": bins.get("observation_profile"),
             **({LENGTH_BIN: bins[LENGTH_BIN]} if LENGTH_BIN in bins else {}),
             **({"execution_history": row["execution_history"]} if "execution_history" in row else {}),
-            **({"lineage_return_ref": row["lineage_return_ref"]} if "lineage_return_ref" in row else {}),
             **({"advisory": row["advisory"]} if row.get("advisory") else {}),
             "display_reason": row.get("display_reason"), "stub": True}
 
@@ -1140,22 +1134,6 @@ def prompt_view(context):
         history_ref = (row.get("execution_history") or {}).get("detail_ref")
         if history_ref:
             catalog[digest(history_ref)] = history_ref
-    lineage_shared = {}
-    for row in view["input_rows"]:
-        summary = row.pop("lineage_returns", None)
-        if summary:
-            ref = summary["detail_ref"]
-            row["lineage_return_ref"] = ref
-            lineage_shared[ref["local_id"]] = summary
-            catalog[digest(ref)] = ref
-    if lineage_shared:
-        view["lineage_return_summaries"] = {"items": lineage_shared,
-            "meaning": "Each item applies to all rows naming its exact lineage_return_ref. "
-                       "Cumulative and last up to 3 launches by recorded approval time (including pending); "
-                       "same-root launches are not independent replicates. Strict rows are not unique sequences. "
-                       "Owned SU uses current strict-only clusters; null means incomplete/untrusted coverage. "
-                       "Costs are recorded native + canonical L process GPU-h, excluding idle/advisory/unrecorded work. "
-                       "Do not sum recent and total; a new launch does not reset lineage history."}
     view["detail_refs"] = list(catalog.values())
     view["input_row_coverage"]["common_bins"] = factor_common_bins(view["input_rows"])
     view["methods"] = {family: _compact_method(cap) for family, cap in view.get("methods", {}).items()}
@@ -1192,8 +1170,7 @@ def prompt_view(context):
         # PH supply is rendered once, status-bearing, in supply_signals.ph;
         # the lane's detailed admission counts stay in supply_signals.ph_admission_detail.
         for key in ("PH_admissible_parent_count", "PH_admissible_parent_count_source",
-                    "PH_admissible_distinct_roots", "pilot_coverage_shortfall", "known_root_clusters",
-                    "supply_summary"):
+                    "pilot_coverage_shortfall", "supply_summary"):
             supply.pop(key, None)
         supply["status_bearing_supply"] = "task_context.supply_signals"
     if "parents" in supply:
@@ -1322,7 +1299,7 @@ def prompt_view(context):
 CORE_CAPS = {"rows": 6, "episodes": 3, "questions": 4, "groups": 2, "plans": 4, "batches": 8, "rejections": 2,
              "reasons": 3}
 CORE_SCALARS = ("profile", "card_profile", "archive_id", "snapshot_id", "ledger_revision", "ledger_sha256",
-                "context_efficiency_profile", "output_profile", "reference_profile", "parent_history_coverage", "lineage_return_summaries",
+                "context_efficiency_profile", "output_profile", "reference_profile", "parent_history_coverage",
                 "summary_ref", "subject_watermark", "capability_snapshot_sha256", "method_cards_sha256",
                 "dispatch_slots", "idle_worker_gpus", "standby_requested", "capacity_until_next_decision", "current_time_unix", "allocation_remaining_wall_s", "review_scope", "active_work",
                 "decision_instruction", "goal", "success_hierarchy",
@@ -1635,7 +1612,6 @@ def core_view(view, *, supervisor):
     if isinstance(signals, dict):
         near = signals.get("near_miss") or {}
         out["supply_signals"] = {**({"ph": signals["ph"]} if "ph" in signals else {}),
-            "roots": {k: v for k, v in (signals.get("roots") or {}).items() if k != "scope"},
             "near_miss": {"n_near_miss_canonical_evaluations": near.get("n_near_miss_canonical_evaluations"),
                           "axes": {axis: {k: v.get(k) for k in ("n_failing", "min_gap_to_boundary")}
                                    for axis, v in (near.get("axes") or {}).items()}},
@@ -1725,11 +1701,6 @@ def core_view(view, *, supervisor):
     if kept := batch_conditions(out["input_rows"], view.get(BATCH_CONDITIONS) or {}):
         out[BATCH_CONDITIONS] = kept
     coverage = view.get("input_row_coverage") or {}
-    if "lineage_return_summaries" in out:
-        shared = out["lineage_return_summaries"]
-        refs = {digest(r["lineage_return_ref"]) for r in out["input_rows"] if r.get("lineage_return_ref")}
-        out["lineage_return_summaries"] = {**shared, "items": {
-            key: value for key, value in shared["items"].items() if digest(value["detail_ref"]) in refs}}
     out["input_row_coverage"] = {"shown": len(out["input_rows"]), "total": coverage.get("total"),
                                  **recount_protected(coverage, rows, survivors),
                                  "index_ref": indexes.get("input_rows"), "stub_form": True,

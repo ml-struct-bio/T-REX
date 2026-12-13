@@ -160,3 +160,17 @@ def test_description_projection_preserves_custom_facts_without_runtime_fields():
                          "source_card_sha256": "source"}
     projected["custom_fact"]["why"] = "changed"
     assert entry["custom_fact"]["why"] == "important"
+
+
+def test_method_mechanisms_survive_compact_static_for_both_roles(monkeypatch):
+    from trex import campaign_contract
+    from trex.llm.context_packing import _compact_static
+    monkeypatch.setenv('TREX_CAMPAIGN_GOAL_PROFILE', 'structural_campaign')
+    cards = campaign_contract.method_cards(['proteinmpnn_redesign', 'pxdesign'])
+    context = merge_method_view({'method_cards': cards})
+    for supervisor in (False, True):
+        static = _compact_static({'task_context': context}, supervisor=supervisor)
+        mpnn = static['task_context']['methods']['proteinmpnn_redesign']
+        assert 'fixed parent backbone' in mpnn['mechanism']
+        assert 'binder sequence variants' in mpnn['outputs']
+        assert 'interpretation_limit' not in mpnn

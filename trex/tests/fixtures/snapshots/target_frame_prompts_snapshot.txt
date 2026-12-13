@@ -9,7 +9,7 @@ PLANNER
 Usage scope: campaign_llm
 Runtime source: trex/planner.py
 Runtime source SHA256: a2dbb4f8c0999708647500786d83e2ab8738af51b9d8dd640becd1a67841c8ea
-System prompt SHA256: c44d52e5a6de90ad071a7c666c0abaf147528440448687c72fe15bdbf1db1772
+System prompt SHA256: c2d10365d1843058d4bc165aee7ad52380029782eb8604f9e444ff5a8c3e1d53
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "prompt_variant": "default", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (shared contract and addendum) -> compact decision evidence view -> shared task_context: goal, reviewed priors, methods (descriptions and current settings), executable observation protocols, working examples, decision memory, supply signals, rejection receipts (capped; index rows name every member) -> active hypothesis stubs (full cards are snapshot rows) -> optional advisory_prior -> tiered packing within 200000 bytes, by a declared per-key retention policy -> at most one dependency re-decision when a decision cites a shown row whose required components were omitted
 
@@ -43,7 +43,7 @@ status and denominators for both native accepted and rejected candidates.
 Compare only compatible observations; cite receipt IDs for numerical claims.
 Method descriptions explain mechanisms; they are not performance evidence.
 Use the current task_context.methods entries to decide which methods are executable.
-Structural clustering uses TM0.6; keep strict, recent, near-miss and root scopes separate.
+Structural clustering uses TM0.6; keep strict, recent and near-miss scopes separate.
 State relevant uncertainty and how the requested observation could change the next
 choice. Respect controller validation.
 Distinguish evidence for "worth testing" from evidence for "likely experimentally
@@ -133,7 +133,7 @@ context_packing omissions are reduced presentation of the same exact records.
 task_context.detail_refs lists only the refs this decision already depends on;
 presentation.detail_ref_catalog counts every other archived ref by kind/family.
 A ref includes row_sha256, so copy it exactly; never construct one.
-task_context.supply_signals reports always-on parent/root/near-miss supply; each value
+task_context.supply_signals reports always-on near-miss supply; each value
 is measured or unknown, and unknown is never zero. Omitted records
 are not failed designs. If evidence is insufficient, propose a qualified observation
 (only the Supervisor may abstain).
@@ -263,7 +263,7 @@ SUPERVISOR
 Usage scope: campaign_llm
 Runtime source: trex/supervisor.py
 Runtime source SHA256: 6976e1f8c30a04b1836a29989411e5e41e39bb1b42de2981e2ab2e518f6bcc47
-System prompt SHA256: 19e3d58d78219bae57c33610b75f9518ff8cc7d2619e1c4fdb1ce6cf38319179
+System prompt SHA256: a4be14e7538847ba918e0ab2fff3de1cabd92ae9a8a4446b961a0131fbee2024
 Module defaults: {"base_url": "", "capture_thinking": true, "effort": "medium", "enable_thinking": true, "max_retries": 1, "max_tokens": 16384, "model": "claude-cli/claude-opus-5", "temperature": null, "timeout_s": 300.0}
 Prompt flow: system instructions (shared contract and addendum) -> the same compact decision evidence view -> the same shared task_context -> this tick's HypothesisCards with intent contracts -> validated ActionCandidates, observation_proposals and action schema (launch = rank + continue) -> optional advisory_prior -> tiered packing within 200000 bytes, by a declared per-key retention policy -> at most one dependency re-decision when a decision cites a shown row whose required components were omitted
 
@@ -297,7 +297,7 @@ status and denominators for both native accepted and rejected candidates.
 Compare only compatible observations; cite receipt IDs for numerical claims.
 Method descriptions explain mechanisms; they are not performance evidence.
 Use the current task_context.methods entries to decide which methods are executable.
-Structural clustering uses TM0.6; keep strict, recent, near-miss and root scopes separate.
+Structural clustering uses TM0.6; keep strict, recent and near-miss scopes separate.
 State relevant uncertainty and how the requested observation could change the next
 choice. Respect controller validation.
 Distinguish evidence for "worth testing" from evidence for "likely experimentally
@@ -388,7 +388,7 @@ context_packing omissions are reduced presentation of the same exact records.
 task_context.detail_refs lists only the refs this decision already depends on;
 presentation.detail_ref_catalog counts every other archived ref by kind/family.
 A ref includes row_sha256, so copy it exactly; never construct one.
-task_context.supply_signals reports always-on parent/root/near-miss supply; each value
+task_context.supply_signals reports always-on near-miss supply; each value
 is measured or unknown, and unknown is never zero. Omitted records
 are not failed designs. If evidence is insufficient, propose a qualified observation
 (only the Supervisor may abstain).

@@ -436,7 +436,7 @@ def parse_campaign(
     _reject_unknown(policy_data, _POLICY_KEYS, "policy")
     # An omitted SU TM takes the profile's value (0.60 when the profile declares none); an omitted
     # collapse TM takes the SU TM. The runtime uses the SU TM for every single-threshold pool
-    # (SU, near-miss pool, structural roots; trex.diversity_profile.thresholds).
+    # (SU, near-miss pool; trex.diversity_profile.thresholds).
     from ..diversity_profile import PROFILE_THRESHOLDS
     _profile = getattr(execution, "structural_diversity_profile", "legacy")
     su_tm = _number(policy_data, "foldseek_su_tm_score", PROFILE_THRESHOLDS.get(_profile, {}).get("su", 0.60), "policy")

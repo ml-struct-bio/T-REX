@@ -49,7 +49,6 @@ def test_decorating_current_history_views_preserves_snapshot_hashes():
     cache = ParentHistoryIndex()
     (entries, summaries, coverage) = cache.project(growth.ARCHIVE, state)
     original = copy.deepcopy(entries)
-    coverage['lineage_returns_status'] = 'available'
     summaries[parent_key(parent)]['display_only'] = True
     assert entries == original
     EvidenceSnapshot(entries)

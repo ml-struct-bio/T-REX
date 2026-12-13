@@ -184,7 +184,6 @@ POLICY = (
     _keep("task_context.card_profile", "Campaign-owned card contract; not a repeated per-card model field."),
     _keep("task_context.context_efficiency_profile", "Versioned presentation profile; independent rollback of compression."),
     _keep("task_context.output_profile", "Versioned wire output and deterministic display-field adaptation contract."),
-    _keep("task_context.lineage_return_summaries", "Shared returns of displayed roots; original receipts remain queryable."),
     _keep("task_context.goal_table_legend", "Exact goal table decoding; no source facts inferred."),
     _keep("task_context.goal_detail_selection", "Representative-detail counts and missingness scope; not an execution policy."),
     _keep("task_context.parent_history_coverage", "Scope and completeness of execution history; absence is not never tried."),
@@ -386,8 +385,8 @@ POLICY = (
              grows=True, recover="context_indexes.input_rows",
              notes="evidence_readiness survives into the core: it states the per-launch "
                    "evaluation obligation the system prompt summarises"),
-    _compact("task_context.supply_signals", "Measured root/near-miss supply (PH supply where the campaign runs a "
-             "pH lane); the main allocation signal.",
+    _compact("task_context.supply_signals", "Measured near-miss supply (plus pH parent supply where the campaign "
+             "runs a pH lane); the main allocation signal.",
              [(42, "core: measured values flattened, per-axis n_failing and min_gap only", "core_task_context")],
              grows=False, recover="summary_ref"),
     _compact("task_context.reviewed_priors", "Explicitly selected goal/common claims, conditions and sources.",

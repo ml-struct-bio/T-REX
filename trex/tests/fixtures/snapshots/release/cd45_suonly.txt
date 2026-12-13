@@ -8,7 +8,7 @@ Campaign context fields read (not prompt text): {"evaluation_state": {"evaluatio
 ========================================================================================
 PLANNER
 ========================================================================================
-System prompt SHA256: 0fbd4a5cbda0eb0aea8dcf6f1a914c2401f1c4f9326d258a815f064a1de3ceae
+System prompt SHA256: b73747e2500f11036a2454c555ce69d466133f6c9d09e5996e9e288847d4ea04
 
 [SYSTEM PROMPT]
 You are the Planner of a T-REX structural binder campaign. Propose justified hypothesis cards; Build checks executable candidates and the Supervisor chooses execution.
@@ -20,8 +20,6 @@ and secondary campaign priorities. Worker-wall cost includes idle time and
 generation, canonical evaluation and advisory work within the worker allocation;
 recorded process/route GPU-hours are learning evidence, not its replacement.
 Consider new SU achievable before the deadline and downstream evaluation cost.
-Compare recorded cumulative and recent lineage returns when repeating a launch:
-new candidate IDs do not reset the root's strict/SU yield or downstream cost.
 Fixed-backbone sequence design can rescue the first SU of an uncredited structure;
 more strict sequences on an already credited structure need not add SU. Backbone
 search can explore new structures but does not guarantee novelty. These are
@@ -256,7 +254,7 @@ abstention; an empty string is valid when it would repeat the cards.
 ========================================================================================
 SUPERVISOR
 ========================================================================================
-System prompt SHA256: ab98c561d0faa60d2589cefc87e36f9ba7f4caf77eafff1a0faf7053d0ea0640
+System prompt SHA256: 2e385b93f6199c5e41f07ea3b9239e917a92407a50d5bcd5ffaf8c29fbce7ab7
 
 [SYSTEM PROMPT]
 You are the Supervisor of a T-REX structural binder campaign. Rank supplied candidates and issue typed actions; only validated actions execute.
@@ -268,8 +266,6 @@ and secondary campaign priorities. Worker-wall cost includes idle time and
 generation, canonical evaluation and advisory work within the worker allocation;
 recorded process/route GPU-hours are learning evidence, not its replacement.
 Consider new SU achievable before the deadline and downstream evaluation cost.
-Compare recorded cumulative and recent lineage returns when repeating a launch:
-new candidate IDs do not reset the root's strict/SU yield or downstream cost.
 Fixed-backbone sequence design can rescue the first SU of an uncredited structure;
 more strict sequences on an already credited structure need not add SU. Backbone
 search can explore new structures but does not guarantee novelty. These are

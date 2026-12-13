@@ -88,11 +88,11 @@ def test_ph_supply_is_listed_only_where_the_campaign_runs_a_ph_lane(tmp_path):
     from trex.decision_memory import PH_SUPPLY_FIELDS, supply_signals
     context = {"input_rows": []}
     without = supply_signals(SimpleNamespace(config={}, archive=SimpleNamespace(root=tmp_path)), None, context,
-                             roots=None, root_error="fixture", previous=None)
+                             previous=None)
     assert "ph" not in without and "ph_source" not in without
     assert not any(key.startswith("ph.") for key in without["change_vs_previous"].get("items") or {})
     context["capabilities"] = {"proton_pottsmpnn_redesign": {"executable": False}}
     with_lane = supply_signals(SimpleNamespace(config={"proton": {"enabled": True}},
                                                archive=SimpleNamespace(root=tmp_path)), None, context,
-                               roots=None, root_error="fixture", previous=None)
+                               previous=None)
     assert set(with_lane["ph"]) == set(PH_SUPPLY_FIELDS) and "ph_source" in with_lane

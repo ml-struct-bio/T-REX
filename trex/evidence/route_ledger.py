@@ -335,7 +335,7 @@ def _recorded_unit_costs(records: list[tuple[ResultRecord, bool]]) -> dict:
             "native_gpu_h_per_ok_record": rates[0], "canonical_L_gpu_h_per_record": rates[1]}
 
 
-def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], candidates: dict[str, ActionCandidate], batches: dict[str, dict], leases: dict[str, dict] | None=None, near_miss_clusters: dict[str, str] | None=None, root_clusters: dict[str, str] | None=None, *, recent_window=None, su_status='ok') -> dict:
+def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], candidates: dict[str, ActionCandidate], batches: dict[str, dict], leases: dict[str, dict] | None=None, near_miss_clusters: dict[str, str] | None=None, *, recent_window=None, su_status='ok') -> dict:
     from ..evidence_reducer import near_miss_pool_key
     by_id = {r.result_id: r for r in results}
     pending_parents = pending_score_conversion_parents(results, spawning)
@@ -343,7 +343,7 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
     routes: dict[str, dict] = {}
     families: dict[str, dict] = {}
     roots: dict[str, dict] = {}
-    root_of: dict[str, tuple[str, str | None]] = {}
+    root_of: dict[str, str] = {}
     route_by_result = {}
 
     def route_for(candidate: ActionCandidate | None, family: str) -> tuple[str, dict]:
@@ -375,9 +375,8 @@ def build(results: list[ResultRecord], spawning: dict[str, ActionCandidate], can
             row['launch_ids'].add(candidate.candidate_id)
             launch = by_launch.setdefault(candidate.candidate_id, {'gpu_h': 0.0, 'evaluated': 0, 'strict': 0, 'su': 0})
         if gen.result_id not in root_of:
-            root = root_generator_record(gen, by_id, spawning)
-            root_of[gen.result_id] = (root.method_family, (root_clusters or {}).get(root.result_id) or (root.bins or {}).get('structural_root_cluster_id'))
-        root_family = root_of[gen.result_id][0]
+            root_of[gen.result_id] = root_generator_record(gen, by_id, spawning).method_family
+        root_family = root_of[gen.result_id]
         row['root_families'][root_family] = row['root_families'].get(root_family, 0) + 1
         f = fam(gen.method_family)
         f.setdefault('_unit_cost_records', []).append((r, L_row))

@@ -130,28 +130,18 @@ def test_unassessed_ph_admission_is_unknown_never_registration_count(campaign, m
     (adapter, evidence) = campaign
     adapter.config['proton'] = {'enabled': True}
 
-    def failed_lane(adapter, state, *, root_map=None):
-        return {'status': 'unavailable', 'reasons': ['parent_admission: ValueError: boom'], 'paired_groups': [], 'parents': [], 'plans': [], 'unavailable_items': [], 'retired_plans': [], 'admission_snapshot_id': None, 'supply': None, 'roots_status': 'available', 'pilot_budget': {'status': 'unknown'}}
+    def failed_lane(adapter, state):
+        return {'status': 'unavailable', 'reasons': ['parent_admission: ValueError: boom'], 'paired_groups': [], 'parents': [], 'plans': [], 'unavailable_items': [], 'retired_plans': [], 'admission_snapshot_id': None, 'supply': None, 'pilot_budget': {'status': 'unknown'}}
     monkeypatch.setattr(runtime, 'proton_lane', failed_lane)
     context = runtime.project(adapter, evidence)
     supply = context['parent_supply']
-    assert supply['PH_admissible_parent_count'] is None and supply['PH_admissible_distinct_roots'] is None
+    assert supply['PH_admissible_parent_count'] is None
     assert supply['PH_admissible_parent_count_source'].startswith('unknown')
     ph = context['supply_signals']['ph']
     assert all((v['status'] == 'unknown' and 'admission_unassessed' in v['reason'] for v in ph.values()))
     assert 'PH_supply' not in context['decision_focus']['portfolio']
     view = prompt_view(context)
     assert 'PH_admissible_parent_count' not in view['parent_supply'] and 'supply_summary' not in view['parent_supply']
-
-def test_root_map_failure_is_unknown_supply_not_an_aborted_projection(campaign, monkeypatch):
-    from trex import structural_roots
-    from trex.execution import campaign_runtime as runtime
-    (adapter, evidence) = campaign
-    monkeypatch.setattr(structural_roots, 'adapter_root_clusters', lambda adapter: (_ for _ in ()).throw(OSError('_verified_chain: missing file')))
-    context = runtime.project(adapter, evidence)
-    roots = context['supply_signals']['roots']
-    assert all((v['status'] == 'unknown' and 'missing file' in v['reason'] for v in roots.values()))
-    assert context['supply_signals']['root_receipt'] is None
 
 def test_modern_ph_tier_thresholds_are_the_classifier_boundaries(modern):
     from trex.decision_context import PH_TIER_THRESHOLDS

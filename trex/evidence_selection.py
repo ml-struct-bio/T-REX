@@ -13,7 +13,7 @@ def group_key(row):
     """Use recorded roots only; unknown roots remain route buckets, not new roots."""
     bins = row.get('bins', {})
     scope = (bins.get('observation_profile'), bins.get('scoring_protocol_sha256'))
-    for field in ('structural_root_cluster_id', 'root_ref', 'origin_parent_key'):
+    for field in ('root_ref', 'origin_parent_key'):
         if bins.get(field) is not None:
             return digest([scope, field, bins[field]])
     return digest([scope, 'unknown_root_route', row.get('family')])
@@ -84,7 +84,7 @@ def select_examples(rows, *, dependencies, admitted, limit):
             reasons[digest(row['ref'])] = 'recent_observation_fill'
     # Coverage is explicitly labelled: lineage diversity is not structural SU.
     coverage = {}
-    for field in ('structural_root_cluster_id', 'root_ref', 'origin_parent_key'):
+    for field in ('root_ref', 'origin_parent_key'):
         all_keys = {digest(r['bins'][field]) for r in rows if r.get('bins', {}).get(field) is not None}
         shown_keys = {digest(r['bins'][field]) for r in chosen if r.get('bins', {}).get(field) is not None}
         coverage[field] = {'known_total': len(all_keys), 'shown': len(shown_keys),
