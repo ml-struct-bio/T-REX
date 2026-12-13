@@ -18,6 +18,7 @@ from sys import intern
 from typing import Any, Iterable
 
 from .af2_chain_identity import ChainIdentityError, _chain_residues, _sequence_hash
+from .file_memo import is_file
 from .schemas import ResultRecord
 
 
@@ -31,7 +32,7 @@ def structure_file(artifacts: dict[str, str]) -> Path | None:
     if not recorded:
         return None
     path = Path(recorded)
-    return path if path.is_file() else None
+    return path if is_file(path) else None
 
 
 def chain_sequences(path: Path) -> dict[str, tuple[str, ...]]:

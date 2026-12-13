@@ -20,10 +20,12 @@ stored ctime, so the change is always seen.
 """
 from __future__ import annotations
 
+import errno
 import os
 import threading
 import time
 from pathlib import Path
+from stat import S_ISREG
 from typing import Callable
 
 LIMIT = 1 << 18  # entries per table; a full table is cleared (bounded memory, never a stale hit)
@@ -31,12 +33,63 @@ RACY_MARGIN_S = 5.0  # store only identities whose last change is at least this 
 
 _lock = threading.Lock()
 _tables: dict[str, dict] = {}
+_scope = threading.local()
+_ABSENT = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)  # errors pathlib's is_file reports as False
+
+
+class StatOnce:
+    """Wraps calls so that, on the calling thread, each path is stat'ed once across all of them.
+
+    For the reads of one archive snapshot (a tick's evidence stages): the first ``os.stat`` of a
+    path, or its OSError, answers every later ``signature`` and ``is_file`` of that path in calls
+    wrapped by the same instance, including the after-checks of ``sha256`` and ``remember``. A file
+    that changes meanwhile is seen as changed by the next stat outside the instance (the next tick)."""
+
+    def __init__(self):
+        self.stats: dict = {}
+
+    def __call__(self, fn):
+        def wrapped(*args, **kwargs):
+            outer, _scope.stats = getattr(_scope, "stats", None), self.stats
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                _scope.stats = outer
+        return wrapped
+
+
+def stat(path) -> os.stat_result:
+    """``os.stat(path)``; inside a ``StatOnce`` call the path's first result or OSError is reused."""
+    stats = getattr(_scope, "stats", None)
+    if stats is None:
+        return os.stat(path)
+    key = os.fspath(path)
+    if key not in stats:
+        try:
+            stats[key] = os.stat(key)
+        except OSError as exc:
+            stats[key] = exc
+    if isinstance(stats[key], OSError):
+        raise stats[key].with_traceback(None)
+    return stats[key]
+
+
+def is_file(path) -> bool:
+    """``Path(path).is_file()``, read through ``stat``."""
+    try:
+        return S_ISREG(stat(path).st_mode)
+    except OSError as exc:
+        if exc.errno not in _ABSENT:
+            raise
+        return False
+    except ValueError:
+        return False
 
 
 def signature(path) -> tuple | None:
     """``(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)``, or None when the file cannot be stat'ed."""
     try:
-        st = os.stat(path)
+        st = stat(path)
     except OSError:
         return None
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)

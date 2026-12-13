@@ -699,7 +699,10 @@ def run_live_tick(
                            for row in archive_snapshot.target_results}
                           if comparison_archive_id else {})
     timing.mark('result_references')
-    all_results = prepare_archive_results(archive_snapshot.target_results, archive.root)
+    # One read-only snapshot: the three evidence stages below stat each file once between them.
+    from .file_memo import StatOnce
+    stat_once = StatOnce()
+    all_results = stat_once(prepare_archive_results)(archive_snapshot.target_results, archive.root)
     timing.mark('output_identity')
     # Blinded lambda>0 L results stay out of every evidence view until tau is frozen.
     from .proton.blinding import visible_results
@@ -741,7 +744,7 @@ def run_live_tick(
         recent_cost = recent_gpu_h(recent_adapter.ledger._read_view(),recent_window) if recent_adapter is not None else {'worker':None,'allocated':None}
         recent_allocated_worker_gpu_h = recent_cost['worker']
     timing.mark('window_and_coverage')
-    clustering_phase = cluster_evidence_results(
+    clustering_phase = stat_once(cluster_evidence_results)(
         ResultClusteringRequest(
             results=all_results,
             target=target,
@@ -811,7 +814,7 @@ def run_live_tick(
             (spawning[result.result_id] for result in all_results if result.result_id in spawning),
             archive,
         )
-    evidence_phase = assemble_tick_evidence(
+    evidence_phase = stat_once(assemble_tick_evidence)(
         EvidenceAssemblyRequest(
             archive_id=comparison_archive_id,
             source_result_refs=source_result_refs,

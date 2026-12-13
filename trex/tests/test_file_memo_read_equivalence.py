@@ -482,3 +482,21 @@ def test_evidence_view_is_unchanged_and_private(ready_current_campaign):  # noqa
         elif isinstance(value, list):
             value.append("mutated")
     assert json.dumps(to_jsonable(evidence), sort_keys=True, default=str) == before
+
+
+# --------------------------------------------------------------------------- one stat per tick
+def test_a_stat_once_call_stats_each_file_once_and_the_next_tick_sees_changes(tmp_path, monkeypatch):
+    """A tick's evidence stages share one StatOnce: each path is stat'ed once between them."""
+    path, absent = tmp_path / "design.pdb", tmp_path / "absent.pdb"
+    path.write_text("A")
+    seen, real_stat = [], os.stat
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: seen.append(os.fspath(p)) or real_stat(p, *a, **k))
+
+    def checks():
+        return file_memo.signature(path), file_memo.is_file(path), file_memo.is_file(absent)
+    once = file_memo.StatOnce()
+    first = once(checks)()
+    assert once(checks)() == first and first[1] and not first[2]
+    assert seen.count(str(path)) == 1 and seen.count(str(absent)) == 1
+    path.write_text("BB")
+    assert file_memo.signature(path) != first[0] and file_memo.StatOnce()(checks)()[0] != first[0]
