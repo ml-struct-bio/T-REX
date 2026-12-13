@@ -842,7 +842,7 @@ def _core_evidence(out):
     core_collections = {"family_route_accounting", "invalid_final_health", "advisory_observation_summary",
                         "novelty_credit", "structural_label_conflicts", "route_ledger",
                         "execution_realization", "diagnostic_metric_table", "design_example_index",
-                        "family_comparison", "execution_failure_summary"}
+                        "execution_failure_summary"}
     keep = {k: v for k, v in evidence.items() if not isinstance(v, (dict, list)) or k in core_collections}
     keep["full_summary_ref"] = (evidence.get("presentation") or {}).get("full_summary_ref")
     # The core drops ``presentation``, so carry the one line that says which denominator

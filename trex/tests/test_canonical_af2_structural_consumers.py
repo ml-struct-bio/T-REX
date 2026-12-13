@@ -63,17 +63,6 @@ def test_su_repeat_resolves_a_complexa_inline_anchor(tmp_path, monkeypatch):
     assert su_repeat._origin(built, stale, SimpleNamespace(su_anchor_result_id="r1")) is None
 
 
-def test_family_comparison_counts_inline_evaluated_designs():
-    from trex.evidence.family_comparison import compare
-    rows = compare({"complexa_beam": {"native_gpu_h": 1.0, "canonical_evaluation_gpu_h": 0.0,
-                                                "canonical_L_evaluated": 0, "inline_evaluated": 5,
-                                                "strict_rows": 2, "owned_su": 1},
-                              "bindcraft2": {"native_gpu_h": 1.0, "canonical_evaluation_gpu_h": 0.5,
-                                             "canonical_L_evaluated": 4, "strict_rows": 1, "owned_su": 1}})
-    assert rows["families"]["complexa_beam"]["evaluated"] == 5
-    assert rows["families"]["bindcraft2"]["evaluated"] == 4
-
-
 def test_route_ledger_counts_inline_rows_without_canonical_L(tmp_path, monkeypatch):
     from trex.evidence import route_ledger
     from trex.evidence.attribution import is_canonical_su_record, is_complexa_inline_record

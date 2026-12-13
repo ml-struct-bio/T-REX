@@ -93,7 +93,7 @@ def test_a_stored_path_citation_into_execution_realization_is_dropped_not_an_err
     assert stale in next(h for h in json.loads(payload)['hypotheses']
                          if h['hypothesis_id'] == card.hypothesis_id)['evidence_refs']
     assert normalize_input_references({'evidence_refs': [stale]}, payload, allowed)[2] == [stale]
-    valid = 'evidence.family_comparison'
+    valid = 'evidence.family_route_accounting'
     assert not normalize_input_references({'evidence_refs': [valid]}, payload, allowed)[2]
     obj = {'candidate_decisions': [{'candidate_id': 'c1', 'evidence_refs': [stale, valid]},
                                    {'candidate_id': 'c2', 'evidence_refs': [stale]}]}
