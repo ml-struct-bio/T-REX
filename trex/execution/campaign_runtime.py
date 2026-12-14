@@ -885,7 +885,7 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
     from ..schemas import DispatchRecord
     work_view = active_work_view(state['batches'], (to_jsonable(row) for row in adapter.archive.iter_records(DispatchRecord, copy_records=False)), review_batch_ids=review_batch_ids, now=context['current_time_unix'], allocation_deadline=float(os.environ.get('TREX_ALLOCATION_DEADLINE_EPOCH', 'inf')))
     if work_view['items']:
-        review_comparison(work_view, launch_outcomes)
+        review_comparison(evidence, state, work_view, context.get('capabilities') or {}, launch_outcomes)
         context['active_work'] = work_view
     context['allocation_remaining_wall_s'] = max(0, evidence.remaining_wall_h * 3600)
     context['review_scope'] = 'existing_work_control_only' if control_only else 'drained_tranche_planning'
@@ -1693,14 +1693,29 @@ def derived_request_completion(adapter, hypothesis, *, state=None):
             "request_receipts": receipts}
 
 
-def review_comparison(work_view, launch_outcomes) -> None:
-    """Add to each running launch of the active-work view its strict successes so far."""
+def review_comparison(evidence, state, work_view, capabilities, launch_outcomes) -> None:
+    """Add to each running launch of the active-work view its strict successes so far and its family's row of
+    the family comparison (recorded facts and their interval; no projection of future SU)."""
+    from ..evidence.family_comparison import compare
+    from ..evidence.route_views import family_accounting
     running = {bid: row for bid, row in work_view['items'].items() if row.get('state') == 'claimed'}
     if not running:
         return
+    accounting = family_accounting({'family_route_accounting': evidence.family_route_accounting,
+                                    'route_ledger': evidence.route_ledger})
+    enabled = [family for family, cap in capabilities.items() if isinstance(cap, dict) and cap.get('executable')]
+    comparison = compare(accounting, enabled, (evidence.route_ledger or {}).get('status') != 'unavailable')
     for bid, row in running.items():
+        family = row.get('method') or (state['batches'].get(bid) or {}).get('method_family')
+        fam = comparison['families'].get(family) or {}
         row['strict_so_far'] = None if launch_outcomes is None else launch_outcomes.get(bid, {}).get('strict', 0)
-    work_view['comparison_meaning'] = "strict_so_far counts this launch's canonical strict successes."
+        row['family_evidence'] = {k: fam.get(k) for k in ('evidence', 'route_gpu_h', 'evaluated', 'strict', 'su',
+                                                          'su_per_gpu_h', 'su_per_gpu_h_90') if k in fam}
+    work_view['comparison_meaning'] = (
+        "strict_so_far counts this launch's canonical strict successes. family_evidence is the launch family's row of "
+        "evidence.family_comparison (recorded GPU-h, evaluated designs, strict rows, SU, SU per GPU-h and its 90% "
+        "interval, evidence label); compare it with evidence.family_comparison.best_family. A not_ruled_out family "
+        "is not shown as worse.")
 
 
 def controller_copy(batch) -> bool:
