@@ -696,8 +696,9 @@ def run_live_tick(
                           if comparison_archive_id else {})
     timing.mark('result_references')
     # One read-only snapshot: the three evidence stages below stat each file once between them.
-    from .file_memo import StatOnce
+    from .file_memo import StatOnce, known_paths
     stat_once = StatOnce()
+    stat_once.prefetch(known_paths("output_chain_roles", "sha256"))
     all_results = stat_once(prepare_archive_results)(archive_snapshot.target_results, archive.root)
     timing.mark('output_identity')
     # Blinded lambda>0 L results stay out of every evidence view until tau is frozen.

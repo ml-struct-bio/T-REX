@@ -2900,7 +2900,7 @@ class TrancheLedger:
         return value
 
     def materialize_pilot_budgets(self):
-        for bid, batch in self.read()["batches"].items():
+        for bid, batch in self._read_view()["batches"].items():
             receipt = batch.get("pilot_budget_receipt")
             if receipt:
                 path = self.root / "pilot_budget_receipts" / digest(bid) / "pilot_budget_receipt.json"

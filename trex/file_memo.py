@@ -29,6 +29,7 @@ from typing import Callable
 
 LIMIT = 1 << 18  # entries per table; a full table is cleared (bounded memory, never a stale hit)
 RACY_MARGIN_S = 5.0  # store only identities whose last change is at least this old (see the docstring)
+PREFETCH_THREADS = 16  # a network file system stat waits on the server, so threads overlap the waits
 
 _lock = threading.Lock()
 _tables: dict[str, dict] = {}
@@ -55,6 +56,33 @@ class StatOnce:
             finally:
                 _scope.stats = outer
         return wrapped
+
+    def prefetch(self, paths) -> None:
+        """Take the first ``os.stat`` (or its OSError) of each path now, ``PREFETCH_THREADS`` at a time.
+
+        It is the value the path's first use in this instance would store, only taken earlier."""
+        todo = [p for p in dict.fromkeys(map(os.fspath, paths)) if p not in self.stats]
+
+        def first_stat(path):
+            try:
+                return os.stat(path)
+            except OSError as exc:
+                return exc
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(PREFETCH_THREADS) as pool:
+            for path, value in zip(todo, pool.map(first_stat, todo)):
+                self.stats.setdefault(path, value)
+
+
+def known_paths(*tables) -> list:
+    """The files whose identities the named tables hold: what their next hits stat."""
+    paths = {}
+    with _lock:
+        for name in tables:
+            for key, entry in _tables.get(name, {}).items():
+                for path in ([key[0]] if name == "sha256" else [p for p, _ in entry[1]]):
+                    paths[path] = None
+    return list(paths)
 
 
 def stat(path) -> os.stat_result:

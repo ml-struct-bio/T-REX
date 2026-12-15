@@ -1633,7 +1633,7 @@ def queue_approved_generation(adapter, pending, *, candidate_ids=None):
     from ..archive import _reconstruct
     from ..schemas import ActionCandidate, LaunchDecision
     if candidate_ids is None:
-        state = adapter.ledger.read()
+        state = adapter.ledger._read_view()
         adapter.ledger.materialize_pilot_budgets()
     else:
         candidate_ids = tuple(candidate_ids)
@@ -1802,7 +1802,7 @@ def review_schedule(adapter, pool) -> dict:
     (``unchanged``). Queued launches are not reviewed: their lease has not started
     and planning ticks can still stop them. ``signatures`` are the states the
     due reviews will see."""
-    state = adapter.ledger.read()
+    state = adapter.ledger._read_view()
     now = time.time()
     running = {slot.cand.candidate_id: slot.launched_at for slot in pool if slot.busy and slot.cand}
     due, unchanged, signatures = [], [], {}

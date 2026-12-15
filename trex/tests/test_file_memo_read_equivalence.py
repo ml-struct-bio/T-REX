@@ -443,3 +443,18 @@ def test_a_stat_once_call_stats_each_file_once_and_the_next_tick_sees_changes(tm
     assert seen.count(str(path)) == 1 and seen.count(str(absent)) == 1
     path.write_text("BB")
     assert file_memo.signature(path) != first[0] and file_memo.StatOnce()(checks)()[0] != first[0]
+
+
+def test_prefetched_stats_answer_the_checks_as_their_first_stats_would(tmp_path, monkeypatch):
+    """Prefetch takes each path's first stat (or error) early; the checks then stat nothing more."""
+    path, absent = tmp_path / "design.pdb", tmp_path / "absent.pdb"
+    path.write_text("A")
+
+    def checks():
+        return file_memo.signature(path), file_memo.is_file(path), file_memo.is_file(absent)
+    expected = file_memo.StatOnce()(checks)()
+    once = file_memo.StatOnce()
+    once.prefetch([path, absent, path])
+    seen, real_stat = [], os.stat
+    monkeypatch.setattr(os, "stat", lambda p, *a, **k: seen.append(os.fspath(p)) or real_stat(p, *a, **k))
+    assert once(checks)() == expected and seen == []
