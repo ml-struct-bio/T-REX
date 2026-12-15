@@ -76,7 +76,7 @@ Validated 1 backend extension(s).
 |---|---|
 | `num_samples` | 1–64 designs (8) |
 | `recycle_preset` | `medium`, `low`, `high` (`medium`; `low`/`high` are exploratory) |
-| `backbone_tsr_k` | 1, 8, 16, 32 (16) |
+| `backbone_tsr_k` | 1, 8, 16 (16) |
 | `latent_tsr_k` | 1, 2, 4, 8 (4) |
 | `nsteps` | 40, 60, 80 (60) |
 | `recycle_shape` | `front_loaded`, `flat` (`front_loaded`) |
