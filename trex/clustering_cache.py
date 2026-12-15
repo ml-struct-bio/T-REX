@@ -23,6 +23,7 @@ from .foldseek_clusterer import (
     _scored_pdb_path,
     cluster_archive_pdbs,
 )
+from . import file_memo
 from .schemas import ResultRecord
 from .identity import reported_binder_sequence
 from .execution.deadline import PlanningDeadlineReached, check_planning_work
@@ -71,7 +72,7 @@ def _cached_sequence_for_result(r: ResultRecord, binder_chain_id: str) -> tuple[
 def _file_fingerprint(path: Path) -> dict[str, Any]:
     check_planning_work()
     try:
-        st = path.stat()
+        st = file_memo.stat(path)  # inside a tick's StatOnce: that tick's first stat of the path, as _content_sha256
         return {
             "path": str(path.resolve()),
             "size": st.st_size,
