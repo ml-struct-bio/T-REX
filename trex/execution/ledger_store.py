@@ -1108,6 +1108,8 @@ class Store:
                     except OSError:
                         pass
                 raise
+            logging.getLogger(__name__).exception(
+                "ledger journal line of commit %s landed but its write or fsync failed; the commit stands", base + 1)
             try:
                 ino = self.journal.stat().st_ino
             except OSError as exc:
