@@ -72,7 +72,7 @@ def cluster_evidence_results(
         result.bins.pop(STRICT_SEQUENCE_CLUSTER_KEY, None)
     # The active single-threshold profile uses one Foldseek TM for SU and the near-miss pool
     # (the run's configured SU TM, trex.diversity_profile.thresholds); the SU
-    # threshold here must equal it. The collapse pool uses its own configured threshold. ``tm06``
+    # threshold here must equal it. ``tm06``
     # is a fixed name: it means "single-threshold feedback", whatever the TM value.
     tm06 = tm06_only()
     profile = active_profile() if tm06 else None

@@ -175,7 +175,7 @@ def test_profiles_are_gated_per_goal(monkeypatch):
     ExecutionConfig.parse({**target_frame, "structural_diversity_profile": "tm_score_0_6"})
     with pytest.raises(ValueError, match="tm_score_0_6"):
         ExecutionConfig.parse({**target_frame, "structural_diversity_profile": "su_tm08_v1"})
-    assert PROFILE_THRESHOLDS["tm_score_0_6"] == {"su": .6, "collapse": .6, "near_miss_pool": .6}
+    assert PROFILE_THRESHOLDS["tm_score_0_6"] == {"su": .6, "near_miss_pool": .6}
     assert FINE_SPLIT["tm_score_0_6"] is False
     # The su_tm08_v1 profile is kept (unused): TM 0.8 for every pool.
     assert set(PROFILE_THRESHOLDS["su_tm08_v1"].values()) == {.8} and FINE_SPLIT["su_tm08_v1"] is False

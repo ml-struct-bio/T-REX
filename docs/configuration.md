@@ -26,8 +26,7 @@ Keep the other `execution` and `policy` values of the example: they select the
 current campaign profile (`structural_campaign`), the canonical evaluation
 (`canonical_af2_structural`, `af2_refold`) and the structural-diversity profile
 (`tm_score_0_6`). SU clustering uses Foldseek TM-score 0.6 by default; set
-`policy.foldseek_su_tm_score` to change it (`policy.foldseek_collapse_tm_score`
-follows unless set). After a run is prepared, its inputs are frozen; to change
+`policy.foldseek_su_tm_score` to change it. After a run is prepared, its inputs are frozen; to change
 anything, prepare a new run.
 
 Optional secondary goals (for example affinity or pH dependence), optional

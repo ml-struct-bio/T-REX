@@ -2,15 +2,14 @@
 
 ``legacy``         the default when no profile is set; ``active_profile`` resolves it to
                    ``tm_score_0_6``. It has no auxiliary fine-diversity channel.
-``tm_score_0_6``   single-threshold feedback at Foldseek TM 0.6: SU, collapse/duplicate detection and the near-miss
-                   pool all at 0.6; the optional TM0.8 fine split is off. Used by target-frame
+``tm_score_0_6``   single-threshold feedback at Foldseek TM 0.6: SU and the near-miss
+                   pool both at 0.6; the optional TM0.8 fine split is off. Used by target-frame
                    and every campaign run that does not name another profile.
-``su_tm08_v1``     the same single-threshold feedback at Foldseek TM 0.8 for every pool (SU, collapse/duplicate, near-miss pool; fine
+``su_tm08_v1``     the same single-threshold feedback at Foldseek TM 0.8 for every pool (SU and near-miss pool; fine
                    split off). No current campaign uses it; it remains a selectable profile.
 
 A running controller sets ``configured_su_tm`` to the run's ``policy.foldseek_su_tm_score``; that value
 then replaces the profile's TM for every pool (SU, near-miss pool and the prompt label).
-The collapse/duplicate pool clusters at ``policy.foldseek_collapse_tm_score``, which defaults to the SU TM.
 """
 import os
 
@@ -20,8 +19,8 @@ SU_TM08 = "su_tm08_v1"
 PROFILES = (LEGACY, TM06_ONLY, SU_TM08)
 #: Single-threshold profiles: one Foldseek TM per feedback pool, no auxiliary fine split.
 PROFILE_THRESHOLDS = {
-    TM06_ONLY: {"su": 0.6, "collapse": 0.6, "near_miss_pool": 0.6},
-    SU_TM08: {"su": 0.8, "collapse": 0.8, "near_miss_pool": 0.8},
+    TM06_ONLY: {"su": 0.6, "near_miss_pool": 0.6},
+    SU_TM08: {"su": 0.8, "near_miss_pool": 0.8},
 }
 #: Normative false metadata: neither primary profile has an auxiliary fine-split pass.
 FINE_SPLIT = {TM06_ONLY: False, SU_TM08: False}

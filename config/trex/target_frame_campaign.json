@@ -394,7 +394,6 @@
     "automatic_auxiliary_TM_passes": [],
     "pools": {
       "canonical_SU": "all canonical strict evaluated binder structures within target/profile",
-      "collapse": "existing recent scored window, size recorded in manifest",
       "near_miss": "explicit near-miss pool, separate from strict SU"
     },
     "required_provenance": [
