@@ -81,7 +81,7 @@ class ExecutionConfig:
     context_preset: str | None = None
     execution_example_counts: dict | None = None  # Display selection only; omitted categories use shared defaults.
     evaluation_policy: str = "sequence_evaluation_batches"
-    evaluation_tranche_size: int = 16  # Campaign YAML owns the selected value.
+    evaluation_tranche_size: int = 1  # Campaign YAML owns the selected value.
     evaluation_tail_policy: str = "automatic"
     strict_thresholds: dict | None = None
     proton_parent_criteria: dict | None = None  # Tool input floor; never changes strict/SU credit.

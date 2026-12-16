@@ -194,7 +194,7 @@ keep their defaults.
 The publication example sets `execution.evaluation_tranche_size: 1` and uses the cap policy.
 With a 180-second cap, the first evaluation and its single retry together reserve
 0.10 worker GPU-h per generation launch, in addition to the generation lease.
-A separate YAML that omits the tranche size uses the parser default of 16 sequences.
+A separate YAML that omits the tranche size uses the same value, 1.
 For a Supervisor-directed evaluation tail, set `execution.evaluation_tranche_size: 8`
 and `execution.evaluation_tail_policy: supervisor`. The controller queues the first
 eight distinct eligible sequences per batch as they arrive (fewer if fewer exist).

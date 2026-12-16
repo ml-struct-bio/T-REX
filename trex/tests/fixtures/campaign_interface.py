@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import yaml
 from trex.schemas import EvidenceSummary, to_jsonable
+from trex.execution.tranches import evaluation_tranche_size
 
 
 _ONE_RESIDUE_PDB = 'ATOM      1  N   ALA A   1      11.104  13.207   9.121  1.00 20.00           N\nATOM      2  CA  ALA A   1      12.560  13.207   9.121  1.00 20.00           C\nATOM      3  C   ALA A   1      13.000  14.620   9.500  1.00 20.00           C\nTER\nEND\n'
@@ -27,7 +28,7 @@ def _campaign_file(root: Path, *, families: list[str] | None=None, extra: dict |
         payload['target']['pdb'] = str(controller.target_pdb)
         payload['run']['llm_gpu'] = None
         payload['policy'] = {'critic': False}
-        payload['execution'] = {'campaign_goal_profile': 'target_frame_campaign', 'information_profile': 'target_frame_task_context', 'planner_card_profile': 'hypothesis_cards', 'controller_policy': 'llm_adaptive', 'evaluation_policy': 'sequence_evaluation_batches', 'structural_diversity_profile': 'tm_score_0_6', 'canonical_observation_profile': controller.observation_profile, 'af2_protocol': 'af2_refold', 'tranche_config_path': str(frozen_config)}
+        payload['execution'] = {'campaign_goal_profile': 'target_frame_campaign', 'information_profile': 'target_frame_task_context', 'planner_card_profile': 'hypothesis_cards', 'controller_policy': 'llm_adaptive', 'evaluation_policy': 'sequence_evaluation_batches', 'structural_diversity_profile': 'tm_score_0_6', 'canonical_observation_profile': controller.observation_profile, 'af2_protocol': 'af2_refold', 'evaluation_tranche_size': evaluation_tranche_size(controller.config), 'tranche_config_path': str(frozen_config)}
     path = root / 'campaign.yaml'
     path.write_text(yaml.safe_dump(payload, sort_keys=False))
     return path

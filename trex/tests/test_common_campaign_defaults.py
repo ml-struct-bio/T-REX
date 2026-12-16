@@ -50,7 +50,7 @@ def test_omitted_execution_profiles_keep_frozen_config_and_original_numeric_defa
     assert actual.af2_protocol == "af2_refold"
     assert actual.canonical_observation_profile == "canonical_af2_structural"
     assert actual.structural_diversity_profile == "tm_score_0_6"
-    assert actual.evaluation_tranche_size == 16
+    assert actual.evaluation_tranche_size == 1
     assert actual.strict_thresholds is None
     assert STRICT_SUCCESS["pLDDT"][0] == 90
     assert STRICT_SUCCESS["iPAE"][0] == 7 / 31
