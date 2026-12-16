@@ -106,8 +106,8 @@ def test_capacity_is_shown_beside_standby_requested_only(campaign, monkeypatch):
     assert shown["capacity_until_next_decision"] == capacity and shown["standby_requested"] == 1
     assert "capacity_until_next_decision" in shown["decision_instruction"]
     assert "capacity_until_next_decision" not in runtime.project(adapter, blank, capacity=capacity)
-    assert "capacity_until_next_decision" not in runtime.project(adapter, blank, standby_slots=6, capacity=capacity,
-                                                                 control_only=True)
+    control = runtime.project(adapter, blank, standby_slots=6, capacity=capacity, control_only=True)
+    assert "capacity_until_next_decision" not in control and "decision_instruction" not in control
     from trex.llm import retention_policy
     assert retention_policy.classify("task_context.capacity_until_next_decision").disposition == retention_policy.KEEP
 

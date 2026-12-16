@@ -895,7 +895,8 @@ def _project(adapter, evidence, *, slots=1, control_only=False, near_miss_cluste
             context['action_schema'] = {**context['action_schema'], 'action_enum': control_actions.control_review_action_enum(), 'scope': 'Existing subjects only; no candidate launch.'}
         else:
             context['action_schema'] = {**action_schema(adapter.config), 'action_enum': control_actions.control_review_action_enum(), 'scope': 'Existing subjects only; no candidate launch or evaluation admission.'}
-    context['decision_instruction'] = decision_instruction(standby_slots)
+    if not control_only:
+        context['decision_instruction'] = decision_instruction(standby_slots)
     if standby_slots > 0 and not control_only:
         # Per tick, so outside the static instruction: workers expected to free mid-decision.
         context['standby_requested'] = max(0, min(int(standby_requested), int(standby_slots)))
